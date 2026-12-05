@@ -193,7 +193,7 @@ func TestPlanListsEveryChange(t *testing.T) {
 			t.Errorf("plan does not mention script %s", s.name)
 		}
 	}
-	for _, want := range []string{"~/.tmux.conf", "Back up", "status-right", "mouse on"} {
+	for _, want := range []string{"~/.tmux.conf", "Back up", "status-right", "mouse on", "~/.claude/settings.json"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("plan does not mention %q", want)
 		}

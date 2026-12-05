@@ -71,6 +71,15 @@ func Plan() string {
 	b.WriteString("       - Ctrl+B g opens the dashboard in a popup\n")
 	b.WriteString("       - status-right with session counts (replaces your status-right)\n")
 	b.WriteString("       - mouse on, terminal-overrides for mouse support\n")
+	b.WriteString("\n  3. Back up ~/.claude/settings.json (if it exists), then add Claude Code hooks\n")
+	b.WriteString("     (skipping any event that already runs claude-dashboard hook):\n")
+	for _, h := range claudeHooks {
+		event := h.event
+		if h.matcher != "" {
+			event += " (matcher " + h.matcher + ")"
+		}
+		fmt.Fprintf(&b, "       - %s: %s\n", event, h.command)
+	}
 	b.WriteString("\n  The exact text appended to ~/.tmux.conf:\n")
 	for _, line := range strings.Split(strings.TrimSpace(tmuxConfigBlock), "\n") {
 		b.WriteString("    " + line + "\n")
