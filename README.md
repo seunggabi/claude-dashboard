@@ -252,7 +252,7 @@ The checks above are a guess from the screen. Claude Code hooks can report the s
 
 ## IntelliJ IDEA: Agent Tabs
 
-If you keep many projects open in IntelliJ IDEA (macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/intellij-agent-tabs) plugin (formerly Branch Tab Title) works with claude-dashboard:
+If you keep many projects open in IntelliJ IDEA (macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/intellij-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with claude-dashboard:
 
 - Opening a project runs `claude-dashboard new` in a terminal tab of that project.
 - Each tab title shows the branch and this dashboard's session state (`@claude_state`, written by the hooks `claude-dashboard setup` registers): ⏳ active, ❓ waiting, ✓ idle. A background tab that stops for input or finishes gets ● and a macOS notification.
