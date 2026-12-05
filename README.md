@@ -250,9 +250,9 @@ The checks above are a guess from the screen. Claude Code hooks can report the s
 
 `claude-dashboard hook` stores the state in the `@claude_state` option of the tmux session that runs Claude, and does nothing outside tmux. After `idle` (Claude finished its turn) the screen check above decides between `waiting` and `idle`. Claude Code fires no hook when you interrupt it or cancel a prompt, so the screen check also takes over when an `active` report sees no output for 30 seconds, or when the pane keeps changing more than 5 seconds after a `waiting` report. The state belongs to the tmux session, so two Claude panes in one session share it.
 
-## IntelliJ IDEA: Branch Tab Title
+## IntelliJ IDEA: Agent Tabs
 
-If you keep many projects open in IntelliJ IDEA (macOS merged window tabs), the [Branch Tab Title](https://github.com/seunggabi/intellij-branch-tab-title) plugin ([Marketplace](https://plugins.jetbrains.com/plugin/35988-branch-tab-title)) works with claude-dashboard:
+If you keep many projects open in IntelliJ IDEA (macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/intellij-agent-tabs) plugin (formerly Branch Tab Title) works with claude-dashboard:
 
 - Opening a project runs `claude-dashboard new` in a terminal tab of that project.
 - Each tab title shows the branch and this dashboard's session state (`@claude_state`, written by the hooks `claude-dashboard setup` registers): ⏳ active, ❓ waiting, ✓ idle. A background tab that stops for input or finishes gets ● and a macOS notification.
