@@ -45,6 +45,42 @@ func hookCommands(t *testing.T, data []byte, event string) []string {
 	return cmds
 }
 
+// hookMatchers returns the matcher of every group registered for event.
+func hookMatchers(t *testing.T, data []byte, event string) []string {
+	t.Helper()
+	var s struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, g := range s.Hooks[event] {
+		out = append(out, g.Matcher)
+	}
+	return out
+}
+
+// TestClaudeHooksMatchREADME keeps setup and the README recipe in step.
+func TestClaudeHooksMatchREADME(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range claudeHooks {
+		line := `"` + h.event + `": [{ `
+		if h.matcher != "" {
+			line += `"matcher": "` + h.matcher + `", `
+		}
+		line += `"hooks": [{ "type": "command", "command": "` + h.command + `" }] }]`
+		if !strings.Contains(string(readme), line) {
+			t.Errorf("README recipe lacks %s", line)
+		}
+	}
+}
+
 func TestSetupClaudeHooksCreatesFile(t *testing.T) {
 	home := withHome(t)
 
@@ -63,6 +99,9 @@ func TestSetupClaudeHooksCreatesFile(t *testing.T) {
 		cmds := hookCommands(t, data, h.event)
 		if len(cmds) != 1 || cmds[0] != h.command {
 			t.Errorf("%s: got %v, want [%s]", h.event, cmds, h.command)
+		}
+		if got := hookMatchers(t, data, h.event); len(got) != 1 || got[0] != h.matcher {
+			t.Errorf("%s: matchers %q, want [%q]", h.event, got, h.matcher)
 		}
 	}
 }
@@ -195,7 +234,10 @@ func TestPlanWritesNothing(t *testing.T) {
 	home := withHome(t)
 	plan := Plan()
 	for _, h := range claudeHooks {
-		if !strings.Contains(plan, h.event+": "+h.command) {
+		if !strings.Contains(plan, h.event) || !strings.Contains(plan, h.matcher) {
+			t.Errorf("plan does not list hook %s (matcher %q)", h.event, h.matcher)
+		}
+		if !strings.Contains(plan, h.command) {
 			t.Errorf("plan does not list hook %s: %s", h.event, h.command)
 		}
 	}

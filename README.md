@@ -63,7 +63,7 @@ Setup:
 
 - installs three helper scripts to `~/.local/bin/`
 - backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback
-- backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds Claude Code hooks that report each session's exact state (`UserPromptSubmit` and `PostToolUse` → `claude-dashboard hook active`, `Notification` → `claude-dashboard hook waiting`, `Stop` → `claude-dashboard hook idle`). Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
+- backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds the Claude Code hooks shown in [Exact status with Claude Code hooks](#exact-status-with-claude-code-hooks), which report each session's exact state. Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
 
 To preview the changes without applying them, run `claude-dashboard setup --dry-run`. To never be offered setup (for example on a shared machine), set `CLAUDE_DASHBOARD_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
 
@@ -233,7 +233,7 @@ claude-dashboard new my-project --path ~/code/foo -r
 
 ### Exact status with Claude Code hooks
 
-The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. `claude-dashboard setup` registers the `UserPromptSubmit`, `PostToolUse`, `Notification` and `Stop` hooks in `~/.claude/settings.json` for you. To configure them by hand instead (for example with finer matchers, as below), add this to `~/.claude/settings.json` before running setup (merge it into an existing `hooks` key); setup skips every event that already runs `claude-dashboard hook`:
+The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. `claude-dashboard setup` adds exactly these hooks to `~/.claude/settings.json` for you, keeping your other settings and hooks and skipping any event that already runs `claude-dashboard hook`. To add them by hand instead, merge this into the `hooks` key of `~/.claude/settings.json`:
 
 ```json
 {

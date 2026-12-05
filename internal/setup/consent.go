@@ -74,7 +74,11 @@ func Plan() string {
 	b.WriteString("\n  3. Back up ~/.claude/settings.json (if it exists), then add Claude Code hooks\n")
 	b.WriteString("     (skipping any event that already runs claude-dashboard hook):\n")
 	for _, h := range claudeHooks {
-		fmt.Fprintf(&b, "       - %s: %s\n", h.event, h.command)
+		event := h.event
+		if h.matcher != "" {
+			event += " (matcher " + h.matcher + ")"
+		}
+		fmt.Fprintf(&b, "       - %s: %s\n", event, h.command)
 	}
 	b.WriteString("\n  The exact text appended to ~/.tmux.conf:\n")
 	for _, line := range strings.Split(strings.TrimSpace(tmuxConfigBlock), "\n") {

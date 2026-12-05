@@ -16,17 +16,22 @@ const hookMarker = "claude-dashboard hook"
 // claudeHook is one Claude Code hook event and the command setup registers for it.
 type claudeHook struct {
 	event   string
+	matcher string // empty for events that take no matcher
 	command string
 }
 
 // claudeHooks are the hooks setup registers in ~/.claude/settings.json. The
 // command is the bare executable name, as in tmuxConfigBlock: it stays valid
 // across Homebrew upgrades and reinstalls, where an absolute path would not.
+// The list matches the recipe in the README's "Exact status with Claude Code
+// hooks" section.
 var claudeHooks = []claudeHook{
-	{"UserPromptSubmit", "claude-dashboard hook active"},
-	{"PostToolUse", "claude-dashboard hook active"},
-	{"Notification", "claude-dashboard hook waiting"},
-	{"Stop", "claude-dashboard hook idle"},
+	{"UserPromptSubmit", "", "claude-dashboard hook active"},
+	{"PostToolUse", "*", "claude-dashboard hook active"},
+	{"PermissionRequest", "*", "claude-dashboard hook waiting"},
+	{"Notification", "elicitation_dialog", "claude-dashboard hook waiting"},
+	{"Stop", "", "claude-dashboard hook idle"},
+	{"SessionEnd", "", "claude-dashboard hook idle"},
 }
 
 // claudeSettingsPath returns ~/.claude/settings.json.
@@ -110,8 +115,9 @@ func buildClaudeSettings(existing []byte) ([]byte, bool, error) {
 			Command string `json:"command"`
 		}
 		group, err := json.Marshal(struct {
-			Hooks []command `json:"hooks"`
-		}{[]command{{"command", h.command}}})
+			Matcher string    `json:"matcher,omitempty"`
+			Hooks   []command `json:"hooks"`
+		}{h.matcher, []command{{"command", h.command}}})
 		if err != nil {
 			return nil, false, err
 		}
