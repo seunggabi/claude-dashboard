@@ -63,6 +63,7 @@ Setup:
 
 - installs three helper scripts to `~/.local/bin/`
 - backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback
+- backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds Claude Code hooks that report each session's exact state (`UserPromptSubmit` and `PostToolUse` → `claude-dashboard hook active`, `Notification` → `claude-dashboard hook waiting`, `Stop` → `claude-dashboard hook idle`). Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
 
 To preview the changes without applying them, run `claude-dashboard setup --dry-run`. To never be offered setup (for example on a shared machine), set `CLAUDE_DASHBOARD_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
 
@@ -230,9 +231,9 @@ claude-dashboard new my-project --path ~/code/foo -r
 | `○ idle` | Gray | Neither of the above |
 | `⊘ terminal` | Blue | Claude is running in a terminal tab outside tmux (read-only) |
 
-### Exact status with Claude Code hooks (optional)
+### Exact status with Claude Code hooks
 
-The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. Add this to `~/.claude/settings.json` (merge it into an existing `hooks` key):
+The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. `claude-dashboard setup` registers the `UserPromptSubmit`, `PostToolUse`, `Notification` and `Stop` hooks in `~/.claude/settings.json` for you. To configure them by hand instead (for example with finer matchers, as below), add this to `~/.claude/settings.json` before running setup (merge it into an existing `hooks` key); setup skips every event that already runs `claude-dashboard hook`:
 
 ```json
 {
@@ -267,7 +268,7 @@ claude-dashboard                       # Launch TUI dashboard
 claude-dashboard new [name]            # Create session (auto-name if omitted)
 claude-dashboard attach <session>      # Attach directly (skip TUI)
 claude-dashboard status                # Waiting/active counts, used by the tmux status bar
-claude-dashboard setup                 # Install helper scripts & configure tmux (backs up ~/.tmux.conf)
+claude-dashboard setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
 claude-dashboard setup --dry-run       # Show what setup would change, change nothing
 claude-dashboard --version             # Show version
 claude-dashboard --help                # Show help
@@ -314,7 +315,7 @@ claude-dashboard/
 │   │   ├── process.go                # Process table via ps, CPU/memory aggregation
 │   │   └── ticker.go                 # Periodic refresh
 │   ├── setup/                        # `setup` command
-│   │   ├── setup.go                  # Installs helper scripts, edits ~/.tmux.conf
+│   │   ├── setup.go                  # Installs helper scripts, edits ~/.tmux.conf and ~/.claude/settings.json
 │   │   └── scripts/                  # Helper scripts embedded in the binary
 │   ├── ui/                           # View components
 │   │   ├── dashboard.go              # Session table

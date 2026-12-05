@@ -236,7 +236,7 @@ func printHelp() {
 
 Usage:
   claude-dashboard                                     Start the TUI dashboard
-  claude-dashboard setup [--dry-run]                   Install helper scripts and configure tmux
+  claude-dashboard setup [--dry-run]                   Install helper scripts, configure tmux and Claude hooks
                                                        (--dry-run only shows what would change)
   claude-dashboard new [NAME] [options]                Create a new session (name defaults to path)
   claude-dashboard attach NAME                         Attach to a session directly

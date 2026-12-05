@@ -240,6 +240,24 @@ func Setup(silent bool, version string) error {
 			fmt.Printf("   Previous config backed up to %s\n", backupPath)
 		}
 		fmt.Println()
+	}
+
+	if !silent {
+		fmt.Println("🔧 Registering Claude Code hooks...")
+	}
+
+	hooksBackup, err := SetupClaudeHooks()
+	if !silent {
+		if err != nil {
+			fmt.Printf("⚠️  Warning: Could not register Claude Code hooks: %v\n", err)
+			fmt.Println("   Add them by hand; see \"Exact status with Claude Code hooks\" in the README.")
+		} else {
+			fmt.Println("✅ Claude Code hooks registered in ~/.claude/settings.json")
+			if hooksBackup != "" {
+				fmt.Printf("   Previous settings backed up to %s\n", hooksBackup)
+			}
+		}
+		fmt.Println()
 		fmt.Println("🔄 Reloading tmux configuration...")
 	}
 
