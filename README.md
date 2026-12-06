@@ -17,6 +17,8 @@
 
 <sub>Recorded with [VHS](https://github.com/charmbracelet/vhs) from [`demo/demo.tape`](demo/demo.tape). The sessions in the recording run a stub in place of `claude`.</sub>
 
+> **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts a claude-dashboard session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
+
 ## Quick Start
 
 ### Homebrew
@@ -250,9 +252,9 @@ The checks above are a guess from the screen. Claude Code hooks can report the s
 
 `claude-dashboard hook` stores the state in the `@claude_state` option of the tmux session that runs Claude, and does nothing outside tmux. After `idle` (Claude finished its turn) the screen check above decides between `waiting` and `idle`. Claude Code fires no hook when you interrupt it or cancel a prompt, so the screen check also takes over when an `active` report sees no output for 30 seconds, or when the pane keeps changing more than 5 seconds after a `waiting` report. The state belongs to the tmux session, so two Claude panes in one session share it.
 
-## IntelliJ IDEA: Agent Tabs
+## JetBrains IDEs: Agent Tabs
 
-If you keep many projects open in IntelliJ IDEA (macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/jetbrains-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with claude-dashboard:
+If you keep many projects open in IntelliJ IDEA or another JetBrains IDE (best with macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/jetbrains-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with claude-dashboard:
 
 - Opening a project runs `claude-dashboard new` in a terminal tab of that project.
 - Each tab title shows the branch and this dashboard's session state (`@claude_state`, written by the hooks `claude-dashboard setup` registers): ⏳ active, ❓ waiting, ✓ idle. A background tab that stops for input or finishes gets ● and a macOS notification.

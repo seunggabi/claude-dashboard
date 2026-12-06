@@ -300,6 +300,10 @@ func Setup(silent bool, version string) error {
 		fmt.Println("  Press Ctrl+S in tmux to save entire pane history to file")
 		fmt.Println("  Check the status bar for version and mouse status")
 		fmt.Println()
+		if hint := AgentTabsHint(); hint != "" {
+			fmt.Println("  " + hint)
+			fmt.Println()
+		}
 	}
 
 	return nil
