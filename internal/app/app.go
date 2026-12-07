@@ -823,14 +823,23 @@ func statusInterval(n int) int {
 }
 
 // adjustStatusInterval sets status-interval for the session count, calling tmux
-// only when the value changed since the last run (remembered in a temp file).
+// only when the value changed since the last run. The value is kept in the
+// per-user cache dir, never a shared temp dir another user could pre-link.
 func adjustStatusInterval(client *tmux.Client, n int) {
 	want := strconv.Itoa(statusInterval(n))
-	file := filepath.Join(os.TempDir(), "claude-dashboard-status-interval")
-	if last, err := os.ReadFile(file); err == nil && string(last) == want {
-		return
+	var file string
+	if dir, err := os.UserCacheDir(); err == nil {
+		dir = filepath.Join(dir, "claude-dashboard")
+		if os.MkdirAll(dir, 0o700) == nil {
+			file = filepath.Join(dir, "status-interval")
+		}
 	}
-	if client.SetStatusInterval(context.Background(), statusInterval(n)) == nil {
+	if file != "" {
+		if last, err := os.ReadFile(file); err == nil && string(last) == want {
+			return
+		}
+	}
+	if client.SetStatusInterval(context.Background(), statusInterval(n)) == nil && file != "" {
 		_ = os.WriteFile(file, []byte(want), 0o600)
 	}
 }
