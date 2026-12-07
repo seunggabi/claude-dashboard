@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -776,7 +778,6 @@ func attach(name string) error {
 		return exec.Command("tmux", "switch-client", "-t", name).Run()
 	}
 
-
 	// Drain stdin right before attach to consume any pending DA1 response.
 	DrainStdin()
 	// Background: detect and clean DA1 residue (?6c) from pane
@@ -810,7 +811,28 @@ func StatusSummary() string {
 	if err != nil {
 		return ""
 	}
+	adjustStatusInterval(client, len(sessions))
 	return formatStatusSummary(sessions)
+}
+
+// statusInterval is the tmux status-interval for n sessions. Every attached
+// client re-runs `claude-dashboard status` each interval and each run scans all
+// processes, so the interval grows with the sessions to keep that load flat.
+func statusInterval(n int) int {
+	return min(5+2*n, 60)
+}
+
+// adjustStatusInterval sets status-interval for the session count, calling tmux
+// only when the value changed since the last run (remembered in a temp file).
+func adjustStatusInterval(client *tmux.Client, n int) {
+	want := strconv.Itoa(statusInterval(n))
+	file := filepath.Join(os.TempDir(), "claude-dashboard-status-interval")
+	if last, err := os.ReadFile(file); err == nil && string(last) == want {
+		return
+	}
+	if client.SetStatusInterval(context.Background(), statusInterval(n)) == nil {
+		_ = os.WriteFile(file, []byte(want), 0o600)
+	}
 }
 
 // formatStatusSummary renders counts with tmux style codes. Waiting is a badge

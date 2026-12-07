@@ -71,7 +71,7 @@ bind-key g display-popup -E -w 90% -h 80% claude-dashboard
 # claude-dashboard: Status bar with session counts, version check and mouse status
 set -g status-right-length 120
 set -g status-right "#(claude-dashboard status)#(~/.local/bin/claude-dashboard-status-bar) | [F12] #[fg=#{?mouse,green,red}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
-set -g status-interval 5
+set -g status-interval 30
 
 # claude-dashboard: Enable mouse mode by default
 set -g mouse on

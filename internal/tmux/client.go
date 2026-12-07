@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,6 +85,13 @@ func (c *Client) HasSession(ctx context.Context, name string) bool {
 	defer cancel()
 	// "=" forces an exact match; a bare name also matches by prefix.
 	return exec.CommandContext(ctx, c.tmuxPath, "has-session", "-t", "="+name).Run() == nil
+}
+
+// SetStatusInterval sets the global status-interval, in seconds.
+func (c *Client) SetStatusInterval(ctx context.Context, seconds int) error {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+	return exec.CommandContext(ctx, c.tmuxPath, "set-option", "-g", "status-interval", strconv.Itoa(seconds)).Run()
 }
 
 // KillSession kills a tmux session by name.

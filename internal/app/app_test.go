@@ -82,3 +82,11 @@ func TestFormatStatusSummary(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestStatusIntervalGrowsWithSessions(t *testing.T) {
+	for n, want := range map[int]int{0: 5, 1: 7, 17: 39, 27: 59, 100: 60} {
+		if got := statusInterval(n); got != want {
+			t.Errorf("statusInterval(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
