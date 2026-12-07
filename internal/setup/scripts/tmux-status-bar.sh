@@ -43,8 +43,10 @@ if [ -f "$VERSION_FILE" ]; then
     LATEST=$(cat "$VERSION_FILE")
 fi
 
-# Display version with update notification
-if [ -n "$LATEST" ] && [ "$CURRENT" != "$LATEST" ]; then
+# Display version with update notification. Only a newer release counts: the
+# latest tag is cached for an hour, so a fresh install can be ahead of it.
+NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$LATEST" | sort -V | tail -1)
+if [ -n "$LATEST" ] && [ "$CURRENT" != "$LATEST" ] && [ "$NEWEST" = "$LATEST" ]; then
     echo "📦 $CURRENT → $LATEST"
 else
     echo "✓ $CURRENT"
