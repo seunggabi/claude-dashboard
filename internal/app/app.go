@@ -803,6 +803,40 @@ func ExecAttach(name string) error {
 // StatusSummary returns the waiting and active session counts as tmux status
 // bar text, or "" when there is nothing to report or tmux is unavailable.
 func StatusSummary() string {
+	dir := cacheDir()
+	if dir == "" {
+		return computeStatusSummary()
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "status.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return computeStatusSummary()
+	}
+	defer lock.Close() // also releases the flock
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) != nil {
+		return computeStatusSummary()
+	}
+	return cachedStatus(filepath.Join(dir, "status"), statusTTL, computeStatusSummary)
+}
+
+// statusTTL is how long one status run serves the others. Every attached tmux
+// client runs `claude-dashboard status` in the same tick; under the lock the
+// first computes and the rest reuse its output instead of each scanning ps.
+const statusTTL = 5 * time.Second
+
+// cachedStatus returns file's content when it is younger than ttl, otherwise
+// computes and stores a fresh value.
+func cachedStatus(file string, ttl time.Duration, compute func() string) string {
+	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) < ttl {
+		if b, err := os.ReadFile(file); err == nil {
+			return string(b)
+		}
+	}
+	s := compute()
+	_ = os.WriteFile(file, []byte(s), 0o600)
+	return s
+}
+
+func computeStatusSummary() string {
 	client, err := tmux.NewClient()
 	if err != nil {
 		return ""
@@ -815,6 +849,20 @@ func StatusSummary() string {
 	return formatStatusSummary(sessions)
 }
 
+// cacheDir is the per-user cache dir, never a shared temp dir another user
+// could pre-link; "" when it cannot be made.
+func cacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	dir = filepath.Join(dir, "claude-dashboard")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return ""
+	}
+	return dir
+}
+
 // statusInterval is the tmux status-interval for n sessions. Every attached
 // client re-runs `claude-dashboard status` each interval and each run scans all
 // processes, so the interval grows with the sessions to keep that load flat.
@@ -823,16 +871,12 @@ func statusInterval(n int) int {
 }
 
 // adjustStatusInterval sets status-interval for the session count, calling tmux
-// only when the value changed since the last run. The value is kept in the
-// per-user cache dir, never a shared temp dir another user could pre-link.
+// only when the value changed since the last run.
 func adjustStatusInterval(client *tmux.Client, n int) {
 	want := strconv.Itoa(statusInterval(n))
 	var file string
-	if dir, err := os.UserCacheDir(); err == nil {
-		dir = filepath.Join(dir, "claude-dashboard")
-		if os.MkdirAll(dir, 0o700) == nil {
-			file = filepath.Join(dir, "status-interval")
-		}
+	if dir := cacheDir(); dir != "" {
+		file = filepath.Join(dir, "status-interval")
 	}
 	if file != "" {
 		if last, err := os.ReadFile(file); err == nil && string(last) == want {

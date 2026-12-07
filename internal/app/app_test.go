@@ -1,7 +1,11 @@
 package app
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -88,5 +92,26 @@ func TestStatusIntervalGrowsWithSessions(t *testing.T) {
 		if got := statusInterval(n); got != want {
 			t.Errorf("statusInterval(%d) = %d, want %d", n, got, want)
 		}
+	}
+}
+
+func TestCachedStatusReusesFreshValue(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "status")
+	calls := 0
+	compute := func() string { calls++; return fmt.Sprintf("v%d", calls) }
+
+	if got := cachedStatus(file, time.Minute, compute); got != "v1" {
+		t.Fatalf("first run = %q, want v1", got)
+	}
+	if got := cachedStatus(file, time.Minute, compute); got != "v1" || calls != 1 {
+		t.Fatalf("fresh cache = %q after %d computes, want v1 after 1", got, calls)
+	}
+
+	old := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := cachedStatus(file, time.Minute, compute); got != "v2" {
+		t.Fatalf("stale cache = %q, want v2", got)
 	}
 }
