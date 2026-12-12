@@ -260,16 +260,23 @@ gh_timed() {
 }
 
 # One-time, opt-in offer to star the repo. Never fails the install.
-# Silent when CLAUDE_DASHBOARD_NO_STAR is set, when already offered, or when
-# there is no terminal. Never stars without an explicit "y".
+# Silent when CLAUDE_DASHBOARD_NO_STAR or CI is set, when run as root, when
+# already offered, or unless both input and output are a terminal. Bash only
+# (the install itself also runs under plain sh). Never stars without an
+# explicit "y".
 offer_star() {
     local url="https://github.com/$REPO"
     local api="user/starred/$REPO"
     local marker="${HOME:-}/.claude-dashboard/star-offered"
-    local from_tty=0 answer=""
+    local from_tty=0 answer="" old_int=""
 
+    [ -n "${BASH_VERSION:-}" ] || return 0
     [ -n "${CLAUDE_DASHBOARD_NO_STAR:-}" ] && return 0
+    [ -n "${CI:-}" ] && return 0
     [ -n "${HOME:-}" ] || return 0
+    # As root (e.g. sudo) the marker and gh login would be root's, not the user's.
+    [ "$(id -u 2>/dev/null)" = "0" ] && return 0
+    [ -t 1 ] || return 0
     [ -e "$marker" ] && return 0
 
     # With `curl | bash`, stdin is the script, so ask on /dev/tty instead.
@@ -304,17 +311,20 @@ offer_star() {
 
     # Ctrl-C at the prompt means no, not a failed install. The read runs in a
     # subshell, which dies on SIGINT (bash 3.2 would not interrupt a trapped
-    # read); the parent only needs a handler so it survives.
+    # read); the parent only needs a handler so it survives. No answer within
+    # STAR_READ_TIMEOUT seconds (default 30) means no.
+    old_int=$(trap -p INT)
     trap : INT
-    echo ""
-    printf '%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}"
     if [ "$from_tty" -eq 1 ]; then
-        answer=$(read -r reply </dev/tty && printf '%s' "$reply") || answer=""
+        printf '\n%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}" >/dev/tty
+        answer=$(read -r -t "${STAR_READ_TIMEOUT:-30}" reply </dev/tty && printf '%s' "$reply") || answer=""
+        echo "" >/dev/tty
     else
-        answer=$(read -r reply && printf '%s' "$reply") || answer=""
+        printf '\n%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}"
+        answer=$(read -r -t "${STAR_READ_TIMEOUT:-30}" reply && printf '%s' "$reply") || answer=""
+        echo ""
     fi
-    trap - INT
-    echo ""
+    if [ -n "$old_int" ]; then eval "$old_int"; else trap - INT; fi
 
     case "$answer" in
         y*|Y*)
@@ -406,7 +416,6 @@ main() {
     offer_star || true
 }
 
-# Run main unless this file is being sourced (lets tests load the functions).
-if [ "${BASH_SOURCE[0]:-$0}" = "$0" ]; then
-    main "$@"
-fi
+# Tests set CLAUDE_DASHBOARD_INSTALL_SOURCED=1 and source this file to call
+# the functions alone.
+[ -n "${CLAUDE_DASHBOARD_INSTALL_SOURCED:-}" ] || main "$@"
