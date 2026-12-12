@@ -235,6 +235,111 @@ check_and_install_dependencies() {
     fi
 }
 
+# Run gh with a time limit (stock macOS has no `timeout`), never reading stdin.
+# Combined stdout+stderr goes to GH_OUT; the return code is gh's own
+# (124/143 on timeout).
+gh_timed() {
+    local f rc=0 pid wd
+    f=$(mktemp 2>/dev/null) || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 15 gh "$@" >"$f" 2>&1 </dev/null || rc=$?
+    elif command -v gtimeout >/dev/null 2>&1; then
+        gtimeout 15 gh "$@" >"$f" 2>&1 </dev/null || rc=$?
+    else
+        gh "$@" >"$f" 2>&1 </dev/null &
+        pid=$!
+        ( sleep 15; kill "$pid" ) >/dev/null 2>&1 &
+        wd=$!
+        { wait "$pid"; } 2>/dev/null || rc=$?
+        kill "$wd" >/dev/null 2>&1 || true
+        { wait "$wd"; } 2>/dev/null || true
+    fi
+    GH_OUT=$(cat "$f" 2>/dev/null) || GH_OUT=""
+    rm -f "$f"
+    return "$rc"
+}
+
+# One-time, opt-in offer to star the repo. Never fails the install.
+# Silent when CLAUDE_DASHBOARD_NO_STAR or CI is set, when run as root, when
+# already offered, or unless both input and output are a terminal. Bash only
+# (the install itself also runs under plain sh). Never stars without an
+# explicit "y".
+offer_star() {
+    local url="https://github.com/$REPO"
+    local api="user/starred/$REPO"
+    local marker="${HOME:-}/.claude-dashboard/star-offered"
+    local from_tty=0 answer="" old_int=""
+
+    [ -n "${BASH_VERSION:-}" ] || return 0
+    [ -n "${CLAUDE_DASHBOARD_NO_STAR:-}" ] && return 0
+    [ -n "${CI:-}" ] && return 0
+    [ -n "${HOME:-}" ] || return 0
+    # As root (e.g. sudo) the marker and gh login would be root's, not the user's.
+    [ "$(id -u 2>/dev/null)" = "0" ] && return 0
+    [ -t 1 ] || return 0
+    [ -e "$marker" ] && return 0
+
+    # With `curl | bash`, stdin is the script, so ask on /dev/tty instead.
+    if [ ! -t 0 ]; then
+        { : </dev/tty; } 2>/dev/null || return 0
+        from_tty=1
+    fi
+
+    # Record the offer first so re-running (upgrading) never asks twice.
+    # If it cannot be recorded, stay quiet rather than risk nagging.
+    mkdir -p "${marker%/*}" 2>/dev/null && : >"$marker" 2>/dev/null || return 0
+
+    if ! command -v gh >/dev/null 2>&1; then
+        echo ""
+        print_info "If claude-dashboard is useful, a star helps: $url"
+        return 0
+    fi
+
+    local rc=0
+    gh_timed api --hostname github.com "$api" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        return 0 # already starred
+    fi
+    case "$GH_OUT" in
+        *"HTTP 404"*) ;;
+        *)
+            echo ""
+            print_info "If claude-dashboard is useful, a star helps: $url"
+            return 0
+            ;;
+    esac
+
+    # Ctrl-C at the prompt means no, not a failed install. The read runs in a
+    # subshell, which dies on SIGINT (bash 3.2 would not interrupt a trapped
+    # read); the parent only needs a handler so it survives. No answer within
+    # STAR_READ_TIMEOUT seconds (default 30) means no.
+    old_int=$(trap -p INT)
+    trap : INT
+    if [ "$from_tty" -eq 1 ]; then
+        printf '\n%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}" >/dev/tty
+        answer=$(read -r -t "${STAR_READ_TIMEOUT:-30}" reply </dev/tty && printf '%s' "$reply") || answer=""
+        echo "" >/dev/tty
+    else
+        printf '\n%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}"
+        answer=$(read -r -t "${STAR_READ_TIMEOUT:-30}" reply && printf '%s' "$reply") || answer=""
+        echo ""
+    fi
+    if [ -n "$old_int" ]; then eval "$old_int"; else trap - INT; fi
+
+    case "$answer" in
+        y*|Y*)
+            rc=0
+            gh_timed api --hostname github.com -X PUT "$api" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                print_info "Thank you for the star!"
+            else
+                print_info "Could not star it. If claude-dashboard is useful, a star helps: $url"
+            fi
+            ;;
+    esac
+    return 0
+}
+
 # Main installation flow
 main() {
     local binary_name="$DEFAULT_BINARY_NAME"
@@ -307,6 +412,10 @@ main() {
     echo ""
     print_info "Then run: $binary_name"
     echo ""
+
+    offer_star || true
 }
 
-main "$@"
+# Tests set CLAUDE_DASHBOARD_INSTALL_SOURCED=1 and source this file to call
+# the functions alone.
+[ -n "${CLAUDE_DASHBOARD_INSTALL_SOURCED:-}" ] || main "$@"
