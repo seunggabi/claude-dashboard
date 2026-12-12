@@ -235,6 +235,101 @@ check_and_install_dependencies() {
     fi
 }
 
+# Run gh with a time limit (stock macOS has no `timeout`), never reading stdin.
+# Combined stdout+stderr goes to GH_OUT; the return code is gh's own
+# (124/143 on timeout).
+gh_timed() {
+    local f rc=0 pid wd
+    f=$(mktemp 2>/dev/null) || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 15 gh "$@" >"$f" 2>&1 </dev/null || rc=$?
+    elif command -v gtimeout >/dev/null 2>&1; then
+        gtimeout 15 gh "$@" >"$f" 2>&1 </dev/null || rc=$?
+    else
+        gh "$@" >"$f" 2>&1 </dev/null &
+        pid=$!
+        ( sleep 15; kill "$pid" ) >/dev/null 2>&1 &
+        wd=$!
+        { wait "$pid"; } 2>/dev/null || rc=$?
+        kill "$wd" >/dev/null 2>&1 || true
+        { wait "$wd"; } 2>/dev/null || true
+    fi
+    GH_OUT=$(cat "$f" 2>/dev/null) || GH_OUT=""
+    rm -f "$f"
+    return "$rc"
+}
+
+# One-time, opt-in offer to star the repo. Never fails the install.
+# Silent when CLAUDE_DASHBOARD_NO_STAR is set, when already offered, or when
+# there is no terminal. Never stars without an explicit "y".
+offer_star() {
+    local url="https://github.com/$REPO"
+    local api="user/starred/$REPO"
+    local marker="${HOME:-}/.claude-dashboard/star-offered"
+    local from_tty=0 answer=""
+
+    [ -n "${CLAUDE_DASHBOARD_NO_STAR:-}" ] && return 0
+    [ -n "${HOME:-}" ] || return 0
+    [ -e "$marker" ] && return 0
+
+    # With `curl | bash`, stdin is the script, so ask on /dev/tty instead.
+    if [ ! -t 0 ]; then
+        { : </dev/tty; } 2>/dev/null || return 0
+        from_tty=1
+    fi
+
+    # Record the offer first so re-running (upgrading) never asks twice.
+    # If it cannot be recorded, stay quiet rather than risk nagging.
+    mkdir -p "${marker%/*}" 2>/dev/null && : >"$marker" 2>/dev/null || return 0
+
+    if ! command -v gh >/dev/null 2>&1; then
+        echo ""
+        print_info "If claude-dashboard is useful, a star helps: $url"
+        return 0
+    fi
+
+    local rc=0
+    gh_timed api --hostname github.com "$api" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        return 0 # already starred
+    fi
+    case "$GH_OUT" in
+        *"HTTP 404"*) ;;
+        *)
+            echo ""
+            print_info "If claude-dashboard is useful, a star helps: $url"
+            return 0
+            ;;
+    esac
+
+    # Ctrl-C at the prompt means no, not a failed install. The read runs in a
+    # subshell, which dies on SIGINT (bash 3.2 would not interrupt a trapped
+    # read); the parent only needs a handler so it survives.
+    trap : INT
+    echo ""
+    printf '%b' "${GREEN}Star $REPO on GitHub? [y/N] ${NC}"
+    if [ "$from_tty" -eq 1 ]; then
+        answer=$(read -r reply </dev/tty && printf '%s' "$reply") || answer=""
+    else
+        answer=$(read -r reply && printf '%s' "$reply") || answer=""
+    fi
+    trap - INT
+    echo ""
+
+    case "$answer" in
+        y*|Y*)
+            rc=0
+            gh_timed api --hostname github.com -X PUT "$api" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                print_info "Thank you for the star!"
+            else
+                print_info "Could not star it. If claude-dashboard is useful, a star helps: $url"
+            fi
+            ;;
+    esac
+    return 0
+}
+
 # Main installation flow
 main() {
     local binary_name="$DEFAULT_BINARY_NAME"
@@ -307,6 +402,11 @@ main() {
     echo ""
     print_info "Then run: $binary_name"
     echo ""
+
+    offer_star || true
 }
 
-main "$@"
+# Run main unless this file is being sourced (lets tests load the functions).
+if [ "${BASH_SOURCE[0]:-$0}" = "$0" ]; then
+    main "$@"
+fi

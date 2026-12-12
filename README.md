@@ -39,6 +39,8 @@ This installs the binary to `~/.local/bin`. To install it under a different name
 curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash -s -- --name <your-binary-name>
 ```
 
+When the install finishes in a terminal, the script offers once to star this repo on GitHub with your `gh` login (`[y/N]`, default no). **Nothing is starred unless you answer `y`.** If you have already starred it, you are not asked; if `gh` is missing or not signed in, you only see the link. It is offered a single time, so re-running the installer to upgrade never asks again. To turn it off, set `CLAUDE_DASHBOARD_NO_STAR=1` (for example `curl -fsSL ... | CLAUDE_DASHBOARD_NO_STAR=1 bash`). With no terminal (CI, scripts), nothing is asked.
+
 ### Go
 
 ```bash
