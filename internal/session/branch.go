@@ -60,18 +60,27 @@ func gitBranch(dir string) string {
 // dir: the short status, then the diff against HEAD.
 //
 // The repository is not trusted to choose programs: its fsmonitor, external
-// diff, textconv and filter commands are all turned off for these calls.
+// diff and textconv are turned off, and nothing is run when it defines a
+// filter of its own.
 func GitChanges(dir string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("no working directory for session")
 	}
 	base := []string{"-C", dir, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
-	// A filter named in the repository's own config would run on status and
-	// diff; an empty command turns it off. Filters from the user's global
-	// config (git-lfs) are theirs and stay.
-	names, _ := gitCommand(append(base, "config", "--local", "--name-only", "--get-regexp", `^filter\.`)...).Output()
-	for _, name := range strings.Fields(string(names)) {
-		base = append(base, "-c", name+"=")
+	// status and diff run the filters git config names. The user's own
+	// (global, system) are theirs; one the repository defines is not shown.
+	scopes, err := gitCommand(append(base, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", `^filter\.`)...).Output()
+	// Exit status 1 means no filter at all. Any other failure (an older git
+	// without --show-scope) leaves the question open, so nothing is run.
+	if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
+		return "", fmt.Errorf("git config: %v", err)
+	}
+	// Output is SCOPE NUL NAME NUL ...
+	fields := strings.Split(string(scopes), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		if fields[i] != "global" && fields[i] != "system" {
+			return "", fmt.Errorf("not shown: this repository's git config defines its own filter (%s)", printable(fields[i+1]))
+		}
 	}
 
 	var b strings.Builder
@@ -92,7 +101,8 @@ func GitChanges(dir string) (string, error) {
 
 func gitCommand(args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	// No lock files, and no fetch of missing objects from a remote the repository names.
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
 	return cmd
 }
 
