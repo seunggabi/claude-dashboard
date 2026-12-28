@@ -201,6 +201,14 @@ func TestFilterSessions_matchesByName(t *testing.T) {
 	}
 }
 
+func TestFilterSessions_matchesByAgent(t *testing.T) {
+	sessions := []Session{{Name: "a", Agent: "claude"}, {Name: "b", Agent: "codex"}}
+	result := FilterSessions(sessions, "codex")
+	if len(result) != 1 || result[0].Name != "b" {
+		t.Errorf("expected only the codex session, got %+v", result)
+	}
+}
+
 func TestFilterSessions_matchesByProject(t *testing.T) {
 	sessions := makeSessions()
 	result := FilterSessions(sessions, "beta-service")

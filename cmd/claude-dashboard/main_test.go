@@ -29,6 +29,20 @@ func TestParseNewArgs(t *testing.T) {
 	}
 }
 
+func TestNotifyCommand(t *testing.T) {
+	got := notifyCommand("darwin", `a"b\c`)
+	want := `display notification "a\"b\\c is waiting for you" with title "claude-dashboard"`
+	if len(got) != 3 || got[0] != "osascript" || got[2] != want {
+		t.Errorf("darwin: got %q, want script %q", got, want)
+	}
+	if got := notifyCommand("linux", "s"); len(got) != 4 || got[1] != "--" || got[3] != "s is waiting for you" {
+		t.Errorf("linux: got %q", got)
+	}
+	if got := notifyCommand("windows", "s"); got != nil {
+		t.Errorf("windows: got %q, want nil", got)
+	}
+}
+
 func TestDefaultSessionName(t *testing.T) {
 	tests := []struct{ path, home, want string }{
 		{"/home/me/project/foo", "/home/me", "project-foo"},

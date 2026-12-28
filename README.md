@@ -147,6 +147,7 @@ Sessions run inside tmux - close your terminal, shut your laptop, and come back 
 | `K`       | Kill session (with confirmation)           |
 | `Ctrl+K`  | Kill all idle sessions (with confirmation) |
 | `l`       | View session logs                          |
+| `g`       | View uncommitted git changes               |
 | `d`       | Session detail view                        |
 | `o`       | Overview: title, last prompt and todos     |
 | `/`       | Filter / search sessions                   |
@@ -196,6 +197,9 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 - **Attach / Detach** (`enter` / `Ctrl+B d`) - Attach to tmux sessions and return to the dashboard on detach. Terminal sessions are read-only: they can be viewed but not attached or killed.
 - **Overview** - Press `o` to see every session at once: its title, the last prompt you typed, and its unfinished todos. Read from the Claude Code conversation log, so nothing has to be configured.
 - **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from claude-dashboard, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
+- **Git Changes** (`g`) - `git status` and `git diff HEAD` of the session's directory, so you can see what an agent changed without attaching. New (untracked) files are listed by name only, and output over 2 MB is cut. No program that git config names is run for this (fsmonitor, external diff, textconv, filters such as git-lfs), so a file a filter converts can show as changed.
+- **CLI Column** - Shows whether a session runs `claude` or `codex`. The filter matches it too. Hidden when the terminal is narrower than 124 columns.
+- **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 
 ### Create Session
@@ -246,7 +250,7 @@ claude-dashboard new --cli codex
 
 To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in the [configuration](#configuration).
 
-- The session detail view (`d`) shows which agent a session runs.
+- The CLI column and the session detail view (`d`) show which agent a session runs.
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
 - A tmux session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in any of its panes. A `codex` binary under another name is not recognised.
@@ -289,6 +293,7 @@ session_prefix: "cd-"      # Prefix for sessions created by claude-dashboard
 default_dir: ""            # Directory pre-filled in the new session form (default: current directory)
 log_history: 1000          # Number of pane lines shown in the log viewer
 cli: claude                # Agent CLI that new sessions run: claude or codex
+notify: false              # Desktop notification when a session starts waiting for you
 ```
 
 ## Usage

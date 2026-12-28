@@ -18,6 +18,7 @@ var DashboardColumns = []struct {
 	{"#", 4},
 	{"NAME", 0},    // flexible width
 	{"PROJECT", 20},
+	{"CLI", 8},
 	{"BRANCH", 20},
 	{"STATUS", 12},
 	{"UPTIME", 10},
@@ -37,6 +38,13 @@ func RenderDashboard(sessions []session.Session, cursor int, width int, scrollOf
 			fixedWidth += col.Width + 2
 		}
 	}
+	// The CLI column is the first to go when the row does not fit.
+	cliWidth := DashboardColumns[3].Width
+	cliTitle := DashboardColumns[3].Title
+	if width < minWidthWithCLI {
+		fixedWidth -= cliWidth + 2
+		cliWidth, cliTitle = 0, ""
+	}
 	flexWidth := width - fixedWidth
 	if flexWidth < 30 {
 		flexWidth = 30
@@ -49,13 +57,14 @@ func RenderDashboard(sessions []session.Session, cursor int, width int, scrollOf
 		DashboardColumns[0].Title,
 		DashboardColumns[1].Title,
 		DashboardColumns[2].Title,
-		DashboardColumns[3].Title,
+		cliTitle,
 		DashboardColumns[4].Title,
 		DashboardColumns[5].Title,
 		DashboardColumns[6].Title,
 		DashboardColumns[7].Title,
 		DashboardColumns[8].Title,
-		nameWidth, pathWidth,
+		DashboardColumns[9].Title,
+		nameWidth, cliWidth, pathWidth,
 	)
 	b.WriteString(styles.Header.Render(header))
 	b.WriteString("\n")
@@ -87,13 +96,14 @@ func RenderDashboard(sessions []session.Session, cursor int, width int, scrollOf
 			fmt.Sprintf("%d", i+1),
 			truncate(s.Name, nameWidth),
 			truncate(s.Project, DashboardColumns[2].Width-2),
-			truncate(s.Branch, DashboardColumns[3].Width-2),
+			truncate(s.Agent, cliWidth),
+			truncate(s.Branch, DashboardColumns[4].Width-2),
 			s.StatusString(),
 			s.Uptime(),
 			fmt.Sprintf("%.1f%%", s.CPU),
 			fmt.Sprintf("%.1f%%", s.Memory),
 			truncatePath(s.Path, pathWidth),
-			nameWidth, pathWidth,
+			nameWidth, cliWidth, pathWidth,
 		)
 
 		// The session's color marker takes the first margin column.
@@ -126,9 +136,13 @@ func RenderDashboard(sessions []session.Session, cursor int, width int, scrollOf
 	return b.String()
 }
 
-func renderRow(idx, name, project, branch, status, uptime, cpu, mem, path string, nameWidth, pathWidth int) string {
-	return fmt.Sprintf("  %-4s%-*s  %-20s%-20s%-12s%-10s%-8s%-8s%-*s",
-		idx, nameWidth, name, project, branch, status, uptime, cpu, mem, pathWidth, path)
+// minWidthWithCLI is the terminal width below which the CLI column is hidden:
+// the row without it, at its smallest, plus the column.
+const minWidthWithCLI = 124
+
+func renderRow(idx, name, project, cli, branch, status, uptime, cpu, mem, path string, nameWidth, cliWidth, pathWidth int) string {
+	return fmt.Sprintf("  %-4s%-*s  %-20s%-*s%-20s%-12s%-10s%-8s%-8s%-*s",
+		idx, nameWidth, name, project, cliWidth, cli, branch, status, uptime, cpu, mem, pathWidth, path)
 }
 
 func truncate(s string, maxLen int) string {
