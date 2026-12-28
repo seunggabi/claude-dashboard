@@ -296,6 +296,7 @@ Keybindings:
   K       Kill session
   ctrl+k  Kill all idle sessions
   l       View logs
+  g       Uncommitted git changes
   d       Session detail
   o       Overview (title, last prompt, todos)
   /       Filter
