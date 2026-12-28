@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -61,9 +62,8 @@ func gitBranch(dir string) string {
 // GitChanges returns the uncommitted changes in the repository that contains
 // dir: the short status, then the diff against HEAD.
 //
-// The repository is not trusted to choose programs: its fsmonitor, external
-// diff and textconv are turned off, and nothing is run when it defines a
-// filter of its own.
+// The repository is not trusted to choose programs: fsmonitor, external diff,
+// textconv and every filter driver are turned off for these calls.
 func GitChanges(dir string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("no working directory for session")
@@ -71,50 +71,97 @@ func GitChanges(dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	base := []string{"-C", dir, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false"}
-	// status and diff run the filters git config names. The user's own
-	// (global, system) are theirs; one the repository defines is not shown.
-	// git-lfs, a filter users have globally, takes more programs from lfs.* keys.
-	scopes, err := gitCommand(ctx, append(base, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", `^(filter|lfs\.extension|lfs\.customtransfer)\.`)...).Output()
-	// Exit status 1 means no filter at all. Any other failure (an older git
-	// without --show-scope) leaves the question open, so nothing is run.
+
+	// status and diff run the filter drivers git config names (git-lfs is
+	// one). Each is given empty commands here, so none starts.
+	keys, err := gitOutput(ctx, nil, append(base, "config", "--includes", "--name-only", "-z", "--get-regexp", `^filter\.`)...)
+	// Exit status 1 means no filter at all. After any other failure nothing is run.
 	if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
 		return "", fmt.Errorf("git config: %v", err)
 	}
-	// Output is SCOPE NUL NAME NUL ...
-	fields := strings.Split(string(scopes), "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		if fields[i] != "global" && fields[i] != "system" {
-			return "", fmt.Errorf("not shown: this repository's git config defines its own filter (%s)", printable(fields[i+1]))
+	drivers := filterDrivers(keys)
+	// Passed in the environment, which keeps a key apart from its value
+	// whatever characters the repository put in the driver's name.
+	var off []string
+	for _, d := range drivers {
+		for _, kv := range [][2]string{{"clean", ""}, {"smudge", ""}, {"process", ""}, {"required", "false"}} {
+			n := len(off) / 2
+			off = append(off,
+				fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, d, kv[0]),
+				fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, kv[1]))
 		}
 	}
+	off = append(off, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(off)/2))
 
 	var b strings.Builder
 	for _, args := range [][]string{
 		{"status", "--short", "--branch", "--ignore-submodules=all"},
 		{"diff", "HEAD", "--stat", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"},
 	} {
-		out, err := gitCommand(ctx, append(base, args...)...).CombinedOutput()
-		if len(out) > maxGitOutput {
-			out = append(out[:maxGitOutput], "\n... truncated: the output is larger than 2 MB\n"...)
-		}
-		text := printable(string(out))
+		out, err := gitOutput(ctx, off, append(base, args...)...)
+		text := printable(out)
 		// Only status decides: diff HEAD also fails in a repository with no commit.
 		if err != nil && args[0] == "status" {
 			return "", fmt.Errorf("git status: %s", strings.TrimSpace(text))
 		}
 		fmt.Fprintf(&b, "$ git %s\n%s\n", strings.Join(args[:2], " "), text)
 	}
+	if len(drivers) > 0 {
+		fmt.Fprintf(&b, "note: git filters are not run here (%s); files they convert can show as changed.\n", printable(strings.Join(drivers, ", ")))
+	}
 	return b.String(), nil
+}
+
+// filterDrivers returns the driver names in NUL-separated filter.NAME.VAR keys.
+func filterDrivers(keys string) []string {
+	var names []string
+	for _, key := range strings.Split(keys, "\x00") {
+		name, ok := strings.CutPrefix(key, "filter.")
+		if i := strings.LastIndex(name, "."); ok && i > 0 && !slices.Contains(names, name[:i]) {
+			names = append(names, name[:i])
+		}
+	}
+	return names
 }
 
 // maxGitOutput caps what one git call may put in the viewer.
 const maxGitOutput = 2 << 20
 
-func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+// gitOutput runs git and returns its output, stdout and stderr together. Past
+// maxGitOutput the output is cut and git is stopped; that is not an error.
+func gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	// No lock files, and no fetch of missing objects from a remote the repository names.
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
-	return cmd
+	cmd.Env = append(append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"), env...)
+	// A child of git that outlives it would keep the pipe open.
+	cmd.WaitDelay = time.Second
+	w := &capWriter{stop: cancel}
+	cmd.Stdout, cmd.Stderr = w, w
+	err := cmd.Run()
+	if w.full {
+		return string(w.buf) + "\n... truncated: the output is larger than 2 MB\n", nil
+	}
+	return string(w.buf), err
+}
+
+// capWriter keeps the first maxGitOutput bytes and then calls stop.
+type capWriter struct {
+	buf  []byte
+	full bool
+	stop func()
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := maxGitOutput - len(w.buf); len(p) > room {
+		w.buf = append(w.buf, p[:room]...)
+		w.full = true
+		w.stop()
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	return len(p), nil
 }
 
 // printable replaces control characters, which a terminal would act on, in

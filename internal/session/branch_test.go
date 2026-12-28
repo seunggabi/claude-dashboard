@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,7 +73,9 @@ func TestGitChanges(t *testing.T) {
 
 	file := filepath.Join(dir, "a.txt")
 	_ = os.WriteFile(file, []byte("one\n"), 0o644)
-	git("add", "a.txt")
+	other := filepath.Join(dir, "b.md")
+	_ = os.WriteFile(other, []byte("x\n"), 0o644)
+	git("add", "a.txt", "b.md")
 	git("commit", "-q", "-m", "init")
 	_ = os.WriteFile(file, []byte("two\n"), 0o644)
 
@@ -98,33 +101,54 @@ func TestGitChanges(t *testing.T) {
 		t.Errorf("git's own colours should be off, leaving only the file's escape marked: %q", out)
 	}
 
-	// A filter of the repository's own, also through an included file: refused.
+	// Filters, the repository's own or through an included file, and with a
+	// name made to break a key=value argument: none may start.
 	run := "sh -c 'touch " + marker + "; cat'"
-	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("a.txt filter=evil\n*.md filter=a=b\n"), 0o644)
+	_ = os.WriteFile(other, []byte("y\n"), 0o644)
 	included := filepath.Join(t.TempDir(), "inc")
-	_ = os.WriteFile(included, []byte("[filter \"evil\"]\n\tclean = "+run+"\n"), 0o644)
+	_ = os.WriteFile(included, []byte("[filter \"evil\"]\n\tclean = "+run+"\n\trequired = true\n"), 0o644)
 	git("config", "include.path", included)
-	if _, err := GitChanges(dir); err == nil || !strings.Contains(err.Error(), "filter") {
-		t.Errorf("included filter: expected a refusal, got %v", err)
-	}
-	git("config", "--unset", "include.path")
-	git("config", "filter.evil.clean", run)
-	if _, err := GitChanges(dir); err == nil || !strings.Contains(err.Error(), "filter") {
-		t.Errorf("local filter: expected a refusal, got %v", err)
+	git("config", "filter.a=b.clean", run)
+	git("config", "filter.a=b.process", run)
+
+	out, err = GitChanges(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Error("a program named in the repository's config was run")
 	}
-	git("config", "--unset", "filter.evil.clean")
-	git("config", "lfs.extension.evil.clean", run)
-	if _, err := GitChanges(dir); err == nil {
-		t.Error("local lfs extension: expected a refusal")
+	if !strings.Contains(out, "note: git filters are not run here") || !strings.Contains(out, "evil") {
+		t.Errorf("output should say which filters were skipped:\n%s", out)
 	}
-	git("config", "--unset", "lfs.extension.evil.clean")
-	out, _ = GitChanges(dir)
 	for _, want := range []string{" M a.txt", "-one", "+two"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestFilterDrivers(t *testing.T) {
+	got := filterDrivers("filter.lfs.clean\x00filter.lfs.process\x00filter.a.b.smudge\x00filter.x\x00other.k\x00")
+	if strings.Join(got, "|") != "lfs|a.b" {
+		t.Errorf("filterDrivers = %q, want [lfs a.b]", got)
+	}
+}
+
+func TestGitOutput_stopsAtTheCap(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "alias.flood", "!yes"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	// "yes" never ends: only the cap can return here.
+	out, err := gitOutput(context.Background(), nil, "-C", dir, "flood")
+	if err != nil || !strings.Contains(out, "truncated") || len(out) > maxGitOutput+100 {
+		t.Errorf("len=%d err=%v", len(out), err)
 	}
 }
