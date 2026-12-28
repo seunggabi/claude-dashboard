@@ -36,7 +36,7 @@ func HelpBar(width int, context string) string {
 	var hints string
 	switch context {
 	case "dashboard":
-		hints = "↑/↓:nav  enter:attach  l:logs  d:detail  o:overview  n:new  K:kill  ^k:kill-idle  ^s:save(attached)  /:filter  ?:help  q:quit"
+		hints = "↑/↓:nav  enter:attach  l:logs  g:git  d:detail  o:overview  n:new  K:kill  ^k:kill-idle  ^s:save(attached)  /:filter  ?:help  q:quit"
 	case "logs":
 		hints = "↑/↓/j/k:scroll  pgup/pgdn:page  esc:back  q:quit"
 	case "overview":

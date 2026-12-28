@@ -171,6 +171,17 @@ func TestLoad_cliAcceptsKnownAgentsOnly(t *testing.T) {
 	}
 }
 
+func TestLoad_notifyIsOffUnlessSet(t *testing.T) {
+	if DefaultConfig().Notify {
+		t.Error("notify should default to off")
+	}
+	restore := writeTempConfig(t, "notify: true\n")
+	defer restore()
+	if !Load().Notify {
+		t.Error("notify: true was not loaded")
+	}
+}
+
 func TestLoad_zeroLogHistoryKeepsDefault(t *testing.T) {
 	restore := writeTempConfig(t, "log_history: 0\n")
 	defer restore()

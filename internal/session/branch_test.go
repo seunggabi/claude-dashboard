@@ -2,7 +2,9 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +45,44 @@ func TestGitBranch(t *testing.T) {
 	for dir, want := range cases {
 		if got := gitBranch(dir); got != want {
 			t.Errorf("gitBranch(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestGitChanges(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	if _, err := GitChanges(dir); err == nil {
+		t.Error("expected an error outside a repository")
+	}
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if out, err := GitChanges(dir); err != nil || !strings.Contains(out, "$ git status") {
+		t.Errorf("repository with no commit: out=%q err=%v", out, err)
+	}
+
+	file := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(file, []byte("one\n"), 0o644)
+	git("add", "a.txt")
+	git("commit", "-q", "-m", "init")
+	_ = os.WriteFile(file, []byte("two\n"), 0o644)
+
+	out, err := GitChanges(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{" M a.txt", "-one", "+two"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 }

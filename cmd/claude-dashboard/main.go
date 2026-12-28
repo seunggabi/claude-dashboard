@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -132,6 +133,29 @@ func runHook(state string) {
 	}
 	value := fmt.Sprintf("%s:%d", state, time.Now().Unix())
 	_ = exec.Command("tmux", "set-option", "-q", "-t", pane, "@claude_state", value).Run()
+
+	if state == "waiting" && config.Load().Notify {
+		name, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
+		if cmd := notifyCommand(runtime.GOOS, strings.TrimSpace(string(name))); cmd != nil {
+			// Not waited for: the hook must return at once.
+			_ = exec.Command(cmd[0], cmd[1:]...).Start()
+		}
+	}
+}
+
+// notifyCommand is the desktop notification command for a session that
+// waits for the user, nil on a system without one.
+func notifyCommand(goos, sessionName string) []string {
+	text := sessionName + " is waiting for you"
+	switch goos {
+	case "darwin":
+		// The text sits inside an AppleScript string literal.
+		quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
+		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "claude-dashboard"`}
+	case "linux":
+		return []string{"notify-send", "claude-dashboard", text}
+	}
+	return nil
 }
 
 // parseNewArgs parses the arguments that follow "new". A leading argument that

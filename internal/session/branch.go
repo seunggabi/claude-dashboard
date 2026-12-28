@@ -1,7 +1,9 @@
 package session
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -51,4 +53,25 @@ func gitBranch(dir string) string {
 		}
 		dir = parent
 	}
+}
+
+// GitChanges returns the uncommitted changes in the repository that contains
+// dir: the short status, then the diff against HEAD.
+func GitChanges(dir string) (string, error) {
+	if dir == "" {
+		return "", fmt.Errorf("no working directory for session")
+	}
+	var b strings.Builder
+	for _, args := range [][]string{
+		{"status", "--short", "--branch"},
+		{"diff", "HEAD", "--stat", "--patch"},
+	} {
+		out, err := exec.Command("git", append([]string{"-C", dir, "--no-pager"}, args...)...).CombinedOutput()
+		// Only status decides: diff HEAD also fails in a repository with no commit.
+		if err != nil && args[0] == "status" {
+			return "", fmt.Errorf("git status: %s", strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(&b, "$ git %s\n%s\n", strings.Join(args, " "), out)
+	}
+	return b.String(), nil
 }

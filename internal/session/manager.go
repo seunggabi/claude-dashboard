@@ -158,7 +158,8 @@ func FilterSessions(sessions []Session, query string) []Session {
 			strings.Contains(strings.ToLower(s.Project), query) ||
 			strings.Contains(strings.ToLower(string(s.Status)), query) ||
 			strings.Contains(strings.ToLower(s.Path), query) ||
-			strings.Contains(strings.ToLower(s.Branch), query) {
+			strings.Contains(strings.ToLower(s.Branch), query) ||
+			strings.Contains(s.Agent, query) {
 			filtered = append(filtered, s)
 		}
 	}

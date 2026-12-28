@@ -36,6 +36,7 @@ func RenderHelp(width int) string {
 				{"K", "Kill session (with confirm)"},
 				{"ctrl+k", "Kill all idle sessions"},
 				{"l", "View session logs"},
+				{"g", "View uncommitted git changes of the session's directory"},
 				{"ctrl+s", "Save pane history (when attached to session)"},
 				{"d", "View session detail"},
 				{"o", "Overview: title, last prompt and todos of every session"},

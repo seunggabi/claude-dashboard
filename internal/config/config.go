@@ -18,6 +18,7 @@ type Config struct {
 	DefaultDir      string        `yaml:"default_dir"`
 	LogHistory      int           `yaml:"log_history"`
 	Agent           string        `yaml:"cli"`
+	Notify          bool          `yaml:"notify"`
 }
 
 // configFile is the YAML representation.
@@ -27,6 +28,7 @@ type configFile struct {
 	DefaultDir      string `yaml:"default_dir"`
 	LogHistory      int    `yaml:"log_history"`
 	Agent           string `yaml:"cli"`
+	Notify          bool   `yaml:"notify"`
 }
 
 // DefaultConfig returns the default configuration.
@@ -82,6 +84,7 @@ func Load() *Config {
 	if cf.LogHistory > 0 {
 		cfg.LogHistory = cf.LogHistory
 	}
+	cfg.Notify = cf.Notify
 	// An unknown name would fail every new session; keep the default instead.
 	if slices.Contains(tmux.AgentNames, cf.Agent) {
 		cfg.Agent = cf.Agent

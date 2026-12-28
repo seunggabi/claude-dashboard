@@ -104,6 +104,7 @@ type SummariesMsg map[string]conversation.Summary
 type LogsMsg struct {
 	Content string
 	Err     error
+	Top     bool // show the start of the content instead of its end
 }
 
 // New creates a new app model.
@@ -191,6 +192,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.logView.SetContent(msg.Content)
+		if msg.Top {
+			m.logView.Viewport.GotoTop()
+		}
 		return m, nil
 
 	case tea.KeyMsg:
@@ -307,6 +311,19 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "d":
 		if _, ok := m.selected(); ok {
 			m.view = ViewDetail
+		}
+	case "g":
+		if s, ok := m.selected(); ok {
+			m.view = ViewLogs
+			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.height)
+			return m, func() tea.Msg {
+				content, err := session.GitChanges(s.Path)
+				if err != nil {
+					// Shown in the view: "not a git repository" is an answer, not a failure.
+					content = err.Error()
+				}
+				return LogsMsg{Content: content, Top: true}
+			}
 		}
 	case "/":
 		m.filtering = true
