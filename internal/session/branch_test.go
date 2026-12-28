@@ -80,6 +80,26 @@ func TestGitChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The repository names programs to run; none of them may start.
+	marker := filepath.Join(t.TempDir(), "ran")
+	run := "sh -c 'touch " + marker + "; cat'"
+	git("config", "filter.evil.clean", run)
+	git("config", "filter.evil.process", run)
+	git("config", "core.fsmonitor", "touch "+marker)
+	git("config", "diff.external", "touch "+marker)
+	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+	_ = os.WriteFile(file, []byte("two\x1b[31m\n"), 0o644)
+
+	out, err = GitChanges(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("a program named in the repository's config was run")
+	}
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("escape character reached the output: %q", out)
+	}
 	for _, want := range []string{" M a.txt", "-one", "+two"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
