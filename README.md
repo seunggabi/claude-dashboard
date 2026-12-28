@@ -19,6 +19,8 @@
 
 > **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts a claude-dashboard session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
 
+> **Using ChatGPT's Codex CLI?** `codex` sessions are listed, created and attached too, with a few limits. See [Codex CLI sessions](#codex-cli-sessions).
+
 ## Quick Start
 
 ### Homebrew
@@ -187,7 +189,7 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 ## Features
 
 - **Session Dashboard** - All Claude sessions in one table with real-time status, CPU/memory, and uptime (auto-refreshes every 2s).
-- **Session Detection** - Lists tmux sessions created by claude-dashboard, any other tmux session with `claude` in its process tree, and Claude processes running in plain terminal tabs.
+- **Session Detection** - Lists tmux sessions created by claude-dashboard, any other tmux session with `claude` or `codex` in its process tree, and Claude or Codex processes running in plain terminal tabs.
 - **Log Viewer** (`l`) - For tmux sessions, the pane scrollback. For terminal sessions, the conversation history from the `.jsonl` files in `~/.claude/projects/`.
 - **Attach / Detach** (`enter` / `Ctrl+B d`) - Attach to tmux sessions and return to the dashboard on detach. Terminal sessions are read-only: they can be viewed but not attached or killed.
 - **Overview** - Press `o` to see every session at once: its title, the last prompt you typed, and its unfinished todos. Read from the Claude Code conversation log, so nothing has to be configured.
@@ -203,6 +205,7 @@ claude-dashboard new                   # Auto-name from current directory
 claude-dashboard new my-project        # Explicit name
 claude-dashboard new --path ~/project  # Specify directory
 claude-dashboard new --args "--model opus"
+claude-dashboard new --cli codex       # Run OpenAI Codex CLI instead of claude
 ```
 
 Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
@@ -211,7 +214,7 @@ If a session with the same name already exists, `new` attaches to it instead.
 
 #### Claude CLI Pass-through Options
 
-Flags other than `--path` and `--args` are forwarded to `claude`:
+Flags other than `--path`, `--cli` and `--args` are forwarded to the agent. For `claude`:
 
 | Flag | Description |
 |------|-------------|
@@ -232,6 +235,19 @@ claude-dashboard new my-project --path ~/code/foo -r
 | `◎ waiting` | Amber | One of the last 20 pane lines ends with `?` or contains a `y/n` prompt |
 | `○ idle` | Gray | Neither of the above |
 | `⊘ terminal` | Blue | Claude is running in a terminal tab outside tmux (read-only) |
+
+### Codex CLI sessions
+
+```bash
+claude-dashboard new --cli codex
+```
+
+To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in the [configuration](#configuration).
+
+- The session detail view (`d`) shows which agent a session runs.
+- Status comes from the screen check above; the hooks below are Claude Code only.
+- The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
+- A session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in it. Under any other name it is shown as `claude`.
 
 ### Exact status with Claude Code hooks
 
@@ -269,6 +285,7 @@ refresh_interval: 2s       # Auto-refresh interval
 session_prefix: "cd-"      # Prefix for sessions created by claude-dashboard
 default_dir: ""            # Directory pre-filled in the new session form (default: current directory)
 log_history: 1000          # Number of pane lines shown in the log viewer
+cli: claude                # Agent CLI that new sessions run: claude or codex
 ```
 
 ## Usage

@@ -28,6 +28,7 @@ func RenderDetail(s *session.Session, width int) string {
 	}{
 		{"Name", s.Name},
 		{"Project", s.Project},
+		{"Agent", s.Agent},
 		{"Status", s.StatusString()},
 		{"Uptime", s.Uptime()},
 		{"PID", s.PID},

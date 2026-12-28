@@ -486,7 +486,7 @@ func (m Model) View() string {
 			b.WriteString(ui.RenderDetail(&s, m.width))
 		}
 	case ViewCreate:
-		b.WriteString(ui.RenderCreateForm(m.createForm, m.width))
+		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
 		b.WriteString(ui.RenderHelp(m.width))
 	case ViewOverview:
@@ -596,6 +596,12 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 	if s.Managed {
 		return m.fetchLogs(s.Name)
 	}
+	if s.Agent != "claude" {
+		// Only Claude Code logs are read; they are found by directory alone.
+		return func() tea.Msg {
+			return LogsMsg{Content: "Conversation history is only available for claude sessions."}
+		}
+	}
 	return m.fetchConversation(s.Path)
 }
 
@@ -634,7 +640,7 @@ func (m Model) killSessions(names []string) tea.Cmd {
 
 func (m Model) createSession(name, dir string) tea.Cmd {
 	return func() tea.Msg {
-		err := m.manager.Create(context.Background(), name, dir, "")
+		err := m.manager.Create(context.Background(), name, dir, m.cfg.Agent, "")
 		return CreateMsg{Err: err}
 	}
 }
@@ -662,7 +668,8 @@ func (m Model) loadSummaries() tea.Cmd {
 	return func() tea.Msg {
 		out := SummariesMsg{}
 		for _, s := range sessions {
-			if s.Path == "" {
+			// Summaries come from Claude Code logs, looked up by directory only.
+			if s.Path == "" || s.Agent != "claude" {
 				continue
 			}
 			if sum, err := conversation.ReadSummary(s.Path); err == nil {
@@ -915,12 +922,16 @@ func formatStatusSummary(sessions []session.Session) string {
 	return strings.Join(parts, " ") + " | "
 }
 
-// CreateSession creates a new Claude session from CLI (non-TUI).
-func CreateSession(name, projectDir, claudeArgs string) error {
+// CreateSession creates a new session from CLI (non-TUI). An empty agent
+// means the configured one.
+func CreateSession(name, projectDir, agent, claudeArgs string) error {
+	if agent == "" {
+		agent = config.Load().Agent
+	}
 	client, err := tmux.NewClient()
 	if err != nil {
 		return fmt.Errorf("tmux is required: %w", err)
 	}
 	mgr := session.NewManager(client)
-	return mgr.Create(context.Background(), name, projectDir, claudeArgs)
+	return mgr.Create(context.Background(), name, projectDir, agent, claudeArgs)
 }

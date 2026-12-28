@@ -80,7 +80,7 @@ func main() {
 			}
 			os.Exit(0)
 		case "new":
-			name, path, claudeArgs := parseNewArgs(os.Args[2:])
+			name, path, agent, claudeArgs := parseNewArgs(os.Args[2:])
 			if path == "" {
 				path, _ = os.Getwd()
 			}
@@ -90,7 +90,7 @@ func main() {
 			}
 			sessionName := session.SessionPrefix + name
 
-			err := app.CreateSession(name, path, claudeArgs)
+			err := app.CreateSession(name, path, agent, claudeArgs)
 			switch {
 			case err == nil:
 				fmt.Printf("Session '%s' created in %s\n", sessionName, path)
@@ -131,9 +131,9 @@ func runHook(state string) {
 }
 
 // parseNewArgs parses the arguments that follow "new". A leading argument that
-// is not a flag is the session name. --path and --args are consumed here;
-// every other argument is forwarded to claude.
-func parseNewArgs(args []string) (name, path, claudeArgs string) {
+// is not a flag is the session name. --path, --cli and --args are consumed
+// here; every other argument is forwarded to the agent.
+func parseNewArgs(args []string) (name, path, agent, claudeArgs string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name = args[0]
 		args = args[1:]
@@ -147,6 +147,11 @@ func parseNewArgs(args []string) (name, path, claudeArgs string) {
 				path = args[i+1]
 				i++
 			}
+		case "--cli":
+			if i+1 < len(args) {
+				agent = args[i+1]
+				i++
+			}
 		case "--args":
 			if i+1 < len(args) {
 				forwarded = append(forwarded, args[i+1])
@@ -156,7 +161,7 @@ func parseNewArgs(args []string) (name, path, claudeArgs string) {
 			forwarded = append(forwarded, args[i])
 		}
 	}
-	return name, path, strings.Join(forwarded, " ")
+	return name, path, agent, strings.Join(forwarded, " ")
 }
 
 // invalidNameChars matches characters that are not allowed in a session name.
@@ -247,7 +252,8 @@ Usage:
 
 New Session Options:
   --path <dir>         Working directory (default: current dir)
-  --args <claude-args> Arguments to pass to claude (e.g. "--model opus")
+  --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
+  --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
 
 Keybindings:
   enter   Attach to session

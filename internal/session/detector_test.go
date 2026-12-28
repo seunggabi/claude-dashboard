@@ -124,12 +124,12 @@ func TestHasAncestorIn(t *testing.T) {
 
 func TestTerminalSessions_skipsTmuxPanesAndDetachedProcesses(t *testing.T) {
 	table := monitor.ProcessTable{
-		"10": {PID: "10", PPID: "1", TTY: "pts/1", Args: "-zsh"},                    // tmux pane shell
-		"11": {PID: "11", PPID: "10", TTY: "pts/1", Args: "claude --model opus"},    // claude under the pane
+		"10": {PID: "10", PPID: "1", TTY: "pts/1", Args: "-zsh"},                     // tmux pane shell
+		"11": {PID: "11", PPID: "10", TTY: "pts/1", Args: "claude --model opus"},     // claude under the pane
 		"20": {PID: "20", PPID: "1", TTY: "pts/3", Args: "/usr/local/bin/claude -c"}, // claude in a terminal
-		"21": {PID: "21", PPID: "1", TTY: "pts/2", Args: "claude"},                  // another terminal
-		"30": {PID: "30", PPID: "1", TTY: "?", Args: "claude"},                      // no TTY
-		"40": {PID: "40", PPID: "1", TTY: "pts/4", Args: "vim claude"},              // not claude
+		"21": {PID: "21", PPID: "1", TTY: "pts/2", Args: "claude"},                   // another terminal
+		"30": {PID: "30", PPID: "1", TTY: "?", Args: "claude"},                       // no TTY
+		"40": {PID: "40", PPID: "1", TTY: "pts/4", Args: "vim claude"},               // not claude
 	}
 
 	got := terminalSessions(table, map[string]bool{"10": true})
@@ -142,6 +142,51 @@ func TestTerminalSessions_skipsTmuxPanesAndDetachedProcesses(t *testing.T) {
 	}
 	if got[0].Managed || got[0].Status != StatusTerminal {
 		t.Errorf("terminal session should be unmanaged with terminal status: %+v", got[0])
+	}
+}
+
+func TestAgentOf(t *testing.T) {
+	cases := map[string]string{
+		"claude --model opus":              "claude",
+		"/usr/local/bin/claude -c":         "claude",
+		"/opt/homebrew/bin/codex":          "codex",
+		"node /usr/lib/codex/bin/codex.js": "codex",
+		"vim claude":                       "",
+		"-zsh":                             "",
+		"codex-helper":                     "",
+		"":                                 "",
+	}
+	for args, want := range cases {
+		if got := agentOf(args); got != want {
+			t.Errorf("agentOf(%q) = %q, want %q", args, got, want)
+		}
+	}
+}
+
+func TestSessionAgent_nearestAgentWinsAndDefaultsToClaude(t *testing.T) {
+	table := monitor.ProcessTable{
+		"10": {PID: "10", PPID: "1", Args: "-zsh"},
+		"11": {PID: "11", PPID: "10", Args: "codex"},
+		"12": {PID: "12", PPID: "11", Args: "claude -p review"}, // codex calling claude
+		"20": {PID: "20", PPID: "1", Args: "-zsh"},
+	}
+	children := buildProcChildren(table)
+	if got := sessionAgent("10", table, children); got != "codex" {
+		t.Errorf("sessionAgent = %q, want codex", got)
+	}
+	if got := sessionAgent("20", table, children); got != "claude" {
+		t.Errorf("sessionAgent with no agent = %q, want claude", got)
+	}
+}
+
+func TestTerminalSessions_listsCodexWithItsAgent(t *testing.T) {
+	table := monitor.ProcessTable{
+		"21": {PID: "21", PPID: "1", TTY: "pts/2", Args: "node /usr/lib/codex/bin/codex.js"},
+		"22": {PID: "22", PPID: "21", TTY: "pts/2", Args: "/usr/lib/codex/vendor/bin/codex"}, // started by the launcher
+	}
+	got := terminalSessions(table, nil)
+	if len(got) != 1 || got[0].Agent != "codex" {
+		t.Errorf("expected one codex terminal session, got %+v", got)
 	}
 }
 
