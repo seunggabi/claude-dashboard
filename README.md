@@ -78,7 +78,7 @@ To preview the changes without applying them, run `claude-dashboard setup --dry-
 Type just **`cdn`** instead of `claude-dashboard new`:
 
 ```bash
-# One-line setup (adds the alias to your shell rc file)
+# One-line setup (adds cdn, and cxn for codex, to your shell rc file)
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/alias.sh)
 ```
 
@@ -89,6 +89,7 @@ source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard
 cdn -r                                 # Resume (interactive picker)
 cdn -c                                 # Continue most recent conversation
 cdn my-project -r                      # Resume with session name
+cxn                                    # Same as cdn, but runs codex
 ```
 
 ### 🔄 Upgrade
@@ -250,6 +251,12 @@ claude-dashboard new --cli codex
 
 To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in the [configuration](#configuration).
 
+The [alias setup](#-pro-tip-super-fast-session-creation) adds `cxn` for this next to `cdn`:
+
+```bash
+alias cxn='claude-dashboard new --cli codex'
+```
+
 - The CLI column and the session detail view (`d`) show which agent a session runs.
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
@@ -363,7 +370,7 @@ claude-dashboard/
 │   └── styles/styles.go              # Lipgloss styles
 ├── demo/                             # VHS tape and stub for recording the demo
 ├── install.sh                        # Install script
-├── alias.sh                          # Adds the cdn alias
+├── alias.sh                          # Adds the cdn and cxn aliases
 ├── Makefile                          # build, install, test, demo
 └── .goreleaser.yml                   # Release automation
 ```
