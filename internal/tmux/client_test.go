@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -210,6 +211,20 @@ func TestBuildProcChildren_singleEntry(t *testing.T) {
 	children := result["1"]
 	if len(children) != 1 || children[0].PID != "42" {
 		t.Errorf("expected child {PID:42}, got %+v", children)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// orderPanePIDs
+// ---------------------------------------------------------------------------
+
+func TestOrderPanePIDs_activeWindowFirst(t *testing.T) {
+	got := orderPanePIDs("0 11\n1 22\n1 23\n0 14\n")
+	if strings.Join(got, ",") != "22,23,11,14" {
+		t.Errorf("orderPanePIDs = %v, want [22 23 11 14]", got)
+	}
+	if got := orderPanePIDs(""); len(got) != 0 {
+		t.Errorf("orderPanePIDs of empty output = %v, want none", got)
 	}
 }
 

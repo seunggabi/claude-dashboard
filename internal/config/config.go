@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/seunggabi/claude-dashboard/internal/tmux"
 	"gopkg.in/yaml.v3"
 )
 
@@ -80,7 +82,8 @@ func Load() *Config {
 	if cf.LogHistory > 0 {
 		cfg.LogHistory = cf.LogHistory
 	}
-	if cf.Agent != "" {
+	// An unknown name would fail every new session; keep the default instead.
+	if slices.Contains(tmux.AgentNames, cf.Agent) {
 		cfg.Agent = cf.Agent
 	}
 

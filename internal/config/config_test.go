@@ -157,6 +157,20 @@ func TestLoad_invalidDurationStringIsIgnored(t *testing.T) {
 	}
 }
 
+func TestLoad_cliAcceptsKnownAgentsOnly(t *testing.T) {
+	restore := writeTempConfig(t, "cli: codex\n")
+	if got := Load().Agent; got != "codex" {
+		t.Errorf("cli: codex gave %q", got)
+	}
+	restore()
+
+	restore = writeTempConfig(t, "cli: Codexx\n")
+	defer restore()
+	if got := Load().Agent; got != "claude" {
+		t.Errorf("unknown cli should keep the default, got %q", got)
+	}
+}
+
 func TestLoad_zeroLogHistoryKeepsDefault(t *testing.T) {
 	restore := writeTempConfig(t, "log_history: 0\n")
 	defer restore()

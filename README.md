@@ -247,7 +247,8 @@ To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in th
 - The session detail view (`d`) shows which agent a session runs.
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
-- A session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in it. Under any other name it is shown as `claude`.
+- A tmux session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in any of its panes. A `codex` binary under another name is not recognised.
+- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and asks for a name: `claude-dashboard new NAME --cli codex`.
 
 ### Exact status with Claude Code hooks
 

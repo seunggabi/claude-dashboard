@@ -146,18 +146,36 @@ type ProcEntry struct {
 // AgentNames are the agent CLIs whose sessions are tracked. The first is the default.
 var AgentNames = []string{"claude", "codex"}
 
-// NamesAgent reports whether s contains an agent name.
-func NamesAgent(s string) bool {
-	s = strings.ToLower(s)
-	for _, a := range AgentNames {
-		if strings.Contains(s, a) {
-			return true
-		}
+// SessionPanePIDs returns the PID of every pane process in a session, the
+// active window's panes first, so the first one is what GetSessionPID returns.
+func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", name, "-F", "#{window_active} #{pane_pid}").Output()
+	if err != nil {
+		return nil
 	}
-	return false
+	return orderPanePIDs(string(out))
 }
 
-// HasClaudeProcess checks if a session has an agent process in its process tree.
+// orderPanePIDs parses "WINDOW_ACTIVE PID" lines, active window first.
+func orderPanePIDs(out string) []string {
+	var active, rest []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		flag, pid, ok := strings.Cut(line, " ")
+		if !ok || pid == "" {
+			continue
+		}
+		if flag == "1" {
+			active = append(active, pid)
+		} else {
+			rest = append(rest, pid)
+		}
+	}
+	return append(active, rest...)
+}
+
+// HasClaudeProcess checks if a session has a claude process in its process tree.
 // procChildren maps each PID to its children ProcEntry values.
 func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren map[string][]ProcEntry) bool {
 	// Check pane current command first (fast path).
@@ -167,7 +185,7 @@ func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren
 	out, err := cmd.Output()
 	if err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if NamesAgent(line) {
+			if strings.Contains(strings.ToLower(line), "claude") {
 				return true
 			}
 		}
@@ -195,7 +213,7 @@ func BuildProcChildren(entries []struct{ PID, PPID, Args string }) map[string][]
 }
 
 // hasClaudeDescendant checks if any descendant process of the given PID has
-// an agent name in its command.
+// "claude" in its command.
 func hasClaudeDescendant(rootPID string, procChildren map[string][]ProcEntry) bool {
 	// BFS from rootPID
 	queue := []string{rootPID}
@@ -209,7 +227,7 @@ func hasClaudeDescendant(rootPID string, procChildren map[string][]ProcEntry) bo
 		visited[current] = true
 
 		for _, child := range procChildren[current] {
-			if NamesAgent(child.Args) {
+			if strings.Contains(strings.ToLower(child.Args), "claude") {
 				return true
 			}
 			queue = append(queue, child.PID)

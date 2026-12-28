@@ -925,7 +925,8 @@ func formatStatusSummary(sessions []session.Session) string {
 // CreateSession creates a new session from CLI (non-TUI). An empty agent
 // means the configured one.
 func CreateSession(name, projectDir, agent, claudeArgs string) error {
-	if agent == "" {
+	asked := agent != ""
+	if !asked {
 		agent = config.Load().Agent
 	}
 	client, err := tmux.NewClient()
@@ -933,5 +934,15 @@ func CreateSession(name, projectDir, agent, claudeArgs string) error {
 		return fmt.Errorf("tmux is required: %w", err)
 	}
 	mgr := session.NewManager(client)
-	return mgr.Create(context.Background(), name, projectDir, agent, claudeArgs)
+	err = mgr.Create(context.Background(), name, projectDir, agent, claudeArgs)
+	// --cli must not attach to a session that runs the other agent.
+	if asked && errors.Is(err, session.ErrSessionExists) {
+		sessions, _ := mgr.List(context.Background())
+		for _, s := range sessions {
+			if s.Name == session.SessionPrefix+name && s.Agent != agent {
+				return fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", s.Name, s.Agent, agent)
+			}
+		}
+	}
+	return err
 }
