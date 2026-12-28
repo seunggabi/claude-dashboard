@@ -35,7 +35,7 @@ func TestNotifyCommand(t *testing.T) {
 	if len(got) != 3 || got[0] != "osascript" || got[2] != want {
 		t.Errorf("darwin: got %q, want script %q", got, want)
 	}
-	if got := notifyCommand("linux", "s"); len(got) != 3 || got[0] != "notify-send" || got[2] != "s is waiting for you" {
+	if got := notifyCommand("linux", "s"); len(got) != 4 || got[1] != "--" || got[3] != "s is waiting for you" {
 		t.Errorf("linux: got %q", got)
 	}
 	if got := notifyCommand("windows", "s"); got != nil {

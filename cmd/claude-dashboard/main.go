@@ -135,8 +135,9 @@ func runHook(state string) {
 	_ = exec.Command("tmux", "set-option", "-q", "-t", pane, "@claude_state", value).Run()
 
 	if state == "waiting" && config.Load().Notify {
-		name, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
-		if cmd := notifyCommand(runtime.GOOS, strings.TrimSpace(string(name))); cmd != nil {
+		out, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
+		name := strings.TrimSpace(string(out))
+		if cmd := notifyCommand(runtime.GOOS, name); cmd != nil && name != "" {
 			// Not waited for: the hook must return at once.
 			_ = exec.Command(cmd[0], cmd[1:]...).Start()
 		}
@@ -153,7 +154,8 @@ func notifyCommand(goos, sessionName string) []string {
 		quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
 		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "claude-dashboard"`}
 	case "linux":
-		return []string{"notify-send", "claude-dashboard", text}
+		// "--": a session name may start with "-".
+		return []string{"notify-send", "--", "claude-dashboard", text}
 	}
 	return nil
 }

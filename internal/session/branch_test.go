@@ -84,14 +84,18 @@ func TestGitChanges(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	git("config", "core.fsmonitor", "touch "+marker)
 	git("config", "diff.external", "touch "+marker)
-	_ = os.WriteFile(file, []byte("two\x1b[31m\n"), 0o644)
+	git("config", "color.ui", "always")
+	_ = os.WriteFile(file, []byte("two\x1b[31m\r\n"), 0o644)
 
 	out, err = GitChanges(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsRune(out, 0x1b) {
-		t.Errorf("escape character reached the output: %q", out)
+	if strings.ContainsAny(out, "\x1b\r\uFFFD") && !strings.Contains(out, "+two\uFFFD[31m\n") {
+		t.Errorf("escape or carriage return reached the output: %q", out)
+	}
+	if !strings.Contains(out, "## ") || strings.Count(out, "\uFFFD") != 1 {
+		t.Errorf("git's own colours should be off, leaving only the file's escape marked: %q", out)
 	}
 
 	// A filter of the repository's own, also through an included file: refused.
@@ -112,6 +116,11 @@ func TestGitChanges(t *testing.T) {
 		t.Error("a program named in the repository's config was run")
 	}
 	git("config", "--unset", "filter.evil.clean")
+	git("config", "lfs.extension.evil.clean", run)
+	if _, err := GitChanges(dir); err == nil {
+		t.Error("local lfs extension: expected a refusal")
+	}
+	git("config", "--unset", "lfs.extension.evil.clean")
 	out, _ = GitChanges(dir)
 	for _, want := range []string{" M a.txt", "-one", "+two"} {
 		if !strings.Contains(out, want) {

@@ -1,11 +1,13 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -66,10 +68,13 @@ func GitChanges(dir string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("no working directory for session")
 	}
-	base := []string{"-C", dir, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	base := []string{"-C", dir, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false"}
 	// status and diff run the filters git config names. The user's own
 	// (global, system) are theirs; one the repository defines is not shown.
-	scopes, err := gitCommand(append(base, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", `^filter\.`)...).Output()
+	// git-lfs, a filter users have globally, takes more programs from lfs.* keys.
+	scopes, err := gitCommand(ctx, append(base, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", `^(filter|lfs\.extension|lfs\.customtransfer)\.`)...).Output()
 	// Exit status 1 means no filter at all. Any other failure (an older git
 	// without --show-scope) leaves the question open, so nothing is run.
 	if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
@@ -88,7 +93,10 @@ func GitChanges(dir string) (string, error) {
 		{"status", "--short", "--branch", "--ignore-submodules=all"},
 		{"diff", "HEAD", "--stat", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"},
 	} {
-		out, err := gitCommand(append(base, args...)...).CombinedOutput()
+		out, err := gitCommand(ctx, append(base, args...)...).CombinedOutput()
+		if len(out) > maxGitOutput {
+			out = append(out[:maxGitOutput], "\n... truncated: the output is larger than 2 MB\n"...)
+		}
 		text := printable(string(out))
 		// Only status decides: diff HEAD also fails in a repository with no commit.
 		if err != nil && args[0] == "status" {
@@ -99,8 +107,11 @@ func GitChanges(dir string) (string, error) {
 	return b.String(), nil
 }
 
-func gitCommand(args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+// maxGitOutput caps what one git call may put in the viewer.
+const maxGitOutput = 2 << 20
+
+func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	// No lock files, and no fetch of missing objects from a remote the repository names.
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
 	return cmd
@@ -110,6 +121,9 @@ func gitCommand(args ...string) *exec.Cmd {
 // text that comes from files the agent wrote.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
+		if r == '\r' {
+			return -1 // CRLF files: drop, do not mark every line
+		}
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {
 			return '\uFFFD'
 		}

@@ -65,6 +65,7 @@ type Model struct {
 
 	// Sub-views
 	logView    ui.LogView
+	logSeq     int // counts log views opened, see LogsMsg.Seq
 	createForm ui.CreateForm
 	filterText textinput.Model
 	filtering  bool
@@ -105,6 +106,7 @@ type LogsMsg struct {
 	Content string
 	Err     error
 	Top     bool // show the start of the content instead of its end
+	Seq     int  // log view the content was loaded for
 }
 
 // New creates a new app model.
@@ -187,6 +189,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.refreshSessions
 
 	case LogsMsg:
+		// A slow load must not land in a log view opened after it.
+		if msg.Seq != m.logSeq {
+			return m, nil
+		}
 		if msg.Err != nil {
 			m.err = msg.Err
 			return m, nil
@@ -316,13 +322,15 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			m.view = ViewLogs
 			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.height)
+			m.logSeq++
+			seq := m.logSeq
 			return m, func() tea.Msg {
 				content, err := session.GitChanges(s.Path)
 				if err != nil {
 					// Shown in the view: "not a git repository" is an answer, not a failure.
 					content = err.Error()
 				}
-				return LogsMsg{Content: content, Top: true}
+				return LogsMsg{Content: content, Top: true, Seq: seq}
 			}
 		}
 	case "/":
@@ -610,16 +618,18 @@ func (m *Model) confirmKill(s session.Session) {
 func (m *Model) openLogs(s session.Session) tea.Cmd {
 	m.view = ViewLogs
 	m.logView = ui.NewLogView(s.Name, m.width, m.height)
+	m.logSeq++
+	seq := m.logSeq
 	if s.Managed {
-		return m.fetchLogs(s.Name)
+		return m.fetchLogs(s.Name, seq)
 	}
 	if s.Agent != "claude" {
 		// Only Claude Code logs are read; they are found by directory alone.
 		return func() tea.Msg {
-			return LogsMsg{Content: "Conversation history is only available for claude sessions."}
+			return LogsMsg{Content: "Conversation history is only available for claude sessions.", Seq: seq}
 		}
 	}
-	return m.fetchConversation(s.Path)
+	return m.fetchConversation(s.Path, seq)
 }
 
 // visibleSessionRows returns how many session rows fit in the content area.
@@ -662,10 +672,10 @@ func (m Model) createSession(name, dir string) tea.Cmd {
 	}
 }
 
-func (m Model) fetchLogs(name string) tea.Cmd {
+func (m Model) fetchLogs(name string, seq int) tea.Cmd {
 	return func() tea.Msg {
 		content, err := m.manager.GetLogs(context.Background(), name, m.cfg.LogHistory)
-		return LogsMsg{Content: content, Err: err}
+		return LogsMsg{Content: content, Err: err, Seq: seq}
 	}
 }
 
@@ -697,10 +707,10 @@ func (m Model) loadSummaries() tea.Cmd {
 	}
 }
 
-func (m Model) fetchConversation(path string) tea.Cmd {
+func (m Model) fetchConversation(path string, seq int) tea.Cmd {
 	return func() tea.Msg {
 		content, err := m.manager.GetConversation(path, 50)
-		return LogsMsg{Content: content, Err: err}
+		return LogsMsg{Content: content, Err: err, Seq: seq}
 	}
 }
 
