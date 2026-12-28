@@ -75,7 +75,8 @@ func TestGitChanges(t *testing.T) {
 	_ = os.WriteFile(file, []byte("one\n"), 0o644)
 	other := filepath.Join(dir, "b.md")
 	_ = os.WriteFile(other, []byte("x\n"), 0o644)
-	git("add", "a.txt", "b.md")
+	_ = os.WriteFile(filepath.Join(dir, "c.bin"), []byte("x\n"), 0o644)
+	git("add", "a.txt", "b.md", "c.bin")
 	git("commit", "-q", "-m", "init")
 	_ = os.WriteFile(file, []byte("two\n"), 0o644)
 
@@ -104,10 +105,11 @@ func TestGitChanges(t *testing.T) {
 	// Filters, the repository's own or through an included file, and with a
 	// name made to break a key=value argument: none may start.
 	run := "sh -c 'touch " + marker + "; cat'"
-	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("a.txt filter=evil\n*.md filter=a=b\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("a.txt filter=evil\n*.md filter=a=b\nc.bin filter=\n"), 0o644)
 	_ = os.WriteFile(other, []byte("y\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "c.bin"), []byte("y\n"), 0o644)
 	included := filepath.Join(t.TempDir(), "inc")
-	_ = os.WriteFile(included, []byte("[filter \"evil\"]\n\tclean = "+run+"\n\trequired = true\n"), 0o644)
+	_ = os.WriteFile(included, []byte("[filter \"evil\"]\n\tclean = "+run+"\n\trequired = true\n[filter \"\"]\n\tclean = "+run+"\n"), 0o644)
 	git("config", "include.path", included)
 	git("config", "filter.a=b.clean", run)
 	git("config", "filter.a=b.process", run)
@@ -130,9 +132,17 @@ func TestGitChanges(t *testing.T) {
 }
 
 func TestFilterDrivers(t *testing.T) {
-	got := filterDrivers("filter.lfs.clean\x00filter.lfs.process\x00filter.a.b.smudge\x00filter.x\x00other.k\x00")
-	if strings.Join(got, "|") != "lfs|a.b" {
-		t.Errorf("filterDrivers = %q, want [lfs a.b]", got)
+	got := filterDrivers("filter.lfs.clean\x00filter.lfs.process\x00filter.a.b.smudge\x00filter..clean\x00filter.x\x00other.k\x00")
+	if strings.Join(got, "|") != "lfs|a.b|" {
+		t.Errorf("filterDrivers = %q, want [lfs a.b \"\"]", got)
+	}
+	for version, want := range map[string]bool{
+		"git version 2.56.1": true, "git version 2.31.0": true, "git version 3.0.0": true,
+		"git version 2.30.9": false, "git version 2.39.5 (Apple Git-154)": true, "": false, "nonsense": false,
+	} {
+		if gitAtLeast(version, 2, 31) != want {
+			t.Errorf("gitAtLeast(%q) != %v", version, want)
+		}
 	}
 }
 
@@ -147,8 +157,8 @@ func TestGitOutput_stopsAtTheCap(t *testing.T) {
 		}
 	}
 	// "yes" never ends: only the cap can return here.
-	out, err := gitOutput(context.Background(), nil, "-C", dir, "flood")
-	if err != nil || !strings.Contains(out, "truncated") || len(out) > maxGitOutput+100 {
-		t.Errorf("len=%d err=%v", len(out), err)
+	out, truncated, _ := gitOutput(context.Background(), nil, "-C", dir, "flood")
+	if !truncated || len(out) != maxGitOutput {
+		t.Errorf("len=%d truncated=%v", len(out), truncated)
 	}
 }

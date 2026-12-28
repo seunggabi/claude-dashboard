@@ -74,12 +74,20 @@ func GitChanges(dir string) (string, error) {
 
 	// status and diff run the filter drivers git config names (git-lfs is
 	// one). Each is given empty commands here, so none starts.
-	keys, err := gitOutput(ctx, nil, append(base, "config", "--includes", "--name-only", "-z", "--get-regexp", `^filter\.`)...)
-	// Exit status 1 means no filter at all. After any other failure nothing is run.
-	if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
-		return "", fmt.Errorf("git config: %v", err)
+	keys, truncated, err := gitOutput(ctx, nil, append(base, "config", "--includes", "--name-only", "-z", "--get-regexp", `^filter\.`)...)
+	// Exit status 1 means no filter at all. After any other failure, or with
+	// a list that is not complete, nothing is run.
+	if exit, ok := err.(*exec.ExitError); truncated || (err != nil && (!ok || exit.ExitCode() != 1)) {
+		return "", fmt.Errorf("git config: could not list the filter drivers (%v)", err)
 	}
 	drivers := filterDrivers(keys)
+	if len(drivers) > 0 {
+		// GIT_CONFIG_COUNT below is ignored by git before 2.31.
+		version, _, _ := gitOutput(ctx, nil, "version")
+		if !gitAtLeast(version, 2, 31) {
+			return "", fmt.Errorf("not shown: this needs git 2.31 or newer to keep git filters from running (found %q)", strings.TrimSpace(version))
+		}
+	}
 	// Passed in the environment, which keeps a key apart from its value
 	// whatever characters the repository put in the driver's name.
 	var off []string
@@ -98,7 +106,10 @@ func GitChanges(dir string) (string, error) {
 		{"status", "--short", "--branch", "--ignore-submodules=all"},
 		{"diff", "HEAD", "--stat", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"},
 	} {
-		out, err := gitOutput(ctx, off, append(base, args...)...)
+		out, truncated, err := gitOutput(ctx, off, append(base, args...)...)
+		if truncated {
+			out, err = out+"\n... truncated: the output is larger than 2 MB\n", nil
+		}
 		text := printable(out)
 		// Only status decides: diff HEAD also fails in a repository with no commit.
 		if err != nil && args[0] == "status" {
@@ -117,7 +128,8 @@ func filterDrivers(keys string) []string {
 	var names []string
 	for _, key := range strings.Split(keys, "\x00") {
 		name, ok := strings.CutPrefix(key, "filter.")
-		if i := strings.LastIndex(name, "."); ok && i > 0 && !slices.Contains(names, name[:i]) {
+		// i == 0 is the driver with an empty name, [filter ""].
+		if i := strings.LastIndex(name, "."); ok && i >= 0 && !slices.Contains(names, name[:i]) {
 			names = append(names, name[:i])
 		}
 	}
@@ -127,9 +139,18 @@ func filterDrivers(keys string) []string {
 // maxGitOutput caps what one git call may put in the viewer.
 const maxGitOutput = 2 << 20
 
+// gitAtLeast reports whether "git version X.Y..." is at least major.minor.
+func gitAtLeast(version string, major, minor int) bool {
+	var x, y int
+	if _, err := fmt.Sscanf(version, "git version %d.%d", &x, &y); err != nil {
+		return false
+	}
+	return x > major || (x == major && y >= minor)
+}
+
 // gitOutput runs git and returns its output, stdout and stderr together. Past
-// maxGitOutput the output is cut and git is stopped; that is not an error.
-func gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
+// maxGitOutput the output is cut, git is stopped and truncated is true.
+func gitOutput(ctx context.Context, env []string, args ...string) (out string, truncated bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -139,11 +160,8 @@ func gitOutput(ctx context.Context, env []string, args ...string) (string, error
 	cmd.WaitDelay = time.Second
 	w := &capWriter{stop: cancel}
 	cmd.Stdout, cmd.Stderr = w, w
-	err := cmd.Run()
-	if w.full {
-		return string(w.buf) + "\n... truncated: the output is larger than 2 MB\n", nil
-	}
-	return string(w.buf), err
+	err = cmd.Run()
+	return string(w.buf), w.full, err
 }
 
 // capWriter keeps the first maxGitOutput bytes and then calls stop.
