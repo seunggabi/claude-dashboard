@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/conversation"
@@ -64,8 +65,16 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 	return m.detector.Detect(ctx)
 }
 
-// Create creates a new Claude session with optional claude arguments.
-func (m *Manager) Create(ctx context.Context, name, projectDir, claudeArgs string) error {
+// Create creates a new session running agent ("" is the default agent) with
+// optional arguments for it.
+func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string) error {
+	if agent == "" {
+		agent = tmux.AgentNames[0]
+	}
+	// The agent becomes a shell command: accept known names only.
+	if !slices.Contains(tmux.AgentNames, agent) {
+		return fmt.Errorf("unknown agent %q (want one of: %s)", agent, strings.Join(tmux.AgentNames, ", "))
+	}
 	if claudeArgs != "" {
 		if err := validateClaudeArgs(claudeArgs); err != nil {
 			return err
@@ -93,9 +102,9 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, claudeArgs strin
 		return fmt.Errorf("%w: %s", ErrSessionExists, sessionName)
 	}
 
-	command := "claude"
+	command := agent
 	if claudeArgs != "" {
-		command = "claude " + claudeArgs
+		command = agent + " " + claudeArgs
 	}
 
 	err := m.client.NewSession(ctx, sessionName, projectDir, command)

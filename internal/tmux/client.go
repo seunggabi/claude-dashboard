@@ -143,6 +143,38 @@ type ProcEntry struct {
 	Args string
 }
 
+// AgentNames are the agent CLIs whose sessions are tracked. The first is the default.
+var AgentNames = []string{"claude", "codex"}
+
+// SessionPanePIDs returns the PID of every pane process in a session, the
+// active window's panes first, so the first one is what GetSessionPID returns.
+func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", name, "-F", "#{window_active} #{pane_pid}").Output()
+	if err != nil {
+		return nil
+	}
+	return orderPanePIDs(string(out))
+}
+
+// orderPanePIDs parses "WINDOW_ACTIVE PID" lines, active window first.
+func orderPanePIDs(out string) []string {
+	var active, rest []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		flag, pid, ok := strings.Cut(line, " ")
+		if !ok || pid == "" {
+			continue
+		}
+		if flag == "1" {
+			active = append(active, pid)
+		} else {
+			rest = append(rest, pid)
+		}
+	}
+	return append(active, rest...)
+}
+
 // HasClaudeProcess checks if a session has a claude process in its process tree.
 // procChildren maps each PID to its children ProcEntry values.
 func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren map[string][]ProcEntry) bool {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/seunggabi/claude-dashboard/internal/tmux"
 	"gopkg.in/yaml.v3"
 )
 
@@ -15,6 +17,7 @@ type Config struct {
 	SessionPrefix   string        `yaml:"session_prefix"`
 	DefaultDir      string        `yaml:"default_dir"`
 	LogHistory      int           `yaml:"log_history"`
+	Agent           string        `yaml:"cli"`
 }
 
 // configFile is the YAML representation.
@@ -23,6 +26,7 @@ type configFile struct {
 	SessionPrefix   string `yaml:"session_prefix"`
 	DefaultDir      string `yaml:"default_dir"`
 	LogHistory      int    `yaml:"log_history"`
+	Agent           string `yaml:"cli"`
 }
 
 // DefaultConfig returns the default configuration.
@@ -32,6 +36,7 @@ func DefaultConfig() *Config {
 		SessionPrefix:   "cd-",
 		DefaultDir:      "",
 		LogHistory:      1000,
+		Agent:           "claude",
 	}
 }
 
@@ -76,6 +81,10 @@ func Load() *Config {
 	}
 	if cf.LogHistory > 0 {
 		cfg.LogHistory = cf.LogHistory
+	}
+	// An unknown name would fail every new session; keep the default instead.
+	if slices.Contains(tmux.AgentNames, cf.Agent) {
+		cfg.Agent = cf.Agent
 	}
 
 	return cfg

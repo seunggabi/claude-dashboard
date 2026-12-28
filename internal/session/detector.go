@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,8 +22,8 @@ type cwdCacheEntry struct {
 }
 
 var (
-	cwdCache   = make(map[string]cwdCacheEntry)
-	cwdCacheMu sync.Mutex
+	cwdCache    = make(map[string]cwdCacheEntry)
+	cwdCacheMu  sync.Mutex
 	cwdCacheTTL = 10 * time.Second
 )
 
@@ -49,10 +50,22 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		procChildren := buildProcChildren(procTable)
 
 		for _, raw := range tmux.ParseSessions(output) {
-			// Include sessions with the managed prefix or that contain claude in the name
-			isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
-			if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.Name, procChildren) {
-				continue
+			// The agent comes from the executable running in any pane.
+			panePIDs := d.client.SessionPanePIDs(ctx, raw.Name)
+			agent := ""
+			for _, pid := range panePIDs {
+				if agent = paneAgent(pid, procTable, procChildren); agent != "" {
+					break
+				}
+			}
+			if agent == "" {
+				// No agent executable found: keep the looser match claude has
+				// always had (managed prefix, "claude" in the name or in a command).
+				isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
+				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.Name, procChildren) {
+					continue
+				}
+				agent = tmux.AgentNames[0]
 			}
 
 			s := Session{
@@ -63,10 +76,11 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 				Activity:  raw.Activity,
 				Attached:  raw.Attached,
 				Path:      raw.Path,
+				Agent:     agent,
 				Managed:   true,
 			}
-			if pid, err := d.client.GetSessionPID(ctx, raw.Name); err == nil {
-				s.PID = pid
+			if len(panePIDs) > 0 {
+				s.PID = panePIDs[0]
 			}
 			sessions = append(sessions, s)
 		}
@@ -98,9 +112,14 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Session {
 	var sessions []Session
 	for _, p := range table {
-		// Only match processes where the executable base name is "claude"
-		exe, _, _ := strings.Cut(p.Args, " ")
-		if path.Base(exe) != "claude" {
+		agent := agentOf(p.Args)
+		if agent == "" {
+			continue
+		}
+
+		// An agent started by another one (a node launcher that stays alive,
+		// or claude calling codex) belongs to that one's session.
+		if hasAgentAncestor(p.PID, table) {
 			continue
 		}
 
@@ -127,6 +146,7 @@ func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Se
 			Status:  StatusTerminal,
 			PID:     p.PID,
 			Path:    cwd,
+			Agent:   agent,
 			Managed: false,
 		})
 	}
@@ -181,6 +201,62 @@ func getProcessCWD(pid string) string {
 	cwdCacheMu.Unlock()
 
 	return result
+}
+
+// agentOf names the agent a process runs, from its executable or from the
+// script a node launcher runs. It returns "" for any other process.
+func agentOf(args string) string {
+	fields := strings.Fields(args)
+	if len(fields) > 1 && path.Base(fields[0]) == "node" {
+		fields = fields[1:]
+		// node's own flags come before the script
+		for len(fields) > 1 && strings.HasPrefix(fields[0], "-") {
+			fields = fields[1:]
+		}
+	}
+	if len(fields) == 0 {
+		return ""
+	}
+	base := strings.TrimSuffix(path.Base(fields[0]), ".js")
+	if slices.Contains(tmux.AgentNames, base) {
+		return base
+	}
+	return ""
+}
+
+// hasAgentAncestor reports whether a process was started, directly or not,
+// by an agent.
+func hasAgentAncestor(pid string, table monitor.ProcessTable) bool {
+	// The depth cap guards against a PPID cycle in a malformed table.
+	for depth := 0; depth < 64; depth++ {
+		pid = table[pid].PPID
+		if pid == "" {
+			return false
+		}
+		if agentOf(table[pid].Args) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// paneAgent names the agent nearest a pane process, "" when there is none.
+func paneAgent(panePID string, table monitor.ProcessTable, children map[string][]tmux.ProcEntry) string {
+	queue := []tmux.ProcEntry{{PID: panePID, Args: table[panePID].Args}}
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		if seen[p.PID] {
+			continue
+		}
+		seen[p.PID] = true
+		if a := agentOf(p.Args); a != "" {
+			return a
+		}
+		queue = append(queue, children[p.PID]...)
+	}
+	return ""
 }
 
 // detectStatus determines session status. When Claude Code hooks report a

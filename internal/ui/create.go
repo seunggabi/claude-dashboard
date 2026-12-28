@@ -74,7 +74,7 @@ func (f *CreateForm) Validate() error {
 }
 
 // RenderCreateForm renders the new session form.
-func RenderCreateForm(form CreateForm, width int) string {
+func RenderCreateForm(form CreateForm, agent string, width int) string {
 	var b strings.Builder
 
 	title := styles.Title.Render(" New Session ")
@@ -106,7 +106,7 @@ func RenderCreateForm(form CreateForm, width int) string {
 
 	b.WriteString(strings.Repeat("─", width))
 	b.WriteString("\n")
-	b.WriteString(styles.Help.Render("  Session will run: claude in the specified directory"))
+	b.WriteString(styles.Help.Render(fmt.Sprintf("  Session will run: %s in the specified directory", agent)))
 	b.WriteString("\n")
 	b.WriteString(styles.Help.Render(fmt.Sprintf("  tmux session name: %s%s", session.SessionPrefix, form.NameInput.Value())))
 	b.WriteString("\n")

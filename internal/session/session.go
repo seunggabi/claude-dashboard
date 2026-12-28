@@ -10,9 +10,9 @@ import (
 type Status string
 
 const (
-	StatusActive  Status = "active"
-	StatusIdle    Status = "idle"
-	StatusWaiting Status = "waiting"
+	StatusActive   Status = "active"
+	StatusIdle     Status = "idle"
+	StatusWaiting  Status = "waiting"
 	StatusUnknown  Status = "unknown"
 	StatusTerminal Status = "terminal"
 )
@@ -30,6 +30,7 @@ type Session struct {
 	Memory    float64
 	Path      string
 	Branch    string // git branch checked out in Path, "" outside a repository
+	Agent     string // CLI the session runs: one of tmux.AgentNames
 	Managed   bool   // true = tmux session (can attach/detach), false = terminal process (read-only)
 }
 

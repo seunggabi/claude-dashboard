@@ -67,12 +67,20 @@ func TestResolvePath_dotBecomesAbsolute(t *testing.T) {
 
 func TestCreate_nonExistentDirectoryReturnsError(t *testing.T) {
 	mgr := &Manager{client: nil} // nil client: validation fires before any tmux call
-	err := mgr.Create(context.Background(), "test", "/nonexistent/path/xyz123", "")
+	err := mgr.Create(context.Background(), "test", "/nonexistent/path/xyz123", "", "")
 	if err == nil {
 		t.Fatal("expected error for non-existent directory, got nil")
 	}
 	if !strings.Contains(err.Error(), "directory does not exist") {
 		t.Errorf("expected 'directory does not exist' in error, got %q", err.Error())
+	}
+}
+
+func TestCreate_unknownAgentReturnsError(t *testing.T) {
+	mgr := &Manager{client: nil}
+	err := mgr.Create(context.Background(), "test", "", "rm -rf", "")
+	if err == nil || !strings.Contains(err.Error(), "unknown agent") {
+		t.Errorf("expected 'unknown agent' error, got %v", err)
 	}
 }
 
@@ -85,7 +93,7 @@ func TestCreate_filePathReturnsNotADirectoryError(t *testing.T) {
 	defer os.Remove(f.Name())
 
 	mgr := &Manager{client: nil}
-	err = mgr.Create(context.Background(), "test", f.Name(), "")
+	err = mgr.Create(context.Background(), "test", f.Name(), "codex", "")
 	if err == nil {
 		t.Fatal("expected error for file path, got nil")
 	}
