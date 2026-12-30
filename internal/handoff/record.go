@@ -67,6 +67,10 @@ const (
 	KindMessage = "message"
 	// KindRead marks the record in ReplyTo as read. Store.Ack writes it.
 	KindRead = "read"
+	// KindAssign puts the party in To in the place of the task's designer or
+	// implementer, by its role, and moves the task to Link. Only the user does
+	// that: see Task.admit.
+	KindAssign = "assign"
 
 	// readKey starts the request key of a read mark; no other kind may use it.
 	readKey = "read:"
@@ -197,6 +201,20 @@ func (d Draft) validate() error {
 		}
 		if d.Task == "" {
 			return invalid("a task state without a task")
+		}
+	}
+	if d.Kind == KindRead && d.Task != "" {
+		return invalid("a read mark is not part of a task")
+	}
+	if d.Kind == KindAssign && (d.Task == "" || d.State != "") {
+		return invalid("an assignment names a task and no state")
+	}
+	if d.Task == Self || d.Kind == KindAssign {
+		if d.Link == "" || d.Link == Self {
+			return invalid("a task needs an existing link")
+		}
+		if d.To.ID == "" {
+			return invalid("a task needs a session to go to")
 		}
 	}
 	if (d.Task == Self) != (d.State == StateSent && d.Task != "") {

@@ -31,7 +31,14 @@ part of the code follows. It is off by default; see "Opt-in".
 - `<project>` is the first 16 hex digits of the SHA-256 of the resolved git
   common directory, so all worktrees of a repository share one mailbox and two
   repositories with the same name do not. Outside git it is the resolved
-  directory. A broken `.git` is an error, never another mailbox.
+  directory.
+- **Which git directory:** the files of a checkout may be hostile, so a `.git`
+  file is followed only when the git directory it names points back: a worktree
+  is registered in `<common>/worktrees/<name>/gitdir`, a submodule in
+  `core.worktree`. Otherwise (broken or foreign `.git` file, `.git` as a symbolic
+  link, `--separate-git-dir`, a moved worktree before `git worktree repair`) the
+  top directory of the checkout is its own project. A `commondir` file in a plain
+  `.git` directory is ignored. Git itself is not run for this.
 - Link and task in a file name may be empty. They are there so that a file with
   unreadable content still tells which task it belongs to.
 - Modes that let other users in are tightened on the next use; when that fails,
@@ -56,17 +63,19 @@ part of the code follows. It is off by default; see "Opt-in".
   `reply_to`. Listing never writes one.
 - **Prune:** removes finished tasks with all their records, and plain messages
   that were read or had no receiver, each task or thread as a whole and only when
-  its newest record is old enough. Tasks in progress, unread messages, damaged
+  its newest record is old enough. One with more than 10000 records stays, since
+  it cannot go in one step. Tasks in progress, unread messages, damaged
   files and other kinds (links, designs) stay. The list of files is stored in
   `pruning` first; from then on readers skip them, and the next writer finishes
-  the work if the process died.
+  the work if the process died. A large prune is done in steps of whole tasks and
+  threads with at most 10000 files; after a crash the later steps are still there.
 - **IDs** are random and match `^[a-z0-9]{16}$`. An ID is checked before it is
   used in a path. Every directory and file below the root must be a real
   directory or a regular file: a symbolic link is refused for reads and writes.
 - **Size:** a body is at most 256 KiB, counted in bytes, and valid UTF-8. A
   larger body is refused, never cut. `data` has the same limit.
 - **Damaged record:** reported by ID and skipped; other records are still read.
-  A task with a damaged record is shown as damaged and accepts no transition.
+  A task with a damaged record is shown as damaged and accepts no records.
 - **Version:** records carry `v: 1`. A record with an unknown version is refused
   and reported, and the project accepts no writes from this older program.
 
@@ -98,21 +107,35 @@ A design has immutable versions. Approval names one version; an edited draft is
 a new, unapproved version. Sending an approved version over a link creates a
 task, whose ID both sides use.
 
-| State | Next |
+| State | Next, and who may do it |
 |---|---|
-| `sent` | `accepted`, `rejected`, `cancelled` |
-| `accepted` | `waiting_answer`, `blocked`, `submitted`, `interrupted`, `cancel_requested` |
-| `waiting_answer` | `accepted` (all questions answered), `interrupted`, `cancel_requested` |
-| `blocked` | `accepted`, `interrupted`, `cancel_requested` |
-| `submitted` | `changes_requested`, `done`, `cancel_requested` |
-| `changes_requested` | `accepted`, `submitted`, `interrupted`, `cancel_requested` |
-| `interrupted` | `accepted` (same or new implementer), `cancelled` |
-| `cancel_requested` | `cancelled` (implementer confirms, with what is left) |
+| `sent` | `accepted` I, `rejected` I, `cancelled` D U |
+| `accepted` | `waiting_answer` I, `blocked` I, `submitted` I, `interrupted` D I U, `cancel_requested` D U |
+| `waiting_answer` | `accepted` D (all questions answered), `interrupted` D I U, `cancel_requested` D U |
+| `blocked` | `accepted` D I, `interrupted` D I U, `cancel_requested` D U |
+| `submitted` | `changes_requested` D, `done` D, `cancel_requested` D U |
+| `changes_requested` | `accepted` I, `submitted` I, `interrupted` D I U, `cancel_requested` D U |
+| `interrupted` | `accepted` I, `cancelled` D U |
+| `cancel_requested` | `cancelled` I (confirms, with what is left) |
 | `rejected`, `cancelled`, `done` | none |
 
-One table in code holds these transitions, checked under the lock. A task
-stores its assignee's instance ID; records from anyone else are refused, which
-also covers a late result after a reassignment.
+D is the task's designer, I its current assignee, U the user acting from outside
+a session. One table in code holds this, checked under the lock.
+
+- A task is started by a designer session for an implementer session, over a link.
+- Every record of a task, with or without a state, must come over the task's
+  current link from its designer or assignee. The user only makes the changes
+  marked U and writes assignments. Anything else is refused.
+- **Assignment:** a record of kind `assign`, written by the user only, with the new
+  party in `to` and the new link in `link`. It does not change the state. The task
+  moves to that link; the old link and the replaced party are refused from then
+  on, which also covers a late result.
+  - A new implementer can be assigned only while the task is `interrupted`, and
+    then accepts it. An implementer cannot take over a task by itself.
+  - A designer that reconnects as a new session can be assigned until the task is
+    over. The state and the open questions stay as they are.
+- A reply must stay on the link of the record it answers. For a record of a task
+  that is the task's current link.
 
 ## Commands
 

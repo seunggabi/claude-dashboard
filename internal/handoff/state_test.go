@@ -30,14 +30,28 @@ func newTask(t *testing.T, s *Store, path ...TaskState) string {
 	if r.Task != r.ID {
 		t.Fatalf("task ID %q, record ID %q", r.Task, r.ID)
 	}
+	before := StateSent
 	for _, state := range path {
-		mustAppend(t, s, move(r.ID, state))
+		d := move(r.ID, state)
+		if !slices.Contains(transitions[before][state], RoleImplementer) {
+			d.From, d.To = designer, implementer
+		}
+		mustAppend(t, s, d)
+		before = state
 	}
 	return r.ID
 }
 
+// move is a state change by the implementer.
 func move(task string, state TaskState) Draft {
 	return Draft{Kind: "status", Link: linkA, Task: task, State: state, From: implementer, To: designer}
+}
+
+var user = Party{Role: RoleUser}
+
+// assign is what the user does to give a task to another session.
+func assign(task, link string, to Party) Draft {
+	return Draft{Kind: KindAssign, Link: link, Task: task, From: user, To: to}
 }
 
 func TestAppendKeepsStateOnIllegalTransition(t *testing.T) {
@@ -105,8 +119,9 @@ func TestStateIsRestoredFromTheLog(t *testing.T) {
 	}
 	resumed := newTask(t, s, StateAccepted, StateInterrupted)
 	other := Party{ID: NewID(), Name: "impl2", Role: RoleImplementer}
+	mustAppend(t, s, assign(resumed, linkB, other))
 	d := move(resumed, StateAccepted)
-	d.From = other
+	d.From, d.Link = other, linkB
 	mustAppend(t, s, d)
 	want[resumed] = StateAccepted
 
@@ -136,12 +151,12 @@ func TestStateIsRestoredFromTheLog(t *testing.T) {
 		if task.State != want[task.ID] || task.Designer != designer {
 			t.Errorf("task %+v, want %s", task, want[task.ID])
 		}
-		who := implementer
+		who, link := implementer, linkA
 		if task.ID == resumed {
-			who = other
+			who, link = other, linkB
 		}
-		if task.Assignee != who {
-			t.Errorf("assignee %+v, want %+v", task.Assignee, who)
+		if task.Assignee != who || task.Link != link {
+			t.Errorf("assignee %+v on %s, want %+v on %s", task.Assignee, task.Link, who, link)
 		}
 	}
 }
@@ -155,6 +170,14 @@ func TestFoldKeepsLastValidState(t *testing.T) {
 	got, _ := fold(append(st.Records, bad), nil).Task(task)
 	if got.State != StateDone || !got.Damaged {
 		t.Errorf("state %s, damaged %v", got.State, got.Damaged)
+	}
+	// A stranger's record, put into the log by hand.
+	open := newTask(t, s, StateAccepted)
+	st = mustState(t, s)
+	bad = Record{V: Version, ID: NewID(), Seq: 99, Time: st.Records[0].Time, Draft: move(open, StateSubmitted)}
+	bad.From.ID = NewID()
+	if got, _ := fold(append(st.Records, bad), nil).Task(open); got.State != StateAccepted || !got.Damaged {
+		t.Errorf("a stranger made it %s, damaged %v", got.State, got.Damaged)
 	}
 	// A log that lost the start of the task.
 	got, _ = fold(st.Records[1:2], nil).Task(task)

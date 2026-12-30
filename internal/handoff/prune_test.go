@@ -113,7 +113,7 @@ func TestPruneKeepsTaskWithNewRecord(t *testing.T) {
 	if got := len(mustPlan(t, s, cutoff).Records); got != 2 {
 		t.Fatalf("plan has %d records, want 2", got)
 	}
-	mustAppend(t, s, Draft{Kind: KindMessage, Link: linkA, Task: task, From: designer})
+	mustAppend(t, s, Draft{Kind: KindMessage, Link: linkA, Task: task, From: designer, To: implementer})
 	if got := len(mustPlan(t, s, cutoff).Records); got != 0 {
 		t.Errorf("plan has %d records of a task that is still used", got)
 	}

@@ -18,8 +18,11 @@
 // Append runs check under the project lock against the state that the record
 // will be added to, so a rule tested there cannot be broken by another process
 // in between. check must be quick and must not call the Store: the lock is
-// held. Before check, Append itself refuses an illegal task transition, a reply
-// to a record of another link, and a read mark by anyone but the receiver.
+// held. Before check, Append itself refuses a task transition that is illegal or
+// that the sender may not make, a task record over a link that is not the
+// task's or by someone who has no part in it, a reply to a record of another
+// link, and a read mark by anyone but the receiver. That a link exists, is
+// active and joins the two parties is for check to test.
 //
 // To make a retry safe, give the draft a Key. A retry must carry the same
 // content, so do not put a time or a fresh random ID in it. A record that

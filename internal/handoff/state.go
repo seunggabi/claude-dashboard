@@ -23,25 +23,59 @@ const (
 	StateDone             TaskState = "done"
 )
 
-// transitions is the one table of allowed state changes. A new task starts as
-// sent.
-var transitions = map[TaskState][]TaskState{
-	StateSent:             {StateAccepted, StateRejected, StateCancelled},
-	StateAccepted:         {StateWaitingAnswer, StateBlocked, StateSubmitted, StateInterrupted, StateCancelRequested},
-	StateWaitingAnswer:    {StateAccepted, StateInterrupted, StateCancelRequested},
-	StateBlocked:          {StateAccepted, StateInterrupted, StateCancelRequested},
-	StateSubmitted:        {StateChangesRequested, StateDone, StateCancelRequested},
-	StateChangesRequested: {StateAccepted, StateSubmitted, StateInterrupted, StateCancelRequested},
-	StateInterrupted:      {StateAccepted, StateCancelled},
-	StateCancelRequested:  {StateCancelled},
-	StateRejected:         {},
-	StateCancelled:        {},
-	StateDone:             {},
+// transitions is the one table of allowed state changes, with the parties that
+// may make each one. The implementer is always the current assignee. A new task
+// starts as sent, by the designer.
+var transitions = map[TaskState]map[TaskState][]Role{
+	StateSent: {
+		StateAccepted:  {RoleImplementer},
+		StateRejected:  {RoleImplementer},
+		StateCancelled: {RoleDesigner, RoleUser},
+	},
+	StateAccepted: {
+		StateWaitingAnswer:   {RoleImplementer},
+		StateBlocked:         {RoleImplementer},
+		StateSubmitted:       {RoleImplementer},
+		StateInterrupted:     {RoleDesigner, RoleImplementer, RoleUser},
+		StateCancelRequested: {RoleDesigner, RoleUser},
+	},
+	StateWaitingAnswer: {
+		StateAccepted:        {RoleDesigner},
+		StateInterrupted:     {RoleDesigner, RoleImplementer, RoleUser},
+		StateCancelRequested: {RoleDesigner, RoleUser},
+	},
+	StateBlocked: {
+		StateAccepted:        {RoleDesigner, RoleImplementer},
+		StateInterrupted:     {RoleDesigner, RoleImplementer, RoleUser},
+		StateCancelRequested: {RoleDesigner, RoleUser},
+	},
+	StateSubmitted: {
+		StateChangesRequested: {RoleDesigner},
+		StateDone:             {RoleDesigner},
+		StateCancelRequested:  {RoleDesigner, RoleUser},
+	},
+	StateChangesRequested: {
+		StateAccepted:        {RoleImplementer},
+		StateSubmitted:       {RoleImplementer},
+		StateInterrupted:     {RoleDesigner, RoleImplementer, RoleUser},
+		StateCancelRequested: {RoleDesigner, RoleUser},
+	},
+	StateInterrupted: {
+		StateAccepted:  {RoleImplementer},
+		StateCancelled: {RoleDesigner, RoleUser},
+	},
+	StateCancelRequested: {
+		StateCancelled: {RoleImplementer},
+	},
+	StateRejected:  {},
+	StateCancelled: {},
+	StateDone:      {},
 }
 
 // CanBecome reports whether a task may go from s to next.
 func (s TaskState) CanBecome(next TaskState) bool {
-	return slices.Contains(transitions[s], next)
+	_, ok := transitions[s][next]
+	return ok
 }
 
 // Final reports whether no change can follow s.
@@ -58,6 +92,7 @@ type Event struct {
 	Time    time.Time `json:"time,omitzero"`
 	Kind    string    `json:"kind,omitempty"`
 	From    Party     `json:"from,omitzero"`
+	To      Party     `json:"to,omitzero"`
 	Before  TaskState `json:"before,omitempty"`
 	After   TaskState `json:"after,omitempty"`
 	Damaged bool      `json:"damaged,omitempty"`
@@ -66,11 +101,10 @@ type Event struct {
 // Task is the current state of one task.
 type Task struct {
 	ID       string    `json:"id"`
-	Link     string    `json:"link,omitempty"` // link it was sent over
+	Link     string    `json:"link,omitempty"` // the only link it is worked on over
 	State    TaskState `json:"state,omitempty"`
 	Designer Party     `json:"designer"`
-	// Assignee is the receiver of the task, or the implementer who took it up
-	// after an interruption. Append does not check it; use a precondition.
+	// Assignee is the implementer the task was sent or last assigned to.
 	Assignee Party `json:"assignee"`
 	// Damaged is set when a record of the task cannot be used. State is then
 	// the last one that is known, and no change is accepted.
@@ -127,23 +161,21 @@ func fold(records []Record, damaged []Damaged) *State {
 		switch {
 		case r.Task == r.ID:
 			t.Link, t.State, t.Designer, t.Assignee = r.Link, r.State, r.From, r.To
-		case r.State == "":
-			t.Damaged = t.Damaged || before == "" // its first record is gone
-		case gap[r.Task] || before.CanBecome(r.State):
-			t.State = r.State
-			delete(gap, r.Task)
-			if before == StateInterrupted && r.State == StateAccepted {
-				if r.From.Role == RoleImplementer {
-					t.Assignee = r.From
-				} else if r.To.Role == RoleImplementer {
-					t.Assignee = r.To
-				}
-			}
-		default:
+		case !gap[r.Task] && t.admit(r.Draft) != nil:
 			// Append never writes this. Keep the last valid state.
 			t.Damaged = true
+		case r.Kind == KindAssign:
+			t.Link = r.Link
+			if r.To.Role == RoleDesigner {
+				t.Designer = r.To
+			} else {
+				t.Assignee = r.To
+			}
+		case r.State != "":
+			t.State = r.State
+			delete(gap, r.Task)
 		}
-		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, Before: before, After: t.State})
+		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State})
 	}
 	addDamaged(1 << 63)
 	return st
@@ -231,7 +263,11 @@ func (s *State) admit(d Draft) error {
 		if err != nil {
 			return err
 		}
-		if target.Link != d.Link {
+		link := target.Link
+		if t := s.tasks[target.Task]; t != nil && d.Kind != KindRead {
+			link = t.Link // an open question moves with its task
+		}
+		if link != d.Link {
 			return fmt.Errorf("%w: record %s belongs to another link", ErrRefused, d.ReplyTo)
 		}
 		if d.Kind == KindRead && (target.To.ID == "" || target.To.ID != d.From.ID) {
@@ -240,21 +276,70 @@ func (s *State) admit(d Draft) error {
 	} else if d.Kind == KindRead {
 		return fmt.Errorf("%w: a read mark without a record", ErrInvalid)
 	}
-	if d.Task == "" || d.Task == Self {
+	switch d.Task {
+	case "":
+		return nil
+	case Self:
+		if d.From.Role != RoleDesigner || d.From.ID == "" || d.To.Role != RoleImplementer {
+			return fmt.Errorf("%w: a task goes from a designer session to an implementer", ErrRefused)
+		}
 		return nil
 	}
 	t := s.tasks[d.Task]
 	if t == nil {
 		return fmt.Errorf("%w: task %s", ErrNotFound, d.Task)
 	}
-	if d.State == "" {
+	if t.Damaged {
+		return fmt.Errorf("%w: task %s accepts no records", ErrDamaged, d.Task)
+	}
+	return t.admit(d)
+}
+
+// admit applies the rules for who may add what to a task that exists.
+//
+// Every record comes over the task's link, from its designer, its assignee or
+// the user. The user only changes the state where the table says so, and writes
+// assignments. An assignment is the one record that names another link: from
+// then on the old link, and the party that was replaced, are refused. A new
+// implementer can only be assigned while the task is interrupted, and then
+// accepts it like the first one did. A new designer can be assigned until the
+// task is over.
+func (t *Task) admit(d Draft) error {
+	refused := func(why string) error { return fmt.Errorf("%w: task %s: %s", ErrRefused, t.ID, why) }
+	conflict := func(what string) error {
+		return fmt.Errorf("%w: task %s is %s and cannot %s", ErrConflict, t.ID, t.State, what)
+	}
+	if d.Kind == KindAssign {
+		switch {
+		case d.From.Role != RoleUser:
+			return refused("only the user can assign it")
+		case d.To.Role != RoleDesigner && d.To.Role != RoleImplementer:
+			return refused("it can be assigned to a designer or an implementer only")
+		case t.State.Final() || d.To.Role == RoleImplementer && t.State != StateInterrupted:
+			return conflict("be assigned")
+		}
 		return nil
 	}
-	if t.Damaged {
-		return fmt.Errorf("%w: task %s cannot change state", ErrDamaged, d.Task)
+	if d.Link != t.Link {
+		return refused("it belongs to another link")
 	}
-	if !t.State.CanBecome(d.State) {
-		return fmt.Errorf("%w: task %s is %s and cannot become %s", ErrConflict, d.Task, t.State, d.State)
+	is := func(p Party) bool { return p.ID != "" && p.ID == d.From.ID && p.Role == d.From.Role }
+	user := d.From.Role == RoleUser
+	if !user && !is(t.Designer) && !is(t.Assignee) {
+		return refused("the sender is neither its designer nor its assignee")
+	}
+	if d.State == "" {
+		if user {
+			return refused("the user can only change its state")
+		}
+		return nil
+	}
+	who, ok := transitions[t.State][d.State]
+	if !ok {
+		return conflict("become " + string(d.State))
+	}
+	if !slices.Contains(who, d.From.Role) {
+		return refused(fmt.Sprintf("the %s cannot make it %s", d.From.Role, d.State))
 	}
 	return nil
 }
