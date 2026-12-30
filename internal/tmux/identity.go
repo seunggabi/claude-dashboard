@@ -59,7 +59,8 @@ func noServer(err error) bool {
 }
 
 // Target returns a "-t" value that reaches only the session called name. tmux
-// matches a bare name by prefix too, so "cd-k2" would reach "cd-k22".
+// matches a bare name by prefix too, so "cd-k2" would reach "cd-k22" once
+// cd-k2 has ended.
 func (c *Client) Target(ctx context.Context, name string) (string, error) {
 	// "=name:" is exact and every command used here takes it ("=name" alone is
 	// refused by set-option and capture-pane).

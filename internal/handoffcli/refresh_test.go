@@ -69,9 +69,9 @@ func TestRefreshCallsDoNotGrowWithNames(t *testing.T) {
 // attach and kill would then reach.
 func TestRefreshKeepsNamesWithBars(t *testing.T) {
 	s := newServer(t)
-	// tmux shows non-ASCII only to a client whose locale says UTF-8.
-	t.Setenv("LC_ALL", "en_US.UTF-8")
-	project := os.Getenv("HOME") + "/a|1|b"
+	// Names and paths must survive a locale that is not UTF-8.
+	t.Setenv("LC_ALL", "C")
+	project := os.Getenv("HOME") + "/a|1|b 한글"
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestRefreshKeepsNamesWithBars(t *testing.T) {
 	for _, f := range found {
 		if f.Managed {
 			got = append(got, f.Name)
-			if !strings.HasSuffix(f.Path, "/a|1|b") || f.StartedAt.IsZero() {
+			if !strings.HasSuffix(f.Path, "/a|1|b 한글") || f.StartedAt.IsZero() {
 				t.Errorf("%q: path %q, started %v", f.Name, f.Path, f.StartedAt)
 			}
 		}
@@ -95,5 +95,16 @@ func TestRefreshKeepsNamesWithBars(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("names = %q, want %q", got, want)
+	}
+
+	// "new" compares these directories to tell whose session a name is.
+	paths, err := session.NewManager(client(t)).SessionPaths(context.Background())
+	if err != nil || len(paths) != len(want) {
+		t.Fatalf("paths = %q, %v", paths, err)
+	}
+	for _, name := range want {
+		if !strings.HasSuffix(paths[name], "/a|1|b 한글") {
+			t.Errorf("%q: path %q", name, paths[name])
+		}
 	}
 }

@@ -24,6 +24,15 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The integration tests fail in CI without these.
+      - name: Install tmux and zsh (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux zsh
+
+      - name: Install tmux (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux
+
       - name: Vet
         run: go vet ./...
 

@@ -23,6 +23,9 @@ func validateSessionName(name string) error {
 	return nil
 }
 
+// ValidateSessionName returns an error if name is not a safe session name.
+func ValidateSessionName(name string) error { return validateSessionName(name) }
+
 // withTimeout returns a context with the default 5-second timeout derived from
 // the parent. Callers must call the returned cancel function.
 func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -49,22 +52,37 @@ func NewClient() (*Client, error) {
 	return &Client{tmuxPath: path}, nil
 }
 
-// ListSessions returns raw tmux session list with format.
+// ListSessions returns raw tmux session list with format. A server that is not
+// running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-sessions", "-F", format)
+	// "-u": without a UTF-8 locale tmux prints every other character as "_".
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "-u", "list-sessions", "-F", format)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		combined := string(out)
+		combined := strings.TrimSpace(string(out))
 		if strings.Contains(combined, "no server running") ||
-			strings.Contains(combined, "no current client") ||
-			strings.Contains(err.Error(), "exit status") {
+			strings.Contains(combined, "No such file or directory") || // no socket yet
+			strings.Contains(combined, "no current client") {
 			return "", nil
 		}
-		return "", err
+		return "", fmt.Errorf("tmux list-sessions: %w: %s", err, combined)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// RawSessions lists the sessions with their names and directories.
+func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
+	output, err := c.ListSessions(ctx, SessionFormat)
+	if err != nil || output == "" {
+		return nil, err
+	}
+	names, err := c.ListSessions(ctx, NameFormat)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSessions(names, output), nil
 }
 
 // NewSession creates a new tmux session.
@@ -75,13 +93,14 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	args := []string{"new-session", "-d", "-s", name}
-	if startDir != "" {
-		args = append(args, "-c", startDir)
-	}
 	if command != "" {
 		args = append(args, command)
 	}
 	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+	// Not "-c": tmux expands formats in it, so a directory named "x#S" or
+	// "x#(command)" would not be taken literally. Without -c the session starts
+	// in the directory tmux is run from.
+	cmd.Dir = startDir
 	return cmd.Run()
 }
 
@@ -89,8 +108,11 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 func (c *Client) HasSession(ctx context.Context, name string) bool {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	// "=" forces an exact match; a bare name also matches by prefix.
-	return exec.CommandContext(ctx, c.tmuxPath, "has-session", "-t", "="+name).Run() == nil
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return false
+	}
+	return exec.CommandContext(ctx, c.tmuxPath, "has-session", "-t", target).Run() == nil
 }
 
 // SetStatusInterval sets the global status-interval, in seconds.

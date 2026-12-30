@@ -46,20 +46,13 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
-	if output, err := d.client.ListSessions(ctx, tmux.SessionFormat); err == nil && output != "" {
+	if raws, err := d.client.RawSessions(ctx); err == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
-		names, _ := d.client.ListSessions(ctx, tmux.NameFormat)
 
-		for _, raw := range tmux.ParseSessions(names, output) {
-			// The agent comes from the executable running in any pane.
+		for _, raw := range raws {
 			// A session that ended meanwhile has no panes.
 			panePIDs, _ := d.client.PanePIDs(ctx, raw.ID)
-			agent := ""
-			for _, pid := range panePIDs {
-				if agent = paneAgent(pid, procTable, procChildren); agent != "" {
-					break
-				}
-			}
+			agent := panesAgent(panePIDs, procTable, procChildren)
 			if agent == "" {
 				// No agent executable found: keep the looser match claude has
 				// always had (managed prefix, "claude" in the name or in a command).
@@ -257,6 +250,17 @@ func paneAgent(panePID string, table monitor.ProcessTable, children map[string][
 			return a
 		}
 		queue = append(queue, children[p.PID]...)
+	}
+	return ""
+}
+
+// panesAgent names the agent running in any of a session's panes, "" when
+// there is none.
+func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[string][]tmux.ProcEntry) string {
+	for _, pid := range panePIDs {
+		if agent := paneAgent(pid, table, children); agent != "" {
+			return agent
+		}
 	}
 	return ""
 }

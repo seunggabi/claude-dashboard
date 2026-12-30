@@ -78,7 +78,7 @@ To preview the changes without applying them, run `claude-dashboard setup --dry-
 Type just **`cdn`** instead of `claude-dashboard new`:
 
 ```bash
-# One-line setup (adds the alias to your shell rc file)
+# One-line setup (adds cdn, and cxn for codex, to your shell rc file)
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/alias.sh)
 ```
 
@@ -89,6 +89,10 @@ source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard
 cdn -r                                 # Resume (interactive picker)
 cdn -c                                 # Continue most recent conversation
 cdn my-project -r                      # Resume with session name
+cxn                                    # Same as cdn, but runs codex
+cxn k2                                 # codex session named k2
+cxn k2 --path ~/code/foo --model o3    # Name first, then other options
+cxn k2 -- "fix the bug"                # Name, then a prompt for codex
 ```
 
 ### 🔄 Upgrade
@@ -212,15 +216,30 @@ claude-dashboard new my-project        # Explicit name
 claude-dashboard new --path ~/project  # Specify directory
 claude-dashboard new --args "--model opus"
 claude-dashboard new --cli codex       # Run OpenAI Codex CLI instead of claude
+claude-dashboard new --cli codex k2    # Same, named k2 (also: new k2 --cli codex)
+claude-dashboard new -c --name k2      # --name works in any position
+claude-dashboard new --dry-run         # Show what would happen, change nothing
 ```
 
-Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
+The name goes first, or right after `--path` and `--cli`. Put it before any option meant for the agent: in `new -r abc`, `abc` belongs to `-r`. Any word without spaces in that position is taken as the name; up to v0.24.0 a word after `--cli` or `--path` went to the agent. To start the agent with a one-word prompt or a subcommand and no name, put it after `--`: `new --cli codex -- resume --last`. A quoted prompt with spaces after `--cli` or `--path` is still passed on as a prompt.
 
-If a session with the same name already exists, `new` attaches to it instead.
+`--name NAME` (or `--name=NAME`) sets the name from any position before `--`. With it, a word in the name position that differs, as in `new --name k2 --cli codex review`, is an error rather than a prompt; write `new --name k2 --cli codex -- review`. To pass a `--name` option to the agent itself, put it after `--`.
+
+Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`. Every way to write a `--path` (`~/code/my.app/`, `../my.app`) gives the same name; a symlink keeps its own.
+
+An unnamed `codex` session gets `-codex` at the end (`code-my-app-codex`), whether codex comes from `--cli` or from `cli:` in the configuration, so `claude` and `codex` can each have an unnamed session in one directory. Run the same command again to come back to it. An unnamed `codex` session that a version up to v0.24.0 created without the ending is reused while it runs.
+
+If a session with the same name already exists, `new` attaches to it instead. Without a name it does so only when that session belongs to the same directory: `codex` in `~/app` and `claude` in `~/app-codex` both lead to `app-codex`, and the second one stops with a free name to use.
+
+`--dry-run` prints the session name, path, CLI, command and whether `new` would create the session, attach to an existing one, or stop because the name is taken. Whenever `new` would fail, `--dry-run` prints the same error and exits with status 1.
 
 #### Claude CLI Pass-through Options
 
-Flags other than `--path`, `--cli` and `--args` are forwarded to the agent. For `claude`:
+Flags other than `--name`, `--path`, `--cli`, `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
+
+`--args` is put into the shell command as it is, so `--args "--model opus"` becomes two arguments; the characters `` ` ; | & ( ) { } $ < > `` are refused there.
+
+For `claude`:
 
 | Flag | Description |
 |------|-------------|
@@ -250,11 +269,17 @@ claude-dashboard new --cli codex
 
 To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in the [configuration](#configuration).
 
+The [alias setup](#-pro-tip-super-fast-session-creation) adds `cxn` for this next to `cdn`:
+
+```bash
+alias cxn='claude-dashboard new --cli codex'
+```
+
 - The CLI column and the session detail view (`d`) show which agent a session runs.
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
 - A tmux session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in any of its panes. A `codex` binary under another name is not recognised.
-- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and asks for a name: `claude-dashboard new NAME --cli codex`.
+- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and prints a command with a free name to copy, such as `claude-dashboard new --name=k2-codex --cli codex`.
 
 ### Exact status with Claude Code hooks
 
@@ -301,7 +326,7 @@ notify: false              # Desktop notification when a session starts waiting 
 ```bash
 claude-dashboard                       # Launch TUI dashboard
 claude-dashboard new [name]            # Create session (auto-name if omitted)
-claude-dashboard attach <session>      # Attach directly (skip TUI)
+claude-dashboard attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
 claude-dashboard status                # Waiting/active counts, used by the tmux status bar
 claude-dashboard setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
 claude-dashboard setup --dry-run       # Show what setup would change, change nothing
@@ -363,7 +388,7 @@ claude-dashboard/
 │   └── styles/styles.go              # Lipgloss styles
 ├── demo/                             # VHS tape and stub for recording the demo
 ├── install.sh                        # Install script
-├── alias.sh                          # Adds the cdn alias
+├── alias.sh                          # Adds the cdn and cxn aliases
 ├── Makefile                          # build, install, test, demo
 └── .goreleaser.yml                   # Release automation
 ```
