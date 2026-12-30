@@ -19,6 +19,10 @@ type Attachment struct {
 	Content string `json:"content"`
 }
 
+// maxAttached is the room for all attachments of a version, as JSON. The rest of
+// MaxData is for the other data of the version, which stays far below it.
+const maxAttached = MaxData - 16*1024
+
 // Names that are never attached, in lower case. An environment file is
 // recognised by any name around ".env", examples included.
 var (
@@ -55,6 +59,16 @@ func secretName(p string) bool {
 // files are left out, and only their paths are returned: one that is known by
 // its name is not even opened.
 func attach(top string, names []string) (attached []Attachment, excluded []string, problems []Problem) {
+	room := maxAttached
+	fits := func(name string, v any) bool {
+		data, err := encode(v)
+		if err != nil || len(data) > room {
+			problems = append(problems, Problem{Reason: fmt.Sprintf("attachment %q: too large, all attachments together have room for %d bytes", name, maxAttached)})
+			return false
+		}
+		room -= len(data)
+		return true
+	}
 	for _, name := range names {
 		content, secret, err := readAttachment(top, name)
 		clean, _ := cleanPath(name)
@@ -63,9 +77,13 @@ func attach(top string, names []string) (attached []Attachment, excluded []strin
 			// The name comes from the command line, not from the design.
 			problems = append(problems, Problem{Reason: fmt.Sprintf("attachment %q: %v", name, err)})
 		case secret && !slices.Contains(excluded, clean):
-			excluded = append(excluded, clean)
+			if fits(name, clean) {
+				excluded = append(excluded, clean)
+			}
 		case !secret && !slices.ContainsFunc(attached, func(a Attachment) bool { return a.Path == clean }):
-			attached = append(attached, Attachment{clean, content})
+			if a := (Attachment{clean, content}); fits(name, a) {
+				attached = append(attached, a)
+			}
 		}
 	}
 	return attached, excluded, problems

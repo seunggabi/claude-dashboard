@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,5 +93,36 @@ func TestAttachmentsThatCannotBeRead(t *testing.T) {
 	}
 	if n := len(mustState(t, s).Records); n != 0 {
 		t.Errorf("%d records", n)
+	}
+}
+
+func TestAttachmentsThatDoNotFit(t *testing.T) {
+	s, dir := designStore(t)
+	write(t, strings.Repeat("x", MaxData), dir, "big.txt")
+	write(t, strings.Repeat("\x01", MaxData/6), dir, "escaped.txt") // six bytes each as JSON
+	write(t, strings.Repeat("x", maxAttached/2), dir, "half.txt")
+	write(t, strings.Repeat("x", maxAttached/2), dir, "other.txt")
+	in := DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"c"}), Attach: []string{"big.txt", "half.txt", "other.txt", "escaped.txt"}}
+	_, err := s.SaveDesign(in)
+	if p := problemsOf(t, err); len(p) != 3 {
+		t.Errorf("got %v", p)
+	}
+	for _, name := range []string{"big.txt", "other.txt", "escaped.txt"} {
+		if !strings.Contains(err.Error(), `attachment "`+name+`": too large`) {
+			t.Errorf("%s is not reported: %v", name, err)
+		}
+	}
+
+	// What fills the room exactly is stored together with the largest other data.
+	name := "full.txt"
+	empty, _ := encode(Attachment{Path: name})
+	write(t, strings.Repeat("x", maxAttached-len(empty)), dir, name)
+	var conditions []string
+	for i := range maxConditions {
+		conditions = append(conditions, fmt.Sprint("condition ", i))
+	}
+	in.Attach, in.Body = []string{name}, designBody("g", []string{"a"}, conditions)
+	if v := mustSave(t, s, in); len(v.Attachments) != 1 {
+		t.Errorf("%d attachments", len(v.Attachments))
 	}
 }
