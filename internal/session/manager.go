@@ -16,8 +16,8 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
-// resolvePath expands ~ and converts relative paths to absolute.
-func resolvePath(path string) (string, error) {
+// ResolvePath expands ~ and makes the path absolute and clean. It keeps symlinks.
+func ResolvePath(path string) (string, error) {
 	if path == "~" {
 		return os.UserHomeDir()
 	}
@@ -128,7 +128,7 @@ func Prepare(projectDir, agent, claudeArgs string, rest ...string) (dir, command
 
 	// Resolve and validate project directory
 	if projectDir != "" {
-		resolved, err := resolvePath(projectDir)
+		resolved, err := ResolvePath(projectDir)
 		if err != nil {
 			return "", "", err
 		}

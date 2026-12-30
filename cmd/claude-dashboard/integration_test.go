@@ -502,3 +502,30 @@ func TestNew_nonASCIIDirectoryInAnyLocale(t *testing.T) {
 		})
 	}
 }
+
+func TestNew_everySpellingOfAPathGivesOneName(t *testing.T) {
+	s := newSandbox(t)
+	parent := filepath.Join(s.home, "code")
+	s.work = filepath.Join(parent, "app")
+	if err := os.MkdirAll(s.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("app", filepath.Join(parent, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// As a shell sets it: links above the directory stay.
+	s.env = append(s.env, "PWD="+s.work)
+	for path, want := range map[string]string{
+		s.work:                      "cd-code-app",
+		s.work + "/":                "cd-code-app",
+		parent + "/other/../app/./": "cd-code-app",
+		"~/code/app":                "cd-code-app",
+		"../../code/app":            "cd-code-app",
+		".":                         "cd-code-app",
+		parent + "/link":            "cd-code-link", // sessions keep the name of the link
+	} {
+		if out := s.run("new", "--dry-run", "--path", path); !strings.HasPrefix(out, "Name:    "+want+"\n") {
+			t.Errorf("--path %s: want %s, got\n%s", path, want, out)
+		}
+	}
+}

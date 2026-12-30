@@ -225,7 +225,7 @@ The name goes first, or right after `--path` and `--cli`. Put it before any opti
 
 `--name NAME` (or `--name=NAME`) sets the name from any position before `--`. With it, a word in the name position that differs, as in `new --name k2 --cli codex review`, is an error rather than a prompt; write `new --name k2 --cli codex -- review`. To pass a `--name` option to the agent itself, put it after `--`.
 
-Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
+Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`. Every way to write a `--path` (`~/code/my.app/`, `../my.app`) gives the same name; a symlink keeps its own.
 
 An unnamed `codex` session gets `-codex` at the end (`code-my-app-codex`), whether codex comes from `--cli` or from `cli:` in the configuration, so `claude` and `codex` can each have an unnamed session in one directory. Run the same command again to come back to it. An unnamed `codex` session that a version up to v0.24.0 created without the ending is reused while it runs.
 

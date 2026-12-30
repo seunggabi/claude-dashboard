@@ -94,9 +94,11 @@ func main() {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
-			path := opts.Path
-			if path == "" {
-				path, _ = os.Getwd()
+			// "~/app/" and "../app" must lead to the same name as "~/app".
+			path, err := session.ResolvePath(opts.Path)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
 			}
 			homeDir, _ := os.UserHomeDir()
 			opts.DefaultName = defaultSessionName(path, homeDir)

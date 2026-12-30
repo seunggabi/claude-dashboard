@@ -10,11 +10,11 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// resolvePath
+// ResolvePath
 // ---------------------------------------------------------------------------
 
 func TestResolvePath_absolutePathPassesThrough(t *testing.T) {
-	got, err := resolvePath("/tmp/foo")
+	got, err := ResolvePath("/tmp/foo")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestResolvePath_tildeExpandsToHome(t *testing.T) {
 	if err != nil {
 		t.Skip("cannot determine home dir")
 	}
-	got, err := resolvePath("~/projects")
+	got, err := ResolvePath("~/projects")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -39,7 +39,7 @@ func TestResolvePath_tildeExpandsToHome(t *testing.T) {
 }
 
 func TestResolvePath_relativePathBecomesAbsolute(t *testing.T) {
-	got, err := resolvePath("some/relative/path")
+	got, err := ResolvePath("some/relative/path")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestResolvePath_relativePathBecomesAbsolute(t *testing.T) {
 
 func TestResolvePath_dotBecomesAbsolute(t *testing.T) {
 	cwd, _ := os.Getwd()
-	got, err := resolvePath(".")
+	got, err := ResolvePath(".")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestResolvePath_bareTildeExpandsToHome(t *testing.T) {
 	if err != nil {
 		t.Skip("cannot determine home dir")
 	}
-	got, err := resolvePath("~")
+	got, err := ResolvePath("~")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
