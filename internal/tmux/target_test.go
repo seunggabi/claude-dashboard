@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -152,5 +153,26 @@ func TestNamesTheUserMade(t *testing.T) {
 	}
 	if got, err := c.Target(ctx, "no such"); err == nil {
 		t.Errorf("missing session got target %q", got)
+	}
+}
+
+// tmux can warn on stderr and succeed: that is not part of the list.
+func TestWarningsDoNotHideSessions(t *testing.T) {
+	run := newServer(t)
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'a warning' >&2\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	raws, err := testClient(t).RawSessions(context.Background())
+	if err != nil || len(raws) != 1 || raws[0].Name != "a" {
+		t.Errorf("sessions = %+v, %v", raws, err)
 	}
 }

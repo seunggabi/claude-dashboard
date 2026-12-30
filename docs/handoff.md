@@ -50,7 +50,8 @@ part of the code follows. It is off by default; see "Opt-in".
 - This form of the file names is the same in every version, so that an older
   program always sees which sequences are used. Names that start with a dot are
   ignored. Any other name is a leftover of an editor or a sync tool: it is reported
-  and changes nothing else. A file with a name of this form but an unknown version
+  and changes nothing else, except that a name starting with 12 digits and `-`
+  keeps its sequence used: it may be a renamed record. A file with a name of this form but an unknown version
   or above the size limit may come from a later version: it is reported, and the
   project accepts no writes.
 - Only a missing root or project directory means "never enabled". A missing
@@ -115,11 +116,83 @@ one write. The ID of a link or task is the ID of the record that started it.
 - **CLIs:** a session is listed once, with every agent CLI running in any of its
   panes. Grouped sessions count as the oldest of them.
 - A link joins one codex designer and one claude implementer of the same
-  project. Making the same link again returns the existing one. When a target is
-  not given and more than one is possible, the candidates are listed and nothing
-  is sent.
-- States: `active`, `paused`, `suspended`, `closed`. Only `active` delivers new
-  work. History stays readable in every state.
+  project. Making the same link again returns the existing open one, also when it
+  is paused. A session with both CLIs can take either role, but not both in one
+  link. The project of a session is that of its tmux start directory, and it must
+  be the project the command is run in. Without an absolute start directory
+  it is refused.
+- **Target:** when none is given, a session must have exactly one open link in
+  its role. Otherwise the candidates are listed and nothing is sent. Paused,
+  suspended and gone ones count too, so that a message for a paused session never
+  goes to another one. Close a link to drop it from the choice.
+- States: `active`, `paused`, `suspended`, `closed`; when several apply, the last
+  of them is shown. Only `active` delivers: every record that one session sends to
+  the other needs an active link, checked under the lock. The user's own changes
+  to a task (cancel, interrupt, assign) and read marks do not. History stays
+  readable in every state.
+- **Gone:** a session whose instance ID is not on the running tmux server has
+  ended. Its link stays as it is, but nothing can be sent to that session.
+
+### Links in the log
+
+Kinds `link`, `link.confirm`, `link.pause`, `link.resume` and `link.close`. They
+have no receiver, so they are in nobody's list of messages. The first and the
+second hold `server`, `designer` and `implementer` in `data`. A change that is
+already made writes no record. A record that breaks the rules below has no effect.
+
+A damaged record that names a link and no task may have been a pause or the end of
+that link, but also a plain message: its kind cannot be read. The link is then
+suspended until the user confirms it, and an earlier pause that cannot be read is
+lost with that. When the first record is damaged, the link cannot be used and a
+new one has to be made.
+
+### Who may change a link
+
+| Command | User | Its two sessions | Other sessions |
+|---|---|---|---|
+| `enable`, `disable` | yes | no | no |
+| `link create` | yes | yes, unless a suspended link has the same two names | no |
+| `link pause` | yes | yes | no |
+| `link resume` | yes, ends every pause | only its own pause | no |
+| `link close` | yes | yes | no |
+| `link confirm` | yes | no | no |
+| `link status` | yes | yes | yes |
+
+- **The user** is a caller with neither `$TMUX` nor `$TMUX_PANE`, with no agent
+  CLI and no tmux server among the processes that started it. A caller in any tmux
+  pane is that session, also in a pane with only a shell. Everything else is
+  nobody and is refused: an agent outside tmux, `tmux run-shell`, a tmux hook, and
+  a pane that cleared the variables.
+- **What this cannot prove:** that a person typed the command. A process that
+  cleared the variables and was detached from its parents (`nohup ... &` and an
+  ended shell, `launchd`, `cron`) looks like the user, and so does a program that
+  is not a known agent CLI. Agents and tmux are known by the name of the program.
+  The other way round, a terminal that was opened from a tmux pane may be taken
+  for tmux. See rule 4: this stops an agent that follows a wrong idea, not one
+  that wants to get around it.
+
+### Pause, close and restart
+
+- **Pause:** what is sent during a pause is refused and not stored, so there is
+  nothing that a resume could send. The sender has to send again. What was
+  delivered before the pause can still be read.
+- **Close:** final. The same sessions can be linked again and get a new link ID.
+  Open tasks of a closed link stay open; the user can cancel them, or assign them
+  to another link.
+- **Restart:** no record is written; a link is suspended because its server is not
+  the running one. All its sessions have ended with the old server.
+- **Confirm:** after a restart, looks up the sessions that now have the two stored
+  names. On the same server (after a damaged record) it goes by the instance IDs
+  instead, since another session may have taken a name; if one has ended, it is
+  refused. The CLIs and the project are checked as for a new link. Then the
+  instance IDs and the server are bound to the same link ID. The time of the link and a pause
+  stay. If a name is missing, or another open link joins the two sessions already,
+  it is refused: make a new link. Confirming a link that is not suspended changes
+  nothing.
+- **After a confirmation** nothing moves by itself. A task still belongs to the old
+  sessions until the user assigns it, under the rules in "Designs and tasks".
+  `link status` names the open tasks that need that. Messages to an old session
+  stay in the history and are not messages to the new one.
 
 ## Designs and tasks
 
@@ -234,6 +307,10 @@ setup and before stdin is drained, because designs may arrive on stdin.
 
 - `--json` prints one object: `{"version":1,"ok":true,"data":...}` or
   `{"version":1,"ok":false,"error":{"code":"...","message":"..."}}`.
+- A session is named by its name, its instance ID or its tmux ID (`$3`), never by a
+  part of the name. A session gets its instance ID when it is linked, so the first
+  link is made by name. A refused `link create` or `link confirm` gives no IDs.
+- After `--` nothing is an option.
 - Exit codes: 0 success, 1 other failure, 2 invalid input, 3 wait timed out,
   4 refused (role, approval, not enabled, link not active), 5 not found,
   6 conflict (state or request key), 7 storage failure, 130 interrupted.
@@ -246,7 +323,9 @@ setup and before stdin is drained, because designs may arrive on stdin.
 `handoff enable` in a project turns it on, `handoff disable` turns it off and
 keeps the records. `handoff sessions` and `handoff whoami` work without it and
 never write anything. All other handoff commands fail with exit code 4 until
-then.
+then, before they start: no record, no file and no `@cd_instance` is written. The
+command table marks the few that work without it, so a new command is refused by
+default. Only the user can turn handoff on or off.
 
 ## Packages
 

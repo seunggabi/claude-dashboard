@@ -1,13 +1,9 @@
 package handoffcli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
 type callerInfo struct {
@@ -25,10 +21,7 @@ func runWhoami(in invocation) (result, error) {
 	if err := noArgs(in); err != nil {
 		return result{}, err
 	}
-	caller, err := session.CurrentCaller(in.ctx)
-	if errors.Is(err, tmux.ErrNoPane) {
-		return result{}, NotFound("%v", err)
-	}
+	caller, err := currentCaller(in.ctx)
 	if err != nil {
 		return result{}, err
 	}

@@ -15,25 +15,41 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
-// fakeAgent is an executable that only waits. Sessions are told apart by the
-// name of the process, so it is copied to each agent name.
+// fakeAgent is an executable that waits, or runs the command it is given as an
+// agent would. Sessions are told apart by the name of the process, so it is
+// built under each agent name.
 const fakeAgent = `package main
 
 import (
 	"os"
+	"os/exec"
 	"strconv"
 	"time"
 )
 
 func main() {
-	// Tells the test that this process has replaced the shell that started it.
-	_ = os.WriteFile(os.Getenv("HOME")+"/ready."+strconv.Itoa(os.Getpid()), nil, 0o600)
-	time.Sleep(10 * time.Minute)
+	if len(os.Args) == 1 {
+		// Tells the test that this process has replaced the shell that started it.
+		_ = os.WriteFile(os.Getenv("HOME")+"/ready."+strconv.Itoa(os.Getpid()), nil, 0o600)
+		time.Sleep(10 * time.Minute)
+	}
+	cmd := exec.Command(os.Args[1], os.Args[2:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if cmd.Run() != nil {
+		os.Exit(1)
+	}
 }
 `
 
+// runEnv makes the test binary run one handoff command and exit, for tests that
+// need a real process.
+const runEnv = "HANDOFFCLI_TEST_RUN"
+
 // TestMain removes what buildAgents left behind.
 func TestMain(m *testing.M) {
+	if os.Getenv(runEnv) != "" {
+		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	code := m.Run()
 	if agentDir != "" {
 		_ = os.RemoveAll(agentDir)
@@ -94,6 +110,10 @@ func newServer(t *testing.T) *testServer {
 	t.Setenv("TMUX_TMPDIR", dir)
 	t.Setenv("SHELL", "/bin/sh")
 	// TMUX wins over TMUX_TMPDIR: left set, these tests would use a live server.
+	// Whoever runs the tests may be an agent.
+	real := startedBy
+	startedBy = func() (string, error) { return "", nil }
+	t.Cleanup(func() { startedBy = real })
 	for _, name := range []string{"TMUX", "TMUX_PANE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)

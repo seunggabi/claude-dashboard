@@ -410,7 +410,8 @@ func (s *Store) Append(d Draft, check func(*State) error) (Record, error) {
 }
 
 // lastSeq returns the highest sequence ever used: that of the newest file, or
-// the one saved by the last prune.
+// the one saved by the last prune. A renamed record still counts while its name
+// starts with its sequence.
 func (s *Store) lastSeq(st *State) (uint64, error) {
 	var last uint64
 	data, err := readPrivate(s.path("seq"))
@@ -426,7 +427,14 @@ func (s *Store) lastSeq(st *State) (uint64, error) {
 		last = max(last, r.Seq)
 	}
 	for _, d := range st.Damaged {
-		last = max(last, d.Seq)
+		seq := d.Seq
+		if m := seqPattern.FindStringSubmatch(d.File); m != nil {
+			seq, _ = strconv.ParseUint(m[1], 10, 64)
+		}
+		if seq >= maxSeq {
+			return 0, fmt.Errorf("%w: %q in %s leaves no sequence for a new record", ErrDamaged, d.File, s.path("log"))
+		}
+		last = max(last, seq)
 	}
 	return last, nil
 }

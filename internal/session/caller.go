@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/seunggabi/claude-dashboard/internal/monitor"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
-// Caller is who runs a command: a session, or someone outside tmux.
+// Caller is who runs a command: a session, or someone without a tmux pane, who
+// is not the user for that reason alone: see StartedBy.
 type Caller struct {
 	External bool
 	tmux.SessionRef
@@ -30,16 +33,15 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 	if env == "" || pane == "" {
 		return Caller{External: true}, nil
 	}
-	socket, pid, err := parseTmuxEnv(env)
+	_, pid, err := parseTmuxEnv(env)
 	if err != nil {
 		return Caller{}, err
 	}
 
-	client, err := tmux.NewClient()
+	client, err := CallerClient()
 	if err != nil {
 		return Caller{}, err
 	}
-	client = client.At(socket)
 	// A restarted server gives out the same pane IDs again: a process that
 	// outlived the old one must not be taken for a session of the new one.
 	running, err := client.ServerPID(ctx)
@@ -72,6 +74,50 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 		caller.Agents = linkable[i].Agents
 	}
 	return caller, nil
+}
+
+// CallerClient returns a client for the server that CurrentCaller asks: the one
+// in $TMUX, or the default one for a caller outside tmux.
+func CallerClient() (*tmux.Client, error) {
+	client, err := tmux.NewClient()
+	env := os.Getenv("TMUX")
+	if err != nil || env == "" || os.Getenv("TMUX_PANE") == "" {
+		return client, err
+	}
+	socket, _, err := parseTmuxEnv(env)
+	if err != nil {
+		return nil, err
+	}
+	return client.At(socket), nil
+}
+
+// StartedBy names what started this process, directly or not: an agent CLI,
+// "tmux" for a tmux server (a pane, run-shell or a hook), or "" for neither. It
+// works without $TMUX, but does not see a process that was detached from them.
+func StartedBy() (string, error) {
+	table, err := monitor.ReadProcessTable()
+	if err != nil {
+		return "", err
+	}
+	return startedBy(strconv.Itoa(os.Getpid()), table), nil
+}
+
+func startedBy(pid string, table monitor.ProcessTable) string {
+	// The depth cap guards against a PPID cycle in a malformed table.
+	for depth := 0; depth < 64; depth++ {
+		if pid = table[pid].PPID; pid == "" {
+			return ""
+		}
+		args := table[pid].Args
+		if agent := agentOf(args); agent != "" {
+			return agent
+		}
+		// On Linux a server calls itself "tmux: server".
+		if f := strings.Fields(args); len(f) > 0 && strings.TrimSuffix(path.Base(f[0]), ":") == "tmux" {
+			return "tmux"
+		}
+	}
+	return ""
 }
 
 // parseTmuxEnv splits $TMUX, "socket,pid,session". The socket path may itself

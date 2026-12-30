@@ -21,6 +21,9 @@ var instanceIDRe = regexp.MustCompile(`^[a-z0-9]{16}$`)
 
 var paneIDRe = regexp.MustCompile(`^%[0-9]+$`)
 
+// ErrBadInstance is returned for a session whose instance ID has another form.
+var ErrBadInstance = errors.New("session option " + instanceOption + " holds an invalid ID")
+
 // ErrNoPane is returned for a pane that no session of this server has.
 var ErrNoPane = errors.New("no such tmux pane")
 
@@ -45,13 +48,6 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSuffix(string(out), "\n"), nil
-}
-
-// noServer reports whether a query failed only because no server is running.
-func noServer(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "no server running") ||
-		strings.Contains(msg, "error connecting to") && strings.Contains(msg, "No such file or directory")
 }
 
 // Target returns a "-t" value that reaches only the session called name. tmux
@@ -133,10 +129,13 @@ func (c *Client) ServerPID(ctx context.Context) (string, error) {
 }
 
 // ServerID identifies the running tmux server by its pid and start time, so a
-// restarted server differs from the one before it.
+// restarted server differs from the one before it. It is "" when none runs.
 func (c *Client) ServerID(ctx context.Context) (string, error) {
 	out, err := c.query(ctx, "display-message", "-p", "#{pid}-#{start_time}")
 	if err != nil {
+		if noServer(err) {
+			return "", nil
+		}
 		return "", err
 	}
 	return out, nil
@@ -150,7 +149,7 @@ func (c *Client) ReadInstanceID(ctx context.Context, target string) (string, err
 		return "", err
 	}
 	if out != "" && !instanceIDRe.MatchString(out) {
-		return "", fmt.Errorf("session option %s holds an invalid ID", instanceOption)
+		return "", ErrBadInstance
 	}
 	return out, nil
 }
