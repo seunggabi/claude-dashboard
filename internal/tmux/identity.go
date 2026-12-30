@@ -47,13 +47,6 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-// noServer reports whether a query failed only because no server is running.
-func noServer(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "no server running") ||
-		strings.Contains(msg, "error connecting to") && strings.Contains(msg, "No such file or directory")
-}
-
 // Target returns a "-t" value that reaches only the session called name. tmux
 // matches a bare name by prefix too, so "cd-k2" would reach "cd-k22" once
 // cd-k2 has ended.
