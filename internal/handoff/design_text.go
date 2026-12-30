@@ -143,42 +143,123 @@ type line struct {
 	fence bool // opens or closes one
 }
 
-// scanLines splits a design into lines, without comments. A fence that is never
-// closed is returned as the number of its line.
-func scanLines(body string) (lines []line, open int) {
+// scanLines splits a design into lines, without comments. A code block or
+// comment that is never closed is a problem, since it hides what follows.
+func scanLines(body string) (lines []line, problems []Problem) {
 	var fence string // the opening run, "" outside a code block
-	var fenceIndent int
+	var fenceIndent, open int
 	comment := false
 	for i, text := range strings.Split(strings.TrimPrefix(body, "\ufeff"), "\n") {
-		text = strings.TrimSuffix(text, "\r")
-		l := line{n: i + 1, text: text}
-		indent, rest := indentation(text)
-		switch {
-		case fence != "":
+		l := line{n: i + 1, text: strings.TrimSuffix(text, "\r")}
+		if fence != "" {
+			indent, rest := indentation(l.text)
 			run := strings.TrimRight(rest, " \t")
 			if len(run) >= len(fence) && strings.Trim(run, fence[:1]) == "" && indent <= fenceIndent+3 {
 				l.fence, fence = true, ""
 			} else {
 				l.code = true
 			}
-		case comment || indent <= 3 && strings.HasPrefix(rest, "<!--"):
-			comment = !strings.Contains(rest, "-->")
+			lines = append(lines, l)
 			continue
-		case indent <= 3:
-			// A code block may start on the line of a list item.
-			for w := marker(rest); w > 0; w = marker(rest) {
-				indent, rest = indent+w, rest[min(w, len(rest)):]
+		}
+		if !comment {
+			fence, fenceIndent = fenceOn(l.text)
+		}
+		if fence == "" {
+			before, was := l.text, comment
+			if l.text, comment = withoutComments(l.text, comment); comment && (!was || strings.Contains(before, "-->")) {
+				open = l.n
 			}
-			if fence = openingFence(rest); fence != "" {
-				l.fence, fenceIndent, open = true, indent, l.n
+			if strings.TrimSpace(l.text) == "" && (was || l.text != before) {
+				continue
 			}
+			if !comment {
+				fence, fenceIndent = fenceOn(l.text)
+			}
+		}
+		if fence != "" {
+			l.fence, open = true, l.n
 		}
 		lines = append(lines, l)
 	}
-	if fence == "" {
-		open = 0
+	switch {
+	case fence != "":
+		problems = []Problem{{Line: open, Reason: "the code block is not closed"}}
+	case comment:
+		problems = []Problem{{Line: open, Reason: "the comment is not closed"}}
 	}
-	return lines, open
+	return lines, problems
+}
+
+// fenceOn returns the run that opens a code block on this line, "" for none,
+// and its column. The block may start on the line of a list item.
+func fenceOn(text string) (string, int) {
+	indent, rest := indentation(text)
+	if indent > 3 {
+		return "", 0
+	}
+	for w := marker(rest); w > 0; w = marker(rest) {
+		indent, rest = indent+w, rest[min(w, len(rest)):]
+	}
+	return openingFence(rest), indent
+}
+
+// withoutComments removes the comments from a line and keeps the text around
+// them. A "<!--" between backticks is text. in tells whether the line starts, and
+// the result whether it ends, inside a comment.
+func withoutComments(s string, in bool) (string, bool) {
+	var out strings.Builder
+	for s != "" {
+		if in {
+			_, after, closed := strings.Cut(s, "-->")
+			if !closed {
+				return out.String(), true
+			}
+			s, in = after, false
+			if strings.TrimSpace(out.String()) == "" {
+				s = strings.TrimLeft(s, " \t")
+			}
+			continue
+		}
+		at := strings.IndexAny(s, "`<")
+		if at < 0 {
+			break
+		}
+		out.WriteString(s[:at])
+		s = s[at:]
+		skip := 1
+		if strings.HasPrefix(s, "<!--") {
+			in, s = true, s[2:] // "<!-->" is a whole comment
+			continue
+		}
+		if s[0] == '`' {
+			skip = len(s) - len(strings.TrimLeft(s, "`"))
+			if end := closingRun(s[skip:], skip); end >= 0 {
+				skip += end
+			}
+		}
+		out.WriteString(s[:skip])
+		s = s[skip:]
+	}
+	return out.String() + s, in
+}
+
+// closingRun returns the end of the first run of exactly n backticks, or -1.
+func closingRun(s string, n int) int {
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		start := i
+		for i < len(s) && s[i] == '`' {
+			i++
+		}
+		if i-start == n {
+			return i
+		}
+	}
+	return -1
 }
 
 // indentation returns the width of the leading white space and the rest.
@@ -244,15 +325,16 @@ func heading(text string) (int, string) {
 	return level, title
 }
 
+func isHeading(text string) bool {
+	level, _ := heading(text)
+	return level > 0
+}
+
 // parseDesign reads the sections of a design. A section starts at its "##"
 // heading and ends at the next heading of level one or two.
 func parseDesign(body string) (designText, []Problem) {
 	var d designText
-	var problems []Problem
-	lines, open := scanLines(body)
-	if open > 0 {
-		problems = append(problems, Problem{Line: open, Reason: "the code block is not closed"})
-	}
+	lines, problems := scanLines(body)
 	sections := map[string][]line{}
 	at := map[string]int{} // line of the heading
 	current := ""
@@ -304,6 +386,15 @@ func parseDesign(body string) (designText, []Problem) {
 	return d, problems
 }
 
+var noSpace = strings.NewReplacer(" ", "", "\t", "")
+
+// isRule reports whether rest is a line across the page, such as "---" or
+// "* * *".
+func isRule(rest string) bool {
+	run := noSpace.Replace(rest)
+	return len(run) >= 3 && strings.ContainsRune("-*_", rune(run[0])) && strings.Trim(run, run[:1]) == ""
+}
+
 // blank reports whether lines hold nothing but white space, empty list items
 // and empty code blocks.
 func blank(lines []line) bool {
@@ -315,7 +406,7 @@ func blank(lines []line) bool {
 			}
 			rest = withoutBox(rest)
 		}
-		if !l.fence && strings.TrimSpace(rest) != "" {
+		if !l.fence && strings.TrimSpace(rest) != "" && (l.code || !isRule(rest)) {
 			return false
 		}
 	}
@@ -350,7 +441,7 @@ type item struct {
 }
 
 // listItems returns the top-level list items that are not empty. Nested items
-// and indented lines belong to the item above them.
+// and indented lines belong to the item above them; a heading or a rule ends it.
 func listItems(lines []line) []item {
 	var out []item
 	in, afterBlank := false, false
@@ -370,8 +461,13 @@ func listItems(lines []line) []item {
 		case rest == "":
 			afterBlank = true
 			continue
+		case (!in || indent < column) && (isRule(rest) || isHeading(l.text)):
+			in = false
 		case width > 0 && (in && indent < column || !in && indent <= 3):
 			first := withoutBox(strings.TrimSpace(rest[min(width, len(rest)):]))
+			if isRule(first) {
+				first = ""
+			}
 			out = append(out, item{line: l.n, first: first, parts: []string{first}})
 			in, column = true, indent+width
 		case in && (indent > 0 || !afterBlank && !l.fence):

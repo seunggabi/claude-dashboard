@@ -149,6 +149,63 @@ not part of ten
 	}
 }
 
+func TestComments(t *testing.T) {
+	body := `# T <!-- x -->
+<!-- a
+--> ## Goal
+one <!-- hint --> two ` + "`<!--` and ``-->`` " + `
+<!-- b --> three <!-- c
+d --> four <!--> five
+
+<!-- e
+--> six <!-- f
+-->
+## Out of scope
+None
+## Files to change
+- <!-- which --> ` + "`a.go`" + ` - note
+- ` + "`b.go` <!-- here -->" + `
+## Done conditions
+- <!-- fill in -->
+- [ ] <!-- fill in -->
+- A <!-- not B -->
+<!-- in between -->
+  goes on
+## Verification commands
+` + "```\n<!-- code\n```\n"
+	d, problems := parseDesign(body)
+	want := designText{
+		title: "T", goal: "one  two `<!--` and ``-->``\nthree\nfour  five\n\nsix", outOfScope: "None", commands: "```\n<!-- code\n```",
+		conditions: []string{"A goes on"}, paths: []string{"a.go", "b.go"}, pathLines: []int{14, 15},
+	}
+	if len(problems) > 0 || !reflect.DeepEqual(d, want) {
+		t.Errorf("got  %+v %v\nwant %+v", d, problems, want)
+	}
+
+	for text, line := range map[string]int{"<!-- open": 5, "x <!-- open": 5, "<!-- a\n--> b <!-- open": 6, "- <!-- open": 5} {
+		p := problemsOf(t, CheckDesign(designBody(text, []string{"a"}, []string{"x"})))
+		if p[0] != (Problem{Line: line, Reason: "the comment is not closed"}) {
+			t.Errorf("%q: %v", text, p)
+		}
+	}
+	empty := designBody("g", []string{"a"}, []string{"<!-- fill in -->"})
+	if p := problemsOf(t, CheckDesign(empty)); len(p) != 1 || p[0].Reason != "empty" || p[0].Section != SectionConditions {
+		t.Errorf("only a hint: %v", p)
+	}
+}
+
+func TestHeadingAndRuleEndAnItem(t *testing.T) {
+	for _, end := range []string{"### Later", "* * *", "---", "- - -", "_____", "### Later\n\n* * *"} {
+		d, problems := parseDesign(designBody("g", []string{"a"}, []string{"A\n" + end + "\nno condition", "B", "* * *", "C\n  ### inside"}))
+		if want := []string{"A", "B", "C ### inside"}; len(problems) > 0 || !reflect.DeepEqual(d.conditions, want) {
+			t.Errorf("%q: %q %v", end, d.conditions, problems)
+		}
+	}
+	if p := problemsOf(t, CheckDesign(designBody("***", []string{"a"}, []string{"x"}))); len(p) != 1 || p[0].Reason != "empty" {
+		t.Errorf("only a rule: %v", p)
+	}
+}
+
 func TestDuplicateConditionAndLimits(t *testing.T) {
 	body := designBody("g", []string{"a"}, []string{"same  text", "other", "same text"})
 	if p := problemsOf(t, CheckDesign(body)); len(p) != 1 || !strings.Contains(p[0].Reason, "twice") || p[0].Line != 19 {
