@@ -927,3 +927,31 @@ func TestTooManyOpenFilesIsNotDamage(t *testing.T) {
 		}
 	}
 }
+
+// The sequence of a renamed record must not be given to another one.
+func TestRenamedRecordKeepsItsSequence(t *testing.T) {
+	s := newStore(t)
+	mustAppend(t, s, message("first"))
+	newest := mustAppend(t, s, message("second"))
+	path := s.path("log", newest.logName())
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if r := mustAppend(t, s, message("third")); r.Seq != newest.Seq+1 {
+		t.Errorf("sequence %d after a renamed %d", r.Seq, newest.Seq)
+	}
+	// Digits without the "-" are no sequence.
+	if err := os.WriteFile(s.path("log", "000000000900.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := mustAppend(t, s, message("fourth")); r.Seq != newest.Seq+2 {
+		t.Errorf("sequence %d, want %d", r.Seq, newest.Seq+2)
+	}
+	const full = "999999999999-x"
+	if err := os.WriteFile(s.path("log", full), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(message("fifth"), nil); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), full) {
+		t.Errorf("no sequence left: %v", err)
+	}
+}

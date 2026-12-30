@@ -24,6 +24,8 @@ const (
 	MaxData = 256 * 1024
 	// maxKey is the longest request key, in bytes.
 	maxKey = 200
+	// maxSeq is the highest sequence that fits in a file name.
+	maxSeq = 999_999_999_999
 	// maxName is the longest session name, in bytes.
 	maxName = 1024
 )
@@ -123,6 +125,7 @@ type Damaged struct {
 var (
 	idPattern   = regexp.MustCompile(`^[a-z0-9]{16}$`)
 	kindPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,31}$`)
+	seqPattern  = regexp.MustCompile(`^([0-9]{12})-`)
 	namePattern = regexp.MustCompile(`^([0-9]{12})-([a-z0-9]{16})-([a-z0-9]{16})?-([a-z0-9]{16})?\.json$`)
 )
 

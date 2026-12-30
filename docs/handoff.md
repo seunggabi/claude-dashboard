@@ -50,7 +50,8 @@ part of the code follows. It is off by default; see "Opt-in".
 - This form of the file names is the same in every version, so that an older
   program always sees which sequences are used. Names that start with a dot are
   ignored. Any other name is a leftover of an editor or a sync tool: it is reported
-  and changes nothing else. A file with a name of this form but an unknown version
+  and changes nothing else, except that a name starting with 12 digits and `-`
+  keeps its sequence used: it may be a renamed record. A file with a name of this form but an unknown version
   or above the size limit may come from a later version: it is reported, and the
   project accepts no writes.
 - Only a missing root or project directory means "never enabled". A missing
