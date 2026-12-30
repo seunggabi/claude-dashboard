@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,30 +81,44 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 	return m.detector.Detect(ctx)
 }
 
-// ListTmux returns the tmux sessions only, without CPU, memory and branch.
-// Unlike List it fails when tmux or ps does: an empty list must mean that no
-// session exists.
-func (m *Manager) ListTmux(ctx context.Context) ([]Session, error) {
+// SessionPaths returns the directory of every tmux session, by session name.
+// Unlike List it fails when tmux does: an empty result means no session exists.
+func (m *Manager) SessionPaths(ctx context.Context) (map[string]string, error) {
+	output, err := m.client.ListSessions(ctx, tmux.SessionFormat)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]string{}
+	for _, raw := range tmux.ParseSessions(output) {
+		paths[raw.Name] = raw.Path
+	}
+	return paths, nil
+}
+
+// SessionAgent names the agent a managed tmux session runs. Like in List, one
+// without a known process counts as the default agent.
+func (m *Manager) SessionAgent(ctx context.Context, name string) (string, error) {
+	panePIDs := m.client.SessionPanePIDs(ctx, name)
+	if len(panePIDs) == 0 {
+		return "", fmt.Errorf("cannot read the panes of session %s", name)
+	}
 	procTable := monitor.GetProcessTable()
 	if len(procTable) == 0 {
-		return nil, errors.New("cannot read the process table with ps")
+		return "", fmt.Errorf("cannot tell which CLI session %s runs: ps failed", name)
 	}
-	return m.detector.tmuxSessions(ctx, procTable)
+	return cmp.Or(panesAgent(panePIDs, procTable, buildProcChildren(procTable)), tmux.AgentNames[0]), nil
 }
 
 // Prepare checks what Create is given and returns the directory and the shell
 // command of the new session. claudeArgs goes into the command as it is; each
 // word of rest reaches the agent as one argument.
-func Prepare(name, projectDir, agent, claudeArgs string, rest ...string) (dir, command string, err error) {
+func Prepare(projectDir, agent, claudeArgs string, rest ...string) (dir, command string, err error) {
 	if agent == "" {
 		agent = tmux.AgentNames[0]
 	}
 	// The agent becomes a shell command: accept known names only.
 	if !slices.Contains(tmux.AgentNames, agent) {
 		return "", "", fmt.Errorf("unknown agent %q (want one of: %s)", agent, strings.Join(tmux.AgentNames, ", "))
-	}
-	if err := tmux.ValidateSessionName(SessionPrefix + name); err != nil {
-		return "", "", err
 	}
 	if claudeArgs != "" {
 		if err := validateClaudeArgs(claudeArgs); err != nil {
@@ -140,7 +155,7 @@ func Prepare(name, projectDir, agent, claudeArgs string, rest ...string) (dir, c
 // Create creates a new session running agent ("" is the default agent) with
 // optional arguments for it, see Prepare.
 func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string, rest ...string) error {
-	dir, command, err := Prepare(name, projectDir, agent, claudeArgs, rest...)
+	dir, command, err := Prepare(projectDir, agent, claudeArgs, rest...)
 	if err != nil {
 		return err
 	}

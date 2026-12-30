@@ -119,27 +119,40 @@ func TestCachedStatusReusesFreshValue(t *testing.T) {
 	}
 }
 
-// lister lists sessions given as name, agent pairs.
-func lister(pairs ...string) func(context.Context) ([]session.Session, error) {
-	var sessions []session.Session
+// fakeSessions is a sessionSource with fixed answers.
+type fakeSessions struct {
+	paths, agents     map[string]string
+	listErr, agentErr error
+}
+
+func (f fakeSessions) SessionPaths(context.Context) (map[string]string, error) {
+	return f.paths, f.listErr
+}
+
+func (f fakeSessions) SessionAgent(_ context.Context, name string) (string, error) {
+	return f.agents[name], f.agentErr
+}
+
+// running is a source with sessions given as name, agent pairs, all in the
+// current directory.
+func running(pairs ...string) fakeSessions {
+	f := fakeSessions{paths: map[string]string{}, agents: map[string]string{}}
 	for i := 0; i < len(pairs); i += 2 {
-		sessions = append(sessions, session.Session{Name: pairs[i], Agent: pairs[i+1], Managed: true})
+		f.paths[pairs[i]], f.agents[pairs[i]] = ".", pairs[i+1]
 	}
-	return func(context.Context) ([]session.Session, error) { return sessions, nil }
+	return f
 }
 
 func TestPlanSession_listFailureIsAnError(t *testing.T) {
 	broken := errors.New("tmux broke")
-	plan, err := planSession(NewOptions{Name: "k2", Agent: "codex"}, "claude", func(context.Context) ([]session.Session, error) {
-		return nil, broken
-	})
+	plan, err := planSession(NewOptions{Name: "k2", Agent: "codex"}, "claude", fakeSessions{listErr: broken})
 	if !errors.Is(err, broken) || plan.Exists {
 		t.Errorf("got %+v, %v; want an error that carries the cause", plan, err)
 	}
 }
 
 func TestPlanSession_namedSession(t *testing.T) {
-	list := lister("cd-k2", "claude", "cd-x", "codex")
+	list := running("cd-k2", "claude", "cd-x", "codex")
 	tests := []struct {
 		name, flag string
 		want       SessionPlan
@@ -155,7 +168,7 @@ func TestPlanSession_namedSession(t *testing.T) {
 	for _, tt := range tests {
 		got, err := planSession(NewOptions{Name: tt.name, Agent: tt.flag}, "claude", list)
 		if tt.conflict {
-			if err == nil || !strings.Contains(err.Error(), "cd-k2 runs claude") {
+			if err == nil || !strings.Contains(err.Error(), "cd-k2 runs claude in ") {
 				t.Errorf("%s --cli %q: got %+v, %v; want a conflict", tt.name, tt.flag, got, err)
 			}
 			continue
@@ -185,7 +198,7 @@ func TestPlanSession_unnamed(t *testing.T) {
 		{"no --cli attaches to the plain name as before", "", "claude", []string{"cd-app", "codex"}, SessionPlan{Name: "app", Agent: "codex", Exists: true}, false},
 	}
 	for _, tt := range tests {
-		got, err := planSession(NewOptions{DefaultName: "app", Agent: tt.flag}, tt.configured, lister(tt.list...))
+		got, err := planSession(NewOptions{DefaultName: "app", Agent: tt.flag}, tt.configured, running(tt.list...))
 		got.Dir, got.Command = "", ""
 		if (err != nil) != tt.conflict || !tt.conflict && got != tt.want {
 			t.Errorf("%s: got %+v, %v; want %+v, conflict %v", tt.desc, got, err, tt.want, tt.conflict)
@@ -213,7 +226,7 @@ func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
 			"claude-dashboard new --name=k2-claude --cli claude --path ."},
 	}
 	for _, tt := range tests {
-		_, err := planSession(tt.opts, "claude", lister(tt.list...))
+		_, err := planSession(tt.opts, "claude", running(tt.list...))
 		if err == nil || !strings.HasSuffix(err.Error(), "\n  "+tt.want) {
 			t.Errorf("%+v: got %v, want the command %s", tt.opts, err, tt.want)
 		}
@@ -221,7 +234,7 @@ func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
 }
 
 func TestSessionPlan_String(t *testing.T) {
-	list := lister("cd-k2", "claude")
+	list := running("cd-k2", "claude")
 	dir := t.TempDir()
 	got, err := planSession(NewOptions{Name: "k3", Agent: "codex", Path: dir, Args: "-c", Rest: []string{"fix it; now"}}, "claude", list)
 	want := "Name:    cd-k3\nPath:    " + dir + "\nCLI:     codex\nCommand: codex -c 'fix it; now'\nAction:  create a new session\n"
@@ -239,6 +252,79 @@ func TestSessionPlan_String(t *testing.T) {
 	for _, opts := range []NewOptions{{Name: "a b"}, {Name: "k3", Agent: "sh"}, {Name: "k3", Args: "a;b"}, {Name: "k3", Path: dir + "/none"}} {
 		if got, err := planSession(opts, "claude", list); err == nil {
 			t.Errorf("%+v: got %v, want the error a real run gives", opts, got)
+		}
+	}
+}
+
+// app-codex is the default name of codex in app and of claude in app-codex.
+// Without a name from the user, neither may end up in the other's session.
+func TestPlanSession_unnamedStaysInItsDirectory(t *testing.T) {
+	root := t.TempDir()
+	app, appCodex, link := filepath.Join(root, "app"), filepath.Join(root, "app-codex"), filepath.Join(root, "link")
+	for _, dir := range []string{app, appCodex} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(app, link); err != nil {
+		t.Fatal(err)
+	}
+	one := func(name, dir, agent string) fakeSessions {
+		return fakeSessions{paths: map[string]string{name: dir}, agents: map[string]string{name: agent}}
+	}
+	tests := []struct {
+		desc, dir, base, flag string
+		src                   fakeSessions
+		name                  string
+		exists, taken         bool
+	}{
+		{"claude in app-codex, codex of app", appCodex, "app-codex", "", one("cd-app-codex", app, "codex"), "app-codex", false, true},
+		{"codex in app, claude of app-codex", app, "app", "codex", one("cd-app-codex", appCodex, "claude"), "app-codex", false, true},
+		{"codex in app, codex of app-codex", app, "app", "codex", one("cd-app-codex", appCodex, "codex"), "app-codex", false, true},
+		{"codex in app-codex, codex of app", appCodex, "app-codex", "codex", one("cd-app-codex", app, "codex"), "app-codex-codex", false, false},
+		{"same agent, other directory", app, "app", "", one("cd-app", appCodex, "claude"), "app", false, true},
+		{"same directory", app, "app", "codex", one("cd-app-codex", app, "codex"), "app-codex", true, false},
+		{"same directory by a symlink", link, "app", "codex", one("cd-app-codex", app, "codex"), "app-codex", true, false},
+		{"session opened by a symlink", app, "app", "codex", one("cd-app", link, "codex"), "app", true, false},
+	}
+	for _, tt := range tests {
+		for _, byPath := range []bool{true, false} {
+			opts := NewOptions{DefaultName: tt.base, Agent: tt.flag}
+			if byPath {
+				opts.Path = tt.dir
+			} else {
+				t.Chdir(tt.dir)
+			}
+			got, err := planSession(opts, "claude", tt.src)
+			if got.Name != tt.name || got.Exists != tt.exists || got.Taken != tt.taken || (err != nil) != tt.taken {
+				t.Errorf("%s (--path %v): got %+v, %v", tt.desc, byPath, got, err)
+			}
+		}
+	}
+	// A name from the user picks the session wherever it is.
+	got, err := planSession(NewOptions{Name: "app", Path: appCodex}, "claude", one("cd-app", app, "claude"))
+	if err != nil || !got.Exists || got.Dir != app {
+		t.Errorf("named: got %+v, %v; want the session of app", got, err)
+	}
+}
+
+func TestPlanSession_unknownAgentStopsOnlyWhenItMatters(t *testing.T) {
+	src := running("cd-app", "", "cd-k2", "")
+	src.agentErr = errors.New("ps broke")
+	tests := []struct {
+		opts   NewOptions
+		wantOK bool
+	}{
+		{NewOptions{Name: "new", Agent: "codex"}, true},
+		{NewOptions{Name: "k2"}, true},
+		{NewOptions{DefaultName: "app"}, true},
+		{NewOptions{DefaultName: "other", Agent: "codex"}, true},
+		{NewOptions{Name: "k2", Agent: "codex"}, false},
+		{NewOptions{DefaultName: "app", Agent: "codex"}, false}, // may be a codex session to reuse
+	}
+	for _, tt := range tests {
+		if got, err := planSession(tt.opts, "claude", src); (err == nil) != tt.wantOK || !tt.wantOK && !errors.Is(err, src.agentErr) {
+			t.Errorf("%+v: got %+v, %v; want ok %v", tt.opts, got, err, tt.wantOK)
 		}
 	}
 }

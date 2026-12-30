@@ -972,71 +972,132 @@ type SessionPlan struct {
 	Dir     string
 	Command string // "" when the session exists
 	Exists  bool   // attach to the running session instead of creating one
-	Taken   bool   // the name belongs to the other agent: an error, nothing to do
+	Taken   bool   // another session has the name: an error, nothing to do
+}
+
+// sessionSource tells planSession about the running tmux sessions.
+// *session.Manager is the real one.
+type sessionSource interface {
+	SessionPaths(context.Context) (map[string]string, error)
+	SessionAgent(ctx context.Context, name string) (string, error)
 }
 
 // planSession decides which session opts means and whether it exists. agent is
-// the configured one, list returns the tmux sessions.
-func planSession(opts NewOptions, agent string, list func(context.Context) ([]session.Session, error)) (SessionPlan, error) {
+// the configured one.
+//
+// Two directories can lead to one default name (app-codex: codex in app, or
+// claude in app-codex). So when the user gave no name, only a session of the
+// same directory is taken for theirs.
+func planSession(opts NewOptions, agent string, src sessionSource) (SessionPlan, error) {
+	ctx := context.Background()
 	if opts.Agent != "" {
 		agent = opts.Agent
 	}
-	sessions, err := list(context.Background())
+	plan := SessionPlan{Name: opts.Name, Agent: agent}
+	var err error
+	plan.Dir, plan.Command, err = session.Prepare(cmp.Or(opts.Path, "."), agent, opts.Args, opts.Rest...)
+	if err != nil {
+		return plan, err
+	}
+	paths, err := src.SessionPaths(ctx)
 	if err != nil {
 		// Without the list a name in use, or the other agent, goes unnoticed.
-		return SessionPlan{}, fmt.Errorf("cannot list the existing sessions: %w", err)
-	}
-	running := map[string]session.Session{}
-	for _, s := range sessions {
-		running[s.Name] = s
+		return plan, fmt.Errorf("cannot list the existing sessions: %w", err)
 	}
 
 	// The first agent owns the plain default name, so that every agent can
 	// have an unnamed session in one directory.
-	name, suffixed := opts.Name, false
-	if name == "" {
-		name = opts.DefaultName
-		own := name + "-" + agent
-		// Up to v0.24.0 every agent used the plain name: go on with such a
-		// session unless the agent already has one under its own name.
-		legacy := running[session.SessionPrefix+name].Agent == agent && running[session.SessionPrefix+own].Agent != agent
-		if agent != tmux.AgentNames[0] && !legacy {
-			name, suffixed = own, true
+	suffixed := false
+	if opts.Name == "" {
+		plan.Name = opts.DefaultName
+		if agent != tmux.AgentNames[0] {
+			// Up to v0.24.0 every agent used the plain name: go on with such a
+			// session unless the agent already has one under its own name.
+			runsHere := func(name string) (bool, error) {
+				name = session.SessionPrefix + name
+				if !sameDir(paths[name], plan.Dir) {
+					return false, nil
+				}
+				running, err := src.SessionAgent(ctx, name)
+				return running == agent, err
+			}
+			own := opts.DefaultName + "-" + agent
+			ownRuns, err := runsHere(own)
+			if err != nil {
+				return plan, err
+			}
+			legacy := false
+			if !ownRuns {
+				if legacy, err = runsHere(opts.DefaultName); err != nil {
+					return plan, err
+				}
+			}
+			if !legacy {
+				plan.Name, suffixed = own, true
+			}
 		}
 	}
-
-	plan := SessionPlan{Name: name, Agent: agent}
-	// Checked before the name conflict, so that its command is one that works.
-	plan.Dir, plan.Command, err = session.Prepare(name, cmp.Or(opts.Path, "."), agent, opts.Args, opts.Rest...)
-	if err != nil {
+	if err := tmux.ValidateSessionName(plan.SessionName()); err != nil {
 		return plan, err
 	}
-	if other, ok := running[plan.SessionName()]; ok {
-		// --cli must not attach to a session that runs the other agent, nor
-		// may a suffixed name, which another directory can own.
-		if (opts.Agent != "" || suffixed) && other.Agent != agent {
-			command := "claude-dashboard new --name=" + freeName(name, agent, running) + " --cli " + agent
-			if opts.Path != "" {
-				command += " --path " + session.ShellQuote(opts.Path)
-			}
-			plan.Taken = true
-			return plan, fmt.Errorf("%w: %s runs %s; to start %s under a free name:\n  %s",
-				session.ErrSessionExists, plan.SessionName(), other.Agent, agent, command)
-		}
-		plan.Agent, plan.Dir, plan.Command, plan.Exists = other.Agent, other.Path, "", true
+
+	path, ok := paths[plan.SessionName()]
+	if !ok {
+		return plan, nil
 	}
+	elsewhere := opts.Name == "" && !sameDir(path, plan.Dir)
+	// --cli must not attach to a session that runs the other agent, nor may a
+	// suffixed name.
+	agentMatters := opts.Agent != "" || suffixed
+	other, err := src.SessionAgent(ctx, plan.SessionName())
+	if err != nil {
+		if agentMatters && !elsewhere {
+			return plan, err
+		}
+		other = "an unknown CLI"
+	}
+	if elsewhere || agentMatters && other != agent {
+		plan.Taken = true
+		return plan, fmt.Errorf("%w: %s runs %s in %s; to start %s under a free name:\n  %s",
+			session.ErrSessionExists, plan.SessionName(), other, path, agent, freeCommand(opts, plan, paths))
+	}
+	plan.Agent, plan.Dir, plan.Command, plan.Exists = other, path, "", true
 	return plan, nil
 }
 
-// freeName returns a name for an agent's session that no running session has:
-// k2-codex, then k2-codex-2 and so on.
-func freeName(name, agent string, running map[string]session.Session) string {
-	base := strings.TrimSuffix(name, "-"+agent) + "-" + agent
-	free := base
-	for i := 2; running[session.SessionPrefix+free].Name != ""; i++ {
-		free = fmt.Sprintf("%s-%d", base, i)
+// sameDir reports whether two paths lead to one existing directory.
+func sameDir(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// freeCommand is the command that does what opts asks for under a name no
+// session has: k2-codex, then k2-codex-2 and so on.
+func freeCommand(opts NewOptions, plan SessionPlan, paths map[string]string) string {
+	base := strings.TrimSuffix(plan.Name, "-"+plan.Agent) + "-" + plan.Agent
+	name := base
+	for i := 2; ; i++ {
+		if _, used := paths[session.SessionPrefix+name]; !used {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	return free
+
+	command := "claude-dashboard new --name=" + name + " --cli " + plan.Agent
+	if opts.Path != "" {
+		command += " --path " + session.ShellQuote(opts.Path)
+	}
+	if opts.Args != "" {
+		command += " --args " + session.ShellQuote(opts.Args)
+	}
+	if len(opts.Rest) > 0 {
+		command += " --"
+	}
+	for _, word := range opts.Rest {
+		command += " " + session.ShellQuote(word)
+	}
+	return command
 }
 
 // SessionName is the tmux session name.
@@ -1064,7 +1125,7 @@ func CreateSession(opts NewOptions) (SessionPlan, error) {
 		return SessionPlan{}, fmt.Errorf("tmux is required: %w", err)
 	}
 	mgr := session.NewManager(client)
-	plan, err := planSession(opts, config.Load().Agent, mgr.ListTmux)
+	plan, err := planSession(opts, config.Load().Agent, mgr)
 	if err != nil || plan.Exists || opts.DryRun {
 		return plan, err
 	}

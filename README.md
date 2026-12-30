@@ -229,9 +229,9 @@ Session names may contain letters, digits, `_` and `-`. A name derived from a di
 
 An unnamed `codex` session gets `-codex` at the end (`code-my-app-codex`), whether codex comes from `--cli` or from `cli:` in the configuration, so `claude` and `codex` can each have an unnamed session in one directory. Run the same command again to come back to it. An unnamed `codex` session that a version up to v0.24.0 created without the ending is reused while it runs.
 
-If a session with the same name already exists, `new` attaches to it instead.
+If a session with the same name already exists, `new` attaches to it instead. Without a name it does so only when that session belongs to the same directory: `codex` in `~/app` and `claude` in `~/app-codex` both lead to `app-codex`, and the second one stops with a free name to use.
 
-`--dry-run` prints the session name, path, CLI, command and whether `new` would create the session, attach to an existing one, or stop because the other CLI has the name. Whenever `new` would fail, `--dry-run` prints the same error and exits with status 1.
+`--dry-run` prints the session name, path, CLI, command and whether `new` would create the session, attach to an existing one, or stop because the name is taken. Whenever `new` would fail, `--dry-run` prints the same error and exits with status 1.
 
 #### Claude CLI Pass-through Options
 
@@ -326,7 +326,7 @@ notify: false              # Desktop notification when a session starts waiting 
 ```bash
 claude-dashboard                       # Launch TUI dashboard
 claude-dashboard new [name]            # Create session (auto-name if omitted)
-claude-dashboard attach <session>      # Attach directly (skip TUI)
+claude-dashboard attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
 claude-dashboard status                # Waiting/active counts, used by the tmux status bar
 claude-dashboard setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
 claude-dashboard setup --dry-run       # Show what setup would change, change nothing

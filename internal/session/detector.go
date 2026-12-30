@@ -43,8 +43,42 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	// One process table per refresh, shared by every step below.
 	procTable := monitor.GetProcessTable()
 
-	// A tmux failure still leaves terminal sessions to report.
-	sessions, _ := d.tmuxSessions(ctx, procTable)
+	var sessions []Session
+
+	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
+	if output, err := d.client.ListSessions(ctx, tmux.SessionFormat); err == nil && output != "" {
+		procChildren := buildProcChildren(procTable)
+
+		for _, raw := range tmux.ParseSessions(output) {
+			panePIDs := d.client.SessionPanePIDs(ctx, raw.Name)
+			agent := panesAgent(panePIDs, procTable, procChildren)
+			if agent == "" {
+				// No agent executable found: keep the looser match claude has
+				// always had (managed prefix, "claude" in the name or in a command).
+				isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
+				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.Name, procChildren) {
+					continue
+				}
+				agent = tmux.AgentNames[0]
+			}
+
+			s := Session{
+				Name:      raw.Name,
+				Project:   extractProject(raw.Name, raw.Path),
+				Status:    d.detectStatus(ctx, raw.Name, raw.Activity, raw.ClaudeState),
+				StartedAt: raw.Created,
+				Activity:  raw.Activity,
+				Attached:  raw.Attached,
+				Path:      raw.Path,
+				Agent:     agent,
+				Managed:   true,
+			}
+			if len(panePIDs) > 0 {
+				s.PID = panePIDs[0]
+			}
+			sessions = append(sessions, s)
+		}
+	}
 
 	// Pane PIDs of the tmux sessions above, so their processes are not listed twice.
 	panePIDs := make(map[string]bool)
@@ -64,54 +98,6 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		}
 	}
 
-	return sessions, nil
-}
-
-// tmuxSessions finds the tmux sessions that run an agent.
-func (d *Detector) tmuxSessions(ctx context.Context, procTable monitor.ProcessTable) ([]Session, error) {
-	output, err := d.client.ListSessions(ctx, tmux.SessionFormat)
-	if err != nil {
-		return nil, err
-	}
-
-	var sessions []Session
-	procChildren := buildProcChildren(procTable)
-
-	for _, raw := range tmux.ParseSessions(output) {
-		// The agent comes from the executable running in any pane.
-		panePIDs := d.client.SessionPanePIDs(ctx, raw.Name)
-		agent := ""
-		for _, pid := range panePIDs {
-			if agent = paneAgent(pid, procTable, procChildren); agent != "" {
-				break
-			}
-		}
-		if agent == "" {
-			// No agent executable found: keep the looser match claude has
-			// always had (managed prefix, "claude" in the name or in a command).
-			isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
-			if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.Name, procChildren) {
-				continue
-			}
-			agent = tmux.AgentNames[0]
-		}
-
-		s := Session{
-			Name:      raw.Name,
-			Project:   extractProject(raw.Name, raw.Path),
-			Status:    d.detectStatus(ctx, raw.Name, raw.Activity, raw.ClaudeState),
-			StartedAt: raw.Created,
-			Activity:  raw.Activity,
-			Attached:  raw.Attached,
-			Path:      raw.Path,
-			Agent:     agent,
-			Managed:   true,
-		}
-		if len(panePIDs) > 0 {
-			s.PID = panePIDs[0]
-		}
-		sessions = append(sessions, s)
-	}
 	return sessions, nil
 }
 
@@ -263,6 +249,17 @@ func paneAgent(panePID string, table monitor.ProcessTable, children map[string][
 			return a
 		}
 		queue = append(queue, children[p.PID]...)
+	}
+	return ""
+}
+
+// panesAgent names the agent running in any of a session's panes, "" when
+// there is none.
+func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[string][]tmux.ProcEntry) string {
+	for _, pid := range panePIDs {
+		if agent := paneAgent(pid, table, children); agent != "" {
+			return agent
+		}
 	}
 	return ""
 }
