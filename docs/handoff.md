@@ -292,6 +292,9 @@ task, whose ID both sides use.
   under the lock: of several processes, also of one session, one starts and the
   others get a conflict. A task that is accepted already is never reported as a
   success. The approved version must still be readable.
+- **Declining:** while a task is `sent`, the implementer can reject it with a record
+  of kind `task.reject`. The reason is needed; it is the body and goes to the
+  designer. The task is then over and not among the open tasks of its link.
 
 | State | Next, and who may do it |
 |---|---|
@@ -365,11 +368,13 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task wait [--timeout <time>]` | no | of an open link | no |
   | `task show <task>` | yes | yes | yes |
   | `task accept <task>` | no | of the task | no |
+  | `task reject <task>`, reason on stdin | no | of the task | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
-  and attachments. A newer version is only named: it is not part of the task.
+  and attachments, and the reason of a rejection. A newer version is only named: it
+  is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

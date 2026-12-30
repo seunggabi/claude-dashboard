@@ -225,6 +225,7 @@ type taskDetail struct {
 	sentInfo
 	Designer handoff.Party   `json:"designer"`
 	Damaged  bool            `json:"damaged"`
+	Reason   string          `json:"reason,omitempty"` // why it was rejected
 	Events   []handoff.Event `json:"events"`
 }
 
@@ -260,7 +261,7 @@ func runTaskShow(in invocation) (result, error) {
 	}
 	return result{
 		data: map[string]any{
-			"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, t.Events},
+			"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events},
 			"version":         p.Version,
 			"newest":          p.Newest,
 			"condition_count": len(p.Version.Conditions),
@@ -269,6 +270,9 @@ func runTaskShow(in invocation) (result, error) {
 			fmt.Fprintf(w, "Task %s is %s, from %s to %s over link %s\n", t.ID, t.State, cell(t.Designer.Name), cell(t.Assignee.Name), t.Link)
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
+			}
+			if why := st.Rejection(id); why != "" {
+				fmt.Fprintf(w, "Reason:\n%s\n\n", strings.TrimSuffix(Visible(why), "\n"))
 			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
@@ -322,6 +326,32 @@ func runTaskAccept(in invocation) (result, error) {
 	}
 	return answered(in, t, func(w io.Writer) {
 		fmt.Fprintf(w, "Task %s is accepted: this session does it.\n", t.ID)
+	})
+}
+
+func runTaskReject(in invocation) (result, error) {
+	id, err := oneTask(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	by, now, err := answering(in, id)
+	if err != nil {
+		return result{}, err
+	}
+	reason, err := readText(in.ctx, func() (string, error) {
+		// One byte more than fits, so that the store refuses it.
+		data, err := io.ReadAll(io.LimitReader(in.stdin, handoff.MaxBody+1))
+		return string(data), err
+	})
+	if err != nil {
+		return result{}, err
+	}
+	t, err := in.store.RejectTask(id, now.server, by, reason)
+	if err != nil {
+		return result{}, err
+	}
+	return answered(in, t, func(w io.Writer) {
+		fmt.Fprintf(w, "Task %s is rejected. The reason was sent to %s.\n", t.ID, cell(now.name(t.Designer)))
 	})
 }
 

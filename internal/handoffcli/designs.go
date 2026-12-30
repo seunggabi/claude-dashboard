@@ -88,20 +88,20 @@ func saveArgs(args []string) (previous, key string, attach []string, err error) 
 	return previous, key, attach, nil
 }
 
-// readDesign reads stdin, but gives up on Ctrl-C.
-func readDesign(ctx context.Context, stdin io.Reader) (string, error) {
-	type read struct {
-		body string
+// readText runs read, which reads stdin, but gives up on Ctrl-C.
+func readText(ctx context.Context, read func() (string, error)) (string, error) {
+	type answer struct {
+		text string
 		err  error
 	}
-	done := make(chan read, 1)
+	done := make(chan answer, 1)
 	go func() {
-		body, err := handoff.ReadDesign(stdin)
-		done <- read{body, err}
+		text, err := read()
+		done <- answer{text, err}
 	}()
 	select {
-	case r := <-done:
-		return r.body, r.err
+	case a := <-done:
+		return a.text, a.err
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -120,7 +120,7 @@ func runDesignSave(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	body, err := readDesign(in.ctx, in.stdin)
+	body, err := readText(in.ctx, func() (string, error) { return handoff.ReadDesign(in.stdin) })
 	if err != nil {
 		return result{}, err
 	}

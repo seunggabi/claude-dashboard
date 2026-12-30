@@ -1,10 +1,17 @@
 package handoff
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// KindTaskAccept starts the work on a task. Only one record of it can follow the
-// record that sent the task, so whoever wrote it is the only one to start.
-const KindTaskAccept = "task.accept"
+const (
+	// KindTaskAccept starts the work on a task. Only one record of it can follow
+	// the record that sent the task, so whoever wrote it is the only one to start.
+	KindTaskAccept = "task.accept"
+	// KindTaskReject declines a task. The body is the reason.
+	KindTaskReject = "task.reject"
+)
 
 // Waiting returns the tasks that wait for this implementer session to accept or
 // reject them, oldest first: those sent to it, and interrupted ones that the user
@@ -56,6 +63,27 @@ func (s *Store) AcceptTask(task, server string, by Party) (Task, error) {
 		}
 		return err
 	})
+}
+
+// RejectTask declines a task that was sent to the implementer by. The reason goes
+// to the designer. The version can then be sent again, also to another session.
+func (s *Store) RejectTask(task, server string, by Party, reason string) (Task, error) {
+	if strings.TrimSpace(reason) == "" {
+		return Task{}, fmt.Errorf("%w: task %s: a rejection needs a reason", ErrInvalid, task)
+	}
+	return s.answerTask(Draft{Kind: KindTaskReject, Task: task, State: StateRejected, From: by, Body: reason}, server, nil)
+}
+
+// Rejection returns the reason why the task was rejected, "" if it was not.
+func (s *State) Rejection(task string) string {
+	if t, ok := s.Task(task); ok && t.State == StateRejected {
+		for _, e := range t.Events {
+			if r, ok := s.Record(e.ID); ok && r.Kind == KindTaskReject {
+				return r.Body
+			}
+		}
+	}
+	return ""
 }
 
 // answerTask adds what the implementer d.From sends to the designer of d.Task.

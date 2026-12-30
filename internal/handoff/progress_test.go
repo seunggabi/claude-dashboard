@@ -3,6 +3,7 @@ package handoff
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -188,5 +189,56 @@ func TestAcceptNeedsAUsableDesign(t *testing.T) {
 	corrupt(t, s, task.ID)
 	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrDamaged) {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestRejectTask(t *testing.T) {
+	s, l, _, task := sentDesign(t)
+	const reason = "이미 있음 \x1b[1m\n"
+	for name, tc := range map[string]struct {
+		by     Party
+		reason string
+		want   error
+	}{
+		"no reason": {l.Implementer, " \n", ErrInvalid},
+		"not UTF-8": {l.Implementer, "\xff", ErrInvalid},
+		"too large": {l.Implementer, strings.Repeat("x", MaxBody+1), ErrTooLarge},
+		"designer":  {l.Designer, reason, ErrRefused},
+		"user":      {user, reason, ErrRefused},
+	} {
+		if _, err := s.RejectTask(task.ID, l.Server, tc.by, tc.reason); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got, err := s.RejectTask(task.ID, l.Server, l.Implementer, reason); err != nil || got.State != StateRejected {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	st := mustState(t, s)
+	if got := st.Unread(l.Designer.ID); len(got) != 1 || got[0].Body != reason || got[0].Task != task.ID || st.Rejection(task.ID) != reason {
+		t.Errorf("the designer got %+v", got)
+	}
+	if len(st.Unread(l.Implementer.ID)) != 0 || len(st.Waiting(l.Implementer.ID)) != 0 {
+		t.Error("the implementer still has the task")
+	}
+	if _, err := s.RejectTask(task.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {
+		t.Errorf("rejected twice: %v", err)
+	}
+	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrConflict) {
+		t.Errorf("accepted after a rejection: %v", err)
+	}
+
+	version, err := st.TaskVersion(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, made, err := s.SendDesign(version, l.ID, l.Server, l.Designer, l.Implementer)
+	if err != nil || !made || mustState(t, s).Rejection(next.ID) != "" {
+		t.Fatalf("sent again: %+v, %v, %v", next, made, err)
+	}
+	if _, err := s.AcceptTask(next.ID, l.Server, l.Implementer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RejectTask(next.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {
+		t.Errorf("rejected after the start: %v", err)
 	}
 }

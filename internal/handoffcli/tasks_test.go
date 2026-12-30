@@ -288,6 +288,63 @@ func TestAcceptATask(t *testing.T) {
 	s.as("impl", func() { refuse(t, 4, "", "task", "accept", next.ID) })
 }
 
+func reject(t *testing.T, reason, task string) (int, reply) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := Run([]string{"task", "reject", task, "--json"}, strings.NewReader(reason), &out, &errOut)
+	return code, parseReply(t, out.String())
+}
+
+func TestRejectATask(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.newTask(designText)
+	open := func() int { return len(must[statusReply](t, "link", "status").Links[0].OpenTasks) }
+	if open() != 1 {
+		t.Fatalf("%d open tasks", open())
+	}
+	const reason = "a.go is generated\x1b[1m"
+	for session, want := range map[string]string{"": "only the implementer session", "design": "only its implementer"} {
+		s.as(session, func() {
+			if code, r := reject(t, reason, task.ID); code != 4 || !strings.Contains(r.Error.Message, want) {
+				t.Errorf("%q: exit %d, %+v", session, code, r.Error)
+			}
+		})
+	}
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("impl", func() {
+		if code, r := reject(t, reason, task.ID); code != 4 || !strings.Contains(r.Error.Message, "paused") || strings.Contains(r.Error.Message, "generated") {
+			t.Errorf("paused: exit %d, %+v", code, r.Error)
+		}
+	})
+	must[linkReply](t, "link", "resume", l.ID)
+	s.as("impl", func() {
+		if code, _ := reject(t, "\n", task.ID); code != 2 {
+			t.Errorf("no reason: exit %d", code)
+		}
+		if code, _ := reject(t, reason, handoff.NewID()); code != 5 {
+			t.Errorf("unknown task: exit %d", code)
+		}
+		if code, r := reject(t, reason, task.ID); code != 0 {
+			t.Fatalf("exit %d, %+v", code, r.Error)
+		}
+		if code, _ := reject(t, reason, task.ID); code != 6 {
+			t.Errorf("rejected twice: exit %d", code)
+		}
+	})
+	if unread(t, l.Designer.Instance) != 1 || unread(t, l.Implementer.Instance) != 0 || open() != 0 {
+		t.Errorf("%d and %d messages, %d open tasks", unread(t, l.Designer.Instance), unread(t, l.Implementer.Instance), open())
+	}
+	s.as("design", func() {
+		if got := must[showReply](t, "task", "show", task.ID).Task; got.State != handoff.StateRejected || got.Reason != reason {
+			t.Errorf("got %+v", got)
+		}
+		if text := plain(t, "task", "show", task.ID); !strings.Contains(text, "Reason:\na.go is generated\\x1b[1m\n") {
+			t.Errorf("got %s", text)
+		}
+	})
+}
+
 // damage overwrites the record with this ID.
 func damage(t *testing.T, id string) {
 	t.Helper()
