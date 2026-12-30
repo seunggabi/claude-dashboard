@@ -213,7 +213,7 @@ func TestShowTheVersionThatWasSent(t *testing.T) {
 		})
 	}
 	text := plain(t, "task", "show", task.ID)
-	for _, want := range []string{"is sent, from design to impl", "Approved: by the user", "c2  B", "not part of this task: " + v2.ID, "attached \\x1b[1m"} {
+	for _, want := range []string{"is sent, from design to impl", "Approved: by the user", "c2  B", "not part of this task: " + v2.ID, "| attached \\x1b[1m"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q is missing in %s", want, text)
 		}
@@ -226,6 +226,9 @@ func TestShowTheVersionThatWasSent(t *testing.T) {
 	}
 
 	refuse(t, 2, "one task", "task", "show")
+	for _, args := range [][]string{{"show", ""}, {"accept", ""}, {"accept", task.ID, "--head", ""}, {"reject", ""}, {"wait", ""}, {"wait", "--timeout", ""}} {
+		refuse(t, 2, "an argument is empty", append([]string{"task"}, args...)...)
+	}
 	refuse(t, 2, "ID", "task", "show", "../x")
 	unknown := handoff.NewID()
 	refuse(t, 5, unknown, "task", "show", unknown)

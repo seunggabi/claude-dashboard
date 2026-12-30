@@ -62,6 +62,9 @@ func (s scene) blocked(l handoff.Link, peer handoff.Party) string {
 }
 
 func runTaskWait(in invocation) (result, error) {
+	if err := noEmpty(in.args); err != nil {
+		return result{}, err
+	}
 	args, value, set, err := valueOption(in.args, "--timeout")
 	if err != nil {
 		return result{}, err
@@ -239,7 +242,7 @@ func oneTask(args []string) (string, error) {
 	if len(args) != 1 {
 		return "", Invalid("name one task by its ID")
 	}
-	return args[0], nil
+	return args[0], noEmpty(args)
 }
 
 func runTaskShow(in invocation) (result, error) {
@@ -285,9 +288,6 @@ func runTaskShow(in invocation) (result, error) {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
 			}
 			writeBody(w, p.Version)
-			for _, a := range p.Version.Attachments {
-				fmt.Fprintf(w, "\nAttached file %s:\n%s\n", cell(a.Path), strings.TrimSuffix(Visible(a.Content), "\n"))
-			}
 		},
 	}, nil
 }
@@ -318,16 +318,16 @@ func answering(in invocation, id string) (by handoff.Party, now scene, err error
 }
 
 func runTaskAccept(in invocation) (result, error) {
-	args, head, set, err := valueOption(in.args, "--head")
+	if err := noEmpty(in.args); err != nil {
+		return result{}, err
+	}
+	args, head, _, err := valueOption(in.args, "--head")
 	if err != nil {
 		return result{}, err
 	}
 	id, err := oneTask(args)
 	if err != nil {
 		return result{}, err
-	}
-	if set && head == "" {
-		return result{}, Invalid("--head needs a commit")
 	}
 	by, now, err := answering(in, id)
 	if err != nil {

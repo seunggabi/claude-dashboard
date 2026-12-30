@@ -246,7 +246,8 @@ task, whose ID both sides use.
   by name with the other problems. Files that match a rule below are
   not attached; only their paths are stored and shown. The rules are a safety net
   and no guarantee: a password in a file with a harmless name is not found, so the
-  preview has to be read. Names count in any letter case, without a backup ending
+  preview has to be read: like `design show`, it prints the content of each attached
+  file. Names count in any letter case, without a backup ending
   (`~ .bak .old .orig .save .swp`), also with a dot in front (`.id_rsa`), and also
   for the target of a symbolic link.
   - Environment: `.env*`, `*.env`, `*.env.*` (also examples), `env`, `env.local`,
@@ -270,10 +271,12 @@ task, whose ID both sides use.
 - **Sending:** the designer session sends one approved version over one active
   link. That is a record of kind `task` with the version ID in `data`, and its ID
   is the task ID for both sides. The approval, the link and earlier tasks are
-  checked under the lock. A version has one task at a time: sending it again to the
-  same session returns that task, to another one it is a conflict, and after a
-  rejection or a cancellation it can be sent again. If a damaged record may be that
-  task, a new version has to be saved. The user approves and previews, but does not
+  checked under the lock. A version has one task at a time: sending it again over
+  the same link to the same session returns that task, anything else is a conflict,
+  and after a rejection or a cancellation it can be sent again. So when the link of
+  a task that was not accepted is closed and a new one made, the user cancels the
+  task first. If a damaged record may be that task, a new version has to be saved,
+  or a new design when the record was renamed. The user approves and previews, but does not
   send: a task belongs to a designer session.
 - **Taking back:** while a task is `sent`, the designer (over an active link) or the
   user cancels it with a record of kind `task.cancel`, which has no receiver.
@@ -370,7 +373,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
 - A session is named by its name, its instance ID or its tmux ID (`$3`), never by a
   part of the name. A session gets its instance ID when it is linked, so the first
   link is made by name. A refused `link create` or `link confirm` gives no IDs.
-- After `--` nothing is an option.
+- After `--` nothing is an option. An empty argument of a `design` or `task`
+  command is invalid input, never one that was left out.
 - Exit codes: 0 success, 1 other failure, 2 invalid input, 3 wait timed out,
   4 refused (role, approval, not enabled, link not active), 5 not found,
   6 conflict (state or request key), 7 storage failure, 130 interrupted.
