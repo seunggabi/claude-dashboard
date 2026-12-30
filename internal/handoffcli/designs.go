@@ -1,0 +1,486 @@
+package handoffcli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+// designActor returns who writes or approves a design: the user, or a session
+// that is the designer of an open link. A session has its instance ID and its
+// role from the link, so nothing is written to tmux here.
+func designActor(in invocation) (handoff.Party, error) {
+	who, err := currentActor(in.ctx)
+	if err != nil {
+		return handoff.Party{}, err
+	}
+	if who.user {
+		return handoff.Party{Role: handoff.RoleUser}, nil
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return handoff.Party{}, err
+	}
+	for _, l := range st.Links() {
+		if self, _, ok := l.Sides(who.caller.Instance); ok && !l.Closed && self.Role == handoff.RoleDesigner {
+			return self, nil
+		}
+	}
+	return handoff.Party{}, Refused("session %s is not the designer of an open link: link it first, or run this as the user outside tmux", who.caller.Name)
+}
+
+// oneVersion reads the version ID that a command starts with.
+func oneVersion(args []string, most int) (string, error) {
+	if len(args) == 0 {
+		return "", Invalid("name a design version by its ID: see \"handoff design show\"")
+	}
+	if len(args) > most {
+		return "", Invalid("unexpected argument %q", args[most])
+	}
+	return args[0], nil
+}
+
+func runDesignTemplate(in invocation) (result, error) {
+	if err := noArgs(in); err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]string{"template": handoff.DesignTemplate},
+		text: func(w io.Writer) { fmt.Fprint(w, handoff.DesignTemplate) },
+	}, nil
+}
+
+// saveArgs reads the arguments of "design save", the only command whose options
+// take a value.
+func saveArgs(args []string) (previous, key string, attach []string, err error) {
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			rest = append(rest, args[i+1:]...)
+			i = len(args)
+		case a == "--attach" || a == "--key":
+			if i++; i == len(args) {
+				return "", "", nil, Invalid("%s needs a value", a)
+			}
+			if a == "--key" {
+				key = args[i]
+			} else {
+				attach = append(attach, args[i])
+			}
+		case strings.HasPrefix(a, "-"):
+			return "", "", nil, Invalid("unknown option %q", a)
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if len(rest) > 1 {
+		return "", "", nil, Invalid("unexpected argument %q", rest[1])
+	}
+	if len(rest) == 1 {
+		previous = rest[0]
+	}
+	return previous, key, attach, nil
+}
+
+// readDesign reads stdin, but gives up on Ctrl-C.
+func readDesign(ctx context.Context, stdin io.Reader) (string, error) {
+	type read struct {
+		body string
+		err  error
+	}
+	done := make(chan read, 1)
+	go func() {
+		body, err := handoff.ReadDesign(stdin)
+		done <- read{body, err}
+	}()
+	select {
+	case r := <-done:
+		return r.body, r.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func runDesignSave(in invocation) (result, error) {
+	previous, key, attach, err := saveArgs(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	by, err := designActor(in)
+	if err != nil {
+		return result{}, err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return result{}, err
+	}
+	body, err := readDesign(in.ctx, in.stdin)
+	if err != nil {
+		return result{}, err
+	}
+	v, err := in.store.SaveDesign(handoff.DesignInput{Key: key, Previous: previous, From: by, Dir: dir, Body: body, Attach: attach})
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
+		text: func(w io.Writer) {
+			writeVersionHead(w, v)
+			fmt.Fprintf(w, "Not sent and not approved. Look at it with: claude-dashboard handoff design show %s\n", v.ID)
+		},
+	}, nil
+}
+
+// writeVersionHead shows everything about a version but its text. The number of
+// conditions is there to be compared with what was written: a code block that is
+// not closed can hide some.
+func writeVersionHead(w io.Writer, v handoff.DesignVersion) {
+	fmt.Fprintf(w, "Version %d of design %s: %s\n", v.Version, v.Design, cell(v.Title))
+	fmt.Fprintf(w, "ID: %s, by the %s\n", v.ID, v.Author.Role)
+	if v.Git != nil {
+		fmt.Fprintf(w, "Written on: %s\n", cell(gitBase(*v.Git)))
+	}
+	if a := v.Approval; a == nil {
+		fmt.Fprintln(w, "Approved: no")
+	} else if a.Told {
+		fmt.Fprintln(w, "Approved: by the designer, told by the user")
+	} else {
+		fmt.Fprintf(w, "Approved: by the %s\n", a.By.Role)
+	}
+	for _, a := range v.Attachments {
+		fmt.Fprintf(w, "Attached: %s\n", cell(a.Path))
+	}
+	for _, p := range v.Excluded {
+		fmt.Fprintf(w, "Not attached, may hold a secret: %s\n", cell(p))
+	}
+	fmt.Fprintf(w, "Files that may change: %d\n", len(v.Paths))
+	for _, p := range v.Paths {
+		fmt.Fprintf(w, "  %s\n", cell(p))
+	}
+	fmt.Fprintf(w, "Done conditions: %d\n", len(v.Conditions))
+	for _, c := range v.Conditions {
+		fmt.Fprintf(w, "  %s  %s\n", c.ID, cell(c.Text))
+	}
+}
+
+func gitBase(g handoff.GitBase) string {
+	switch {
+	case g.Commit == "":
+		return g.Branch + ", before the first commit"
+	case g.Detached:
+		return g.Commit + ", detached"
+	}
+	return g.Commit + " on " + g.Branch
+}
+
+func writeBody(w io.Writer, v handoff.DesignVersion) {
+	fmt.Fprintf(w, "\n%s\n", strings.TrimSuffix(Visible(v.Body), "\n"))
+}
+
+func runDesignShow(in invocation) (result, error) {
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	if len(in.args) == 0 {
+		designs := st.Designs()
+		if designs == nil {
+			designs = []handoff.Design{}
+		}
+		return result{
+			data: map[string]any{"designs": designs},
+			text: func(w io.Writer) { writeDesigns(w, designs) },
+		}, nil
+	}
+	args, _, err := options(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	id, err := oneVersion(args, 1)
+	if err != nil {
+		return result{}, err
+	}
+	v, err := st.DesignVersion(id)
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
+		text: func(w io.Writer) { writeVersionHead(w, v); writeBody(w, v) },
+	}, nil
+}
+
+func writeDesigns(w io.Writer, designs []handoff.Design) {
+	if len(designs) == 0 {
+		fmt.Fprintln(w, "No designs.")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "DESIGN\tVERSION\tID\tAPPROVED\tCONDITIONS\tTITLE")
+	for _, d := range designs {
+		for _, v := range d.Versions {
+			approved := "no"
+			if v.Approval != nil {
+				approved = "yes"
+			}
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\t%s\n", d.ID, v.Version, v.ID, approved, len(v.Conditions), cell(v.Title))
+		}
+		for _, v := range d.Unusable {
+			fmt.Fprintf(tw, "%s\t%d\t%s\t-\t-\t(cannot be used)\n", d.ID, v.Version, v.ID)
+		}
+	}
+	_ = tw.Flush()
+}
+
+func runDesignDiff(in invocation) (result, error) {
+	args, _, err := options(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	if len(args) != 2 {
+		return result{}, Invalid("name two versions of a design: first the old one, then the new one")
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	a, err := st.DesignVersion(args[0])
+	if err != nil {
+		return result{}, err
+	}
+	b, err := st.DesignVersion(args[1])
+	if err != nil {
+		return result{}, err
+	}
+	d, err := handoff.DiffDesigns(a, b)
+	if err != nil {
+		return result{}, err
+	}
+	return result{data: map[string]any{"diff": d}, text: func(w io.Writer) { writeDiff(w, d) }}, nil
+}
+
+func writeDiff(w io.Writer, d handoff.DesignDiff) {
+	list := func(title string, removed, added []string) {
+		if len(removed)+len(added) == 0 {
+			return
+		}
+		fmt.Fprintln(w, title+":")
+		for _, s := range removed {
+			fmt.Fprintf(w, "  - %s\n", cell(s))
+		}
+		for _, s := range added {
+			fmt.Fprintf(w, "  + %s\n", cell(s))
+		}
+	}
+	texts := func(conditions []handoff.Condition) (out []string) {
+		for _, c := range conditions {
+			out = append(out, c.ID+"  "+c.Text)
+		}
+		return out
+	}
+	if d.Goal != nil {
+		list(handoff.SectionGoal, strings.Split(d.Goal.Before, "\n"), strings.Split(d.Goal.After, "\n"))
+	}
+	list(handoff.SectionConditions, texts(d.ConditionsRemoved), texts(d.ConditionsAdded))
+	list(handoff.SectionFiles, d.PathsRemoved, d.PathsAdded)
+	if len(d.Other) > 0 {
+		fmt.Fprintf(w, "Also changed: %s\n", strings.Join(d.Other, ", "))
+	}
+	if d.Goal == nil && len(d.ConditionsAdded)+len(d.ConditionsRemoved)+len(d.PathsAdded)+len(d.PathsRemoved)+len(d.Other) == 0 {
+		fmt.Fprintln(w, "No difference.")
+	}
+}
+
+func runDesignApprove(in invocation) (result, error) {
+	const told = "--told-by-user"
+	args, set, err := options(in.args, told)
+	if err != nil {
+		return result{}, err
+	}
+	id, err := oneVersion(args, 1)
+	if err != nil {
+		return result{}, err
+	}
+	by, err := designActor(in)
+	if err != nil {
+		return result{}, err
+	}
+	if by.Role == handoff.RoleDesigner && !set[told] {
+		return result{}, Refused("a designer session approves only when the user told it to: then add %s", told)
+	}
+	if _, err := in.store.ApproveDesign(id, by, set[told]); err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	v, err := st.DesignVersion(id)
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
+		text: func(w io.Writer) { writeVersionHead(w, v) },
+	}, nil
+}
+
+// receiver finds the link that a design goes over. The user has no side of a
+// link, so any open one of the project can be meant.
+func receiver(st *handoff.State, now scene, who actor, target string) (handoff.Link, error) {
+	if !who.user {
+		return pickLink(st.Links(), now, who.caller.Instance, handoff.RoleDesigner, target)
+	}
+	var found []handoff.Link
+	for _, l := range st.Links() {
+		if !l.Closed && (target == "" || target == l.ID || target == l.Implementer.ID || target == now.name(l.Implementer)) {
+			found = append(found, l)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return handoff.Link{}, NotFound("there is no such open link: see \"handoff link status\"")
+	case 1:
+		return found[0], nil
+	}
+	list := make([]string, len(found))
+	for i, l := range found {
+		list[i] = fmt.Sprintf("%s (link %s, %s)", now.name(l.Implementer), l.ID, l.State(now.server))
+	}
+	return handoff.Link{}, AmbiguousTarget("name one of these sessions or links: %s", strings.Join(list, "; "))
+}
+
+// sending reads what "design preview" and "design send" have in common.
+func sending(in invocation) (who actor, now scene, id string, l handoff.Link, st *handoff.State, err error) {
+	args, _, err := options(in.args)
+	if err != nil {
+		return
+	}
+	if id, err = oneVersion(args, 2); err != nil {
+		return
+	}
+	if who, err = currentActor(in.ctx); err != nil {
+		return
+	}
+	if now, err = look(in.ctx); err != nil {
+		return
+	}
+	if st, err = in.store.State(); err != nil {
+		return
+	}
+	target := ""
+	if len(args) == 2 {
+		target = args[1]
+	}
+	l, err = receiver(st, now, who, target)
+	return
+}
+
+func runDesignPreview(in invocation) (result, error) {
+	_, now, id, l, st, err := sending(in)
+	if err != nil {
+		return result{}, err
+	}
+	p, err := st.PreviewDesign(id, l.Implementer)
+	if err != nil {
+		return result{}, err
+	}
+	p.To.Name = now.name(p.To)
+	reason := l.Reason(now.server)
+	if reason == "" && now.gone(p.To) {
+		reason = "session " + p.To.Name + " has ended"
+	}
+	return result{
+		data: map[string]any{"preview": p, "link": l.ID, "blocked": reason, "condition_count": len(p.Version.Conditions)},
+		text: func(w io.Writer) {
+			fmt.Fprintf(w, "To: %s, over link %s\n", cell(p.To.Name), l.ID)
+			writeVersionHead(w, p.Version)
+			if p.Newest != id {
+				fmt.Fprintf(w, "There is a newer version: %s\n", p.Newest)
+			}
+			if reason != "" {
+				fmt.Fprintf(w, "The link delivers nothing: %s\n", cell(reason))
+			}
+			writeBody(w, p.Version)
+			fmt.Fprintln(w, "\nNothing was sent.")
+		},
+	}, nil
+}
+
+type sentInfo struct {
+	ID       string            `json:"id"`
+	State    handoff.TaskState `json:"state"`
+	Link     string            `json:"link"`
+	Version  string            `json:"version"` // of the design
+	Assignee handoff.Party     `json:"assignee"`
+}
+
+func runDesignSend(in invocation) (result, error) {
+	who, now, id, l, _, err := sending(in)
+	if who.user {
+		// Said first: naming a target would not help the user.
+		return result{}, Refused("only the designer session can send a design: the user can preview and approve it")
+	}
+	if err != nil {
+		return result{}, err
+	}
+	from, to, _ := l.Sides(who.caller.Instance)
+	t, made, err := in.store.SendDesign(id, l.ID, now.server, from, to)
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, id, t.Assignee}, "created": made},
+		text: func(w io.Writer) {
+			if !made {
+				fmt.Fprintf(w, "This version was sent already, as task %s, which is %s.\n", t.ID, t.State)
+				return
+			}
+			fmt.Fprintf(w, "Sent to %s as task %s.\n", cell(now.name(to)), t.ID)
+		},
+	}, nil
+}
+
+func runTaskCancel(in invocation) (result, error) {
+	args, _, err := options(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	if len(args) != 1 {
+		return result{}, Invalid("name one task by its ID")
+	}
+	who, err := currentActor(in.ctx)
+	if err != nil {
+		return result{}, err
+	}
+	now, err := look(in.ctx)
+	if err != nil {
+		return result{}, err
+	}
+	by := handoff.Party{Role: handoff.RoleUser}
+	if !who.user {
+		by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner}
+	}
+	t, err := in.store.CancelSent(args[0], now.server, by)
+	if err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	version, err := st.TaskVersion(t.ID)
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}},
+		text: func(w io.Writer) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) },
+	}, nil
+}

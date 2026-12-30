@@ -267,6 +267,19 @@ task, whose ID both sides use.
   - Content: the first line of a private key (PEM, OpenSSH, PGP, SSH2, PuTTY), or
     `"type": "service_account"`. Files above 1 MiB are refused unread.
 
+- **Sending:** the designer session sends one approved version over one active
+  link. That is a record of kind `task` with the version ID in `data`, and its ID
+  is the task ID for both sides. The approval, the link and earlier tasks are
+  checked under the lock. A version has one task at a time: sending it again to the
+  same session returns that task, to another one it is a conflict, and after a
+  rejection or a cancellation it can be sent again. If a damaged record may be that
+  task, a new version has to be saved. The user approves and previews, but does not
+  send: a task belongs to a designer session.
+- **Taking back:** while a task is `sent`, the designer (over an active link) or the
+  user cancels it with a record of kind `task.cancel`, which has no receiver.
+  What sent a task that is over is not among the unread records, so nothing is left
+  in the inbox.
+
 | State | Next, and who may do it |
 |---|---|
 | `sent` | `accepted` I, `rejected` I, `cancelled` D U |
@@ -316,6 +329,22 @@ setup and before stdin is drained, because designs may arrive on stdin.
 - Exit codes: 0 success, 1 other failure, 2 invalid input, 3 wait timed out,
   4 refused (role, approval, not enabled, link not active), 5 not found,
   6 conflict (state or request key), 7 storage failure, 130 interrupted.
+- **Designs:** a version is always named by its ID.
+
+  | Command | User | Designer of an open link | Others |
+  |---|---|---|---|
+  | `design template`, `show [<version>]`, `diff <old> <new>` | yes | yes | yes |
+  | `design save [<previous>] [--attach <file>]... [--key <key>]`, text on stdin | yes | yes | no |
+  | `design approve <version>` | yes | with `--told-by-user` | no |
+  | `design preview <version> [<target>]` | yes | yes | no |
+  | `design send <version> [<target>]` | no | yes | no |
+  | `task cancel <task>` | yes | its designer | no |
+
+  A preview stores nothing and works before the approval; to give up, do not send.
+  For the user the target is any open link of the project. `save`, `show`,
+  `approve` and `preview` print the number of done conditions
+  (`condition_count`): compare it with the text, because a code block outside a list
+  that is not closed can hide some.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

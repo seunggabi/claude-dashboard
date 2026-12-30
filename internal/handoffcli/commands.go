@@ -7,6 +7,16 @@ var commands = map[string]command{
 	"enable":   {summary: "Turn handoff on for this project", withoutEnable: true, run: runEnable},
 	"disable":  {summary: "Turn handoff off and keep the records", withoutEnable: true, run: runDisable},
 
+	"design template": {summary: "Print an empty design to fill in", run: runDesignTemplate},
+	"design save": {args: "[<previous>] [--attach <file>] [--key <key>]", summary: "Save the design on stdin, as the next version of <previous>",
+		run: runDesignSave},
+	"design show":    {args: "[<version>]", summary: "Show one version, or list all designs", run: runDesignShow},
+	"design diff":    {args: "<version> <version>", summary: "Show what changed between two versions", run: runDesignDiff},
+	"design approve": {args: "<version> [--told-by-user]", summary: "Approve exactly this version", run: runDesignApprove},
+	"design preview": {args: "<version> [<target>]", summary: "Show what would be sent to whom, send nothing", run: runDesignPreview},
+	"design send":    {args: "<version> [<target>]", summary: "Send an approved version as a task", run: runDesignSend},
+	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
+
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},
 	"link status":  {args: "[<link>] [--all]", summary: "Show the links (--all: closed ones too)", run: runLinkStatus},
 	"link confirm": {args: "<link>", summary: "Use a link again after a tmux restart", run: runLinkConfirm},
