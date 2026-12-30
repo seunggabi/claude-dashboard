@@ -361,6 +361,29 @@ func writeStart(w io.Writer, st *handoff.State, task string) {
 	if start.OtherBase {
 		fmt.Fprintln(w, "That is not the commit the design was written on; the start here was confirmed.")
 	}
+	c := start.Changes
+	if c == nil {
+		return
+	}
+	fmt.Fprintf(w, "Files that were changed before the start: %d\n", len(c.Files)+c.NotListed)
+	for _, f := range c.Files {
+		// The exact bytes of a name that is not UTF-8.
+		name := f.Path
+		if f.Raw != nil {
+			name = string(f.Raw)
+		}
+		fmt.Fprintf(w, "  %-9s  %s", f.State, cell(name))
+		if f.Kind != "" {
+			fmt.Fprintf(w, " (%s)", cell(f.Kind))
+		}
+		fmt.Fprintln(w)
+	}
+	if c.NotListed > 0 {
+		fmt.Fprintf(w, "  %d more were not recorded: there is no room for them\n", c.NotListed)
+	}
+	if c.Filters && len(c.Files) > 0 {
+		fmt.Fprintln(w, "  Git filters are not run here, so a file they convert can be listed without a change.")
+	}
 }
 
 func runTaskReject(in invocation) (result, error) {

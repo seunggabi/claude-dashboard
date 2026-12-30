@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -319,6 +320,88 @@ func TestAcceptOnAnotherCommit(t *testing.T) {
 	})
 	if text := plain(t, "task", "show", task.ID); !strings.Contains(text, "on "+head) || !strings.Contains(text, "was confirmed") {
 		t.Errorf("got %s", text)
+	}
+}
+
+func TestFilesChangedBeforeTheStart(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.newTask(designText)
+	const private = "hunter2"
+	for name, body := range map[string]string{"draft\x1b[1m\n.go": private, ".env": private} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := tree(t, repo)
+	var got acceptReply
+	s.as("impl", func() { got = must[acceptReply](t, "task", "accept", task.ID) })
+	if after := tree(t, repo); !reflect.DeepEqual(before, after) {
+		t.Error("the start changed the checkout")
+	}
+	if c := got.Start.Changes; c == nil || len(c.Files) != 2 || !c.Files[0].Secret || c.Files[0].Hash != "" || c.Files[1].Hash == "" {
+		t.Fatalf("got %+v", got.Start)
+	}
+	text := plain(t, "task", "show", task.ID)
+	if !strings.Contains(text, "changed before the start: 2") || !strings.Contains(text, `untracked  draft\x1b[1m\x0a.go`) {
+		t.Errorf("got %s", text)
+	}
+	for path, content := range tree(t, filepath.Join(os.Getenv("HOME"), ".claude-dashboard")) {
+		if strings.Contains(content, private) {
+			t.Errorf("the content of a file is in %s", path)
+		}
+	}
+}
+
+// The way of one task between two real sessions, each command in a process of
+// its own.
+func TestTwoSessionsUpToTheStart(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	first := approved(t, designText)
+	second := approved(t, strings.Replace(designText, "- B", "- C", 1))
+	run := func(session string, data any, args ...string) {
+		t.Helper()
+		b := s.start(session, append(args, "--json")...)
+		code, r := b.end()
+		if code != 0 || json.Unmarshal(r.Data, data) != nil {
+			t.Fatalf("%s %v: exit %d, %+v", session, args, code, r.Error)
+		}
+	}
+	open := func() int { return len(must[statusReply](t, "link", "status").Links[0].OpenTasks) }
+
+	wait := s.start("impl", "task", "wait", "--timeout", "60s", "--json")
+	var sent taskReply
+	run("design", &sent, "design", "send", first.ID)
+	if code, r := wait.end(); code != 0 || !strings.Contains(string(r.Data), sent.Task.ID) {
+		t.Fatalf("wait: exit %d, %s", code, r.Data)
+	}
+	var shown showReply
+	run("impl", &shown, "task", "show", sent.Task.ID)
+	if shown.Version.ID != first.ID || shown.Count != 2 {
+		t.Errorf("got %+v", shown)
+	}
+	s.as("impl", func() {
+		if code, r := reject(t, "not now", sent.Task.ID); code != 0 {
+			t.Fatalf("exit %d, %+v", code, r.Error)
+		}
+	})
+	run("design", &shown, "task", "show", sent.Task.ID)
+	if shown.Task.Reason != "not now" || open() != 0 {
+		t.Errorf("%+v, %d open", shown.Task, open())
+	}
+
+	run("design", &sent, "design", "send", second.ID)
+	var waiting waitReply
+	run("impl", &waiting, "task", "wait")
+	var started acceptReply
+	run("impl", &started, "task", "accept", waiting.Tasks[0].ID)
+	if started.Task.ID != sent.Task.ID || started.Task.State != handoff.StateAccepted || started.Start.Git == nil || open() != 1 {
+		t.Errorf("got %+v, %d open", started, open())
+	}
+	s.as("design", func() { refuse(t, 6, "accepted", "task", "cancel", sent.Task.ID) })
+	if n := unread(t, l.Designer.Instance); n != 2 { // the rejection and the start
+		t.Errorf("the designer has %d messages", n)
 	}
 }
 

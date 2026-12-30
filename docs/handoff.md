@@ -301,6 +301,26 @@ task, whose ID both sides use.
   that the start on another commit was confirmed; like `--told-by-user` this does not
   prove who did it. A version without a Git base is not compared. Starting
   again after an interruption is compared in the same way.
+- **Files changed before the start:** the record of the start lists the tracked files
+  that differ from the commit and the untracked ones, so that the work can be told
+  from what was there. Ignored files are not listed.
+  - An entry has the name, `modified`, `added`, `deleted`, `conflict` or
+    `untracked`, whether it is staged, and a SHA-256 of what is there now, never the
+    content. A link is not followed; its target is hashed. A renamed file is a
+    deleted and an added one. A name that is not UTF-8 is also stored byte for byte
+    (`raw`).
+  - A file with a name that is excluded from attachments is listed without a hash
+    and not opened.
+  - A submodule is listed when its commit differs, with that commit. Changes inside
+    it are not looked for, since git would run its filters there. An untracked
+    repository is one entry.
+  - Git only reads: it does not refresh the index, and no filter, hook or monitor
+    runs. A file that a filter converts can thus be listed without a change
+    (`filters`). Repositories with filters need git 2.31.
+  - When there are more files than a record has room for (about a thousand), the
+    number of the others is stored (`not_listed`) and shown. Files beyond 512 MiB in
+    all have no hash. If git fails or needs more than a minute, the task is not
+    started.
 - **Declining:** while a task is `sent`, the implementer can reject it with a record
   of kind `task.reject`. The reason is needed; it is the body and goes to the
   designer. The task is then over and not among the open tasks of its link.
@@ -382,8 +402,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
-  and attachments, and the reason of a rejection. A newer version is only named: it
-  is not part of the task.
+  and attachments, how it was started, and the reason of a rejection. A newer
+  version is only named: it is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

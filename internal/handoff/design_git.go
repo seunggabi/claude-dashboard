@@ -58,12 +58,19 @@ func readGitBase(top string) (*GitBase, error) {
 	return &GitBase{Commit: commit, Branch: strings.TrimPrefix(ref, "refs/heads/"), Detached: !onBranch}, nil
 }
 
-// gitQuery runs a git command that answers with one line, or with exit status 1
-// for "no". Neither of the two commands used above reads the index or a file of
-// the checkout, so they start no filter, hook or monitor; these are turned off
-// all the same, as in session.GitChanges. GIT_* variables are dropped: inside a
-// git hook they name another repository.
+// gitQuery runs a git command that reads neither the index nor a file of the
+// checkout, and so starts no filter.
 func gitQuery(ctx context.Context, top string, args ...string) (string, bool, error) {
+	return gitRun(ctx, top, nil, args...)
+}
+
+// gitRun runs a git command with env added to its environment and returns its
+// output without the last line end, or false for exit status 1, which means "no".
+// It starts no hook and no monitor, takes no lock that it can do without and so
+// never refreshes the index. A command that reads files of the checkout needs the
+// env of gitfilter.Off. GIT_* variables are dropped: inside a git hook they name
+// another repository.
+func gitRun(ctx context.Context, top string, env []string, args ...string) (string, bool, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", top, "--no-pager",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
 	for _, kv := range os.Environ() {
@@ -72,6 +79,7 @@ func gitQuery(ctx context.Context, top string, args ...string) (string, bool, er
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
+	cmd.Env = append(cmd.Env, env...)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	var exit *exec.ExitError

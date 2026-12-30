@@ -17,6 +17,8 @@ type Start struct {
 	// OtherBase is set when the design was written on another commit, and the
 	// start on this one was confirmed.
 	OtherBase bool `json:"other_base,omitempty"`
+	// Changes are the files that were changed already, nil outside git.
+	Changes *Changes `json:"changes,omitempty"`
 }
 
 // TaskStart returns how the work on a task was last started, or false.
@@ -54,11 +56,14 @@ func readStart(ctx context.Context, task, top string, inGit bool, v DesignVersio
 	if confirmed != "" && confirmed != head {
 		return Start{}, fmt.Errorf("%w: task %s was not started: the checkout is on %s, not on the confirmed commit", ErrConflict, task, commitName(head))
 	}
-	if v.Git == nil || v.Git.Commit == head {
-		return start, nil
-	}
-	if confirmed != "" {
-		start.OtherBase = true
+	start.OtherBase = v.Git != nil && v.Git.Commit != head
+	if !start.OtherBase || confirmed != "" {
+		if inGit {
+			var err error
+			if start.Changes, err = readChanges(ctx, top, head); err != nil {
+				return Start{}, fmt.Errorf("task %s was not started: list the files that are changed already: %w", task, err)
+			}
+		}
 		return start, nil
 	}
 	diff, err := baseDiff(ctx, top, v.Git.Commit, head, v.Paths)
