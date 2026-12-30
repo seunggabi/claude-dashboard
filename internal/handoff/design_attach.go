@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -23,36 +26,103 @@ type Attachment struct {
 // MaxData is for the other data of the version, which stays far below it.
 const maxAttached = MaxData - 16*1024
 
-// Names that are never attached, in lower case. An environment file is
-// recognised by any name around ".env", examples included.
+// maxScan bounds how much of a file is read to look for a key.
+const maxScan = 1 << 20
+
+// Names that are never attached, in lower case. They are a safety net: a secret
+// in a file with a harmless name is only found if it looks like one of
+// secretContent. docs/handoff.md lists the rules.
 var (
 	secretFiles = []string{
-		".env*", "*.env", "*.env.*",
+		// environment files, examples included
+		".env*", "*.env", "*.env.*", "env", "env.local", "env.*.local", "env.dev*", "env.prod*", "env.stag*", "env.test",
+		// keys and key stores
 		"id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 		"*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.ppk", "*.jks", "*.keystore", "*.kdbx",
-		".netrc", ".npmrc", ".pypirc", ".git-credentials",
+		// logins of tools
+		".netrc", "_netrc", ".npmrc", ".yarnrc.yml", ".pypirc", ".git-credentials", ".pgpass", "pgpass.conf", ".my.cnf",
+		".mylogin.cnf", ".htpasswd", ".vault-token", ".dockercfg", ".dockerconfigjson", ".s3cfg", ".boto",
+		"kubeconfig*", "*.kubeconfig",
+		// Terraform keeps secrets in clear text
+		"*.tfvars", "*.tfvars.json", "*.tfstate", "*.tfstate.*", ".terraformrc", "terraform.rc",
 	}
-	secretDirs = []string{".ssh", ".gnupg", ".aws"}
+	secretDirs  = []string{".ssh", ".gnupg", ".aws", ".kube", ".azure"}
+	secretPaths = []string{".docker/config.json", ".config/gh/hosts.yml"} // the end of the path
+
+	// A data file named after credentials or secrets, such as secrets.yml, is
+	// excluded; source code and documents of that name are not.
+	secretWords = []string{"credential", "secret"}
+	dataFiles   = []string{"", ".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".properties", ".xml", ".csv", ".txt"}
+
+	backupEnds = []string{"~", ".bak", ".old", ".orig", ".save", ".swp"}
 )
 
-// privateKey finds the first line of a private key: PEM, OpenSSH, PGP, SSH2 and
-// PuTTY.
-var privateKey = regexp.MustCompile(`(?i)-----?\s?BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File-`)
+// secretContent finds the first line of a private key (PEM, OpenSSH, PGP, SSH2
+// and PuTTY) and the key file of a Google service account.
+var secretContent = regexp.MustCompile(`(?i)-----?\s?BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File-|"type"\s*:\s*"service_account"`)
 
 // secretName reports whether a clean path is excluded by its name.
 func secretName(p string) bool {
-	parts := strings.Split(strings.ToLower(p), "/")
-	base := parts[len(parts)-1]
-	for _, dir := range parts {
-		if slices.Contains(secretDirs, dir) {
-			return true
+	p = strings.ToLower(p)
+	for again := true; again; {
+		again = false
+		for _, end := range backupEnds {
+			if rest, ok := strings.CutSuffix(p, end); ok {
+				p, again = rest, true
+			}
 		}
+	}
+	dirs := strings.Split(p, "/")
+	base := dirs[len(dirs)-1]
+	if slices.ContainsFunc(dirs, func(dir string) bool { return slices.Contains(secretDirs, dir) }) ||
+		slices.ContainsFunc(secretPaths, func(end string) bool { return strings.HasSuffix("/"+p, "/"+end) }) {
+		return true
+	}
+	if slices.Contains(dataFiles, path.Ext(base)) &&
+		slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(base, word) }) {
+		return true
 	}
 	// The public half of a key pair may be attached.
 	return slices.ContainsFunc(secretFiles, func(pattern string) bool {
 		ok, _ := path.Match(pattern, base)
 		return ok
 	}) && !(strings.HasPrefix(base, "id_") && strings.HasSuffix(base, ".pub"))
+}
+
+// readInside reads the file at real, which resolveInside returned. The file is
+// opened first. Then the path must still lead to that very file without any
+// symbolic link, so a link that was put there meanwhile is not followed out of
+// top or past the rules for names.
+func readInside(top, real string) (string, error) {
+	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(top, real)
+	if err != nil {
+		return "", err
+	}
+	again, err := resolveInside(top, rel)
+	if err != nil {
+		return "", err
+	}
+	named, err := os.Lstat(real)
+	if err != nil {
+		return "", err
+	}
+	if !opened.Mode().IsRegular() || again != real || !os.SameFile(opened, named) {
+		return "", ErrUnsafePath
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxScan+1))
+	if err == nil && len(data) > maxScan {
+		err = ErrTooLarge
+	}
+	return string(data), err
 }
 
 // attach reads the files to attach below top. Private keys and environment
@@ -108,7 +178,7 @@ func readAttachment(top, name string) (content string, secret bool, err error) {
 	if rel, err := filepath.Rel(top, real); err != nil || secretName(rel) {
 		return "", true, nil
 	}
-	content, err = readSmall(real)
+	content, err = readInside(top, real)
 	switch {
 	case errors.Is(err, ErrTooLarge):
 		return "", false, errors.New("the file is too large")
@@ -116,7 +186,7 @@ func readAttachment(top, name string) (content string, secret bool, err error) {
 		return "", false, errors.New("not a file that can be read")
 	}
 	// Without the zero bytes a key in UTF-16 is found as well.
-	if privateKey.Match(bytes.ReplaceAll([]byte(content), []byte{0}, nil)) {
+	if secretContent.Match(bytes.ReplaceAll([]byte(content), []byte{0}, nil)) {
 		return "", true, nil
 	}
 	if !utf8.ValidString(content) {

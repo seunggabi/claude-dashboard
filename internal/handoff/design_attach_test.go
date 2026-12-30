@@ -15,12 +15,16 @@ func TestSecretNames(t *testing.T) {
 	for _, name := range []string{
 		".env", ".ENV", "app/.env.local", ".env.example", ".envrc", ".env~", "prod.env", "prod.env.bak", "id_rsa", "ID_RSA.bak", "k/id_ed25519",
 		"id_ed25519_sk", "server.KEY", "cert.pem", "a.p12", "a.pfx", "a.p8", "a.ppk", "a.jks", ".npmrc", ".netrc", ".SSH/config", ".aws/credentials",
+		"credentials.json", "Credentials.YAML", "client_secret_1.apps.json", "credentials", ".cargo/credentials.toml", "secrets.yml", "app/secret.txt",
+		".pgpass", ".docker/config.json", "x/.docker/config.json", ".kube/config", "kubeconfig", "prod.kubeconfig", ".htpasswd", ".vault-token",
+		"prod.tfvars", "prod.auto.tfvars.json", "terraform.tfstate", "terraform.tfstate.backup", "env.local", "env.prod.local", "env.production",
+		".pypirc", ".git-credentials", "a.keystore", "a.kdbx", "credentials.json.bak", "server.key.old~", ".yarnrc.yml",
 	} {
 		if !secretName(name) {
 			t.Errorf("%s may be attached", name)
 		}
 	}
-	for _, name := range []string{"env.go", "environment.md", "docs/env/a.md", "id_rsa.pub", "key.go", "keys.md", "pem.txt"} {
+	for _, name := range []string{"env.go", "environment.md", "docs/env/a.md", "id_rsa.pub", "key.go", "keys.md", "pem.txt", "secrets.go", "credentials.md", "docker/config.json", ".docker/Dockerfile", "env.d.ts", "main.tf", "config.json"} {
 		if secretName(name) {
 			t.Errorf("%s is excluded", name)
 		}
@@ -44,10 +48,11 @@ func TestSecretFilesAreNotAttached(t *testing.T) {
 		wide = append(wide, byte(u), byte(u>>8))
 	}
 	write(t, string(wide), dir, "wide.txt")
+	write(t, `{"type" : "service_account", "client_email": "hunter2"}`, dir, "account.json")
 	if err := os.Symlink(".Env.Local", filepath.Join(dir, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
-	secrets := []string{".Env.Local", "id_rsa", "notes.txt", "lower.txt", "pgp.asc", "ssh2", "putty.txt", "wide.txt", "link.txt", "gone/.env"}
+	secrets := []string{".Env.Local", "id_rsa", "notes.txt", "lower.txt", "pgp.asc", "ssh2", "putty.txt", "wide.txt", "account.json", "link.txt", "gone/.env"}
 	v, err := s.SaveDesign(DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"c"}),
 		Attach: append([]string{"docs/note.md", "./docs//note.md", "public.txt", "./id_rsa"}, secrets...)})
 	if err != nil {
@@ -93,6 +98,34 @@ func TestAttachmentsThatCannotBeRead(t *testing.T) {
 	}
 	if n := len(mustState(t, s).Records); n != 0 {
 		t.Errorf("%d records", n)
+	}
+}
+
+// resolveInside has done its work, and then the path changes.
+func TestPathThatChangesBeforeItIsRead(t *testing.T) {
+	top, err := realPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	write(t, "hunter2", out, "a.txt")
+	write(t, "hunter2", top, "secrets", "a.txt")
+	write(t, "fine", top, "real", "a.txt")
+	for name, target := range map[string]string{"out": out, "in": "secrets"} {
+		if err := os.Symlink(target, filepath.Join(top, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("real/a.txt", filepath.Join(top, "last.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"out/a.txt", "in/a.txt", "last.txt", "real"} {
+		if got, err := readInside(top, filepath.Join(top, path)); err == nil {
+			t.Errorf("%s: read %q", path, got)
+		}
+	}
+	if got, err := readInside(top, filepath.Join(top, "real/a.txt")); err != nil || got != "fine" {
+		t.Errorf("got %q, %v", got, err)
 	}
 }
 
