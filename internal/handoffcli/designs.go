@@ -465,16 +465,5 @@ func runTaskCancel(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	st, err := in.store.State()
-	if err != nil {
-		return result{}, err
-	}
-	version, err := st.TaskVersion(t.ID)
-	if err != nil {
-		return result{}, err
-	}
-	return result{
-		data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}},
-		text: func(w io.Writer) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) },
-	}, nil
+	return answered(in, t, func(w io.Writer) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) })
 }

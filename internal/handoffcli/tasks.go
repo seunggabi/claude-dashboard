@@ -281,3 +281,59 @@ func runTaskShow(in invocation) (result, error) {
 		},
 	}, nil
 }
+
+// answering finds out who answers the task and refuses when its designer is not
+// there to get the answer. The rest is checked by the store under its lock.
+func answering(in invocation, id string) (by handoff.Party, now scene, err error) {
+	who, err := currentActor(in.ctx)
+	if err != nil {
+		return
+	}
+	if who.user {
+		err = Refused("only the implementer session of task %s can answer it", id)
+		return
+	}
+	if now, err = look(in.ctx); err != nil {
+		return
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return
+	}
+	by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleImplementer}
+	if t, ok := st.Task(id); ok && t.Assignee.ID == by.ID && t.Designer.ID != "" && now.gone(t.Designer) {
+		err = Refused("task %s cannot be answered: session %s has ended", id, t.Designer.Name)
+	}
+	return
+}
+
+func runTaskAccept(in invocation) (result, error) {
+	id, err := oneTask(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	by, now, err := answering(in, id)
+	if err != nil {
+		return result{}, err
+	}
+	t, err := in.store.AcceptTask(id, now.server, by)
+	if err != nil {
+		return result{}, err
+	}
+	return answered(in, t, func(w io.Writer) {
+		fmt.Fprintf(w, "Task %s is accepted: this session does it.\n", t.ID)
+	})
+}
+
+// answered is the result of a command that changed a task.
+func answered(in invocation, t handoff.Task, text func(io.Writer)) (result, error) {
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	version, err := st.TaskVersion(t.ID)
+	if err != nil {
+		return result{}, err
+	}
+	return result{data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}}, text: text}, nil
+}

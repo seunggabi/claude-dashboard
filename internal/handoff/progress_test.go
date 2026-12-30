@@ -1,7 +1,9 @@
 package handoff
 
 import (
+	"errors"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -65,5 +67,126 @@ func TestWaitingLeavesDamagedTasksOut(t *testing.T) {
 	corrupt(t, s, note.ID)
 	if got := mustState(t, s).Waiting(l.Implementer.ID); len(got) != 0 {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestAcceptedOnce(t *testing.T) {
+	s, l, _, task := sentDesign(t)
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = s.AcceptTask(task.ID, l.Server, l.Implementer)
+		}()
+	}
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		if err == nil {
+			won++
+		} else if !errors.Is(err, ErrConflict) {
+			t.Error(err)
+		}
+	}
+	got, _ := mustState(t, s).Task(task.ID)
+	if won != 1 || got.State != StateAccepted || len(got.Events) != 2 {
+		t.Errorf("%d started, %+v", won, got)
+	}
+}
+
+func TestAcceptAgainstCancel(t *testing.T) {
+	s, l, _, v := approvedDesign(t)
+	results := map[TaskState]int{}
+	for range 12 {
+		task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var accepted, cancelled error
+		wg.Add(2)
+		go func() { defer wg.Done(); _, accepted = s.AcceptTask(task.ID, l.Server, l.Implementer) }()
+		go func() { defer wg.Done(); _, cancelled = s.CancelSent(task.ID, l.Server, l.Designer) }()
+		wg.Wait()
+		got, _ := mustState(t, s).Task(task.ID)
+		results[got.State]++
+		switch {
+		case accepted == nil && got.State == StateAccepted && errors.Is(cancelled, ErrConflict):
+			// Make room for the next round.
+			for _, state := range []TaskState{StateInterrupted, StateCancelled} {
+				from, to := l.Designer, l.Implementer
+				mustAppend(t, s, Draft{Kind: "status", Link: l.ID, Task: task.ID, State: state, From: from, To: to})
+			}
+		case cancelled == nil && got.State == StateCancelled && errors.Is(accepted, ErrConflict):
+		default:
+			t.Fatalf("accept: %v, cancel: %v, %+v", accepted, cancelled, got)
+		}
+		if len(got.Events) != 2 {
+			t.Errorf("events: %+v", got.Events)
+		}
+	}
+	t.Log(results)
+}
+
+func TestWhoMayAccept(t *testing.T) {
+	s, l, _, task := sentDesign(t)
+	refused := func(name string, want error, id, server string, by Party) {
+		t.Helper()
+		if _, err := s.AcceptTask(id, server, by); !errors.Is(err, want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	stranger := Party{ID: NewID(), Role: RoleImplementer}
+	asDesigner := l.Implementer
+	asDesigner.Role = RoleDesigner
+	refused("designer", ErrRefused, task.ID, l.Server, l.Designer)
+	refused("user", ErrRefused, task.ID, l.Server, user)
+	refused("another session", ErrRefused, task.ID, l.Server, stranger)
+	refused("wrong role", ErrRefused, task.ID, l.Server, asDesigner)
+	refused("no session", ErrRefused, task.ID, l.Server, Party{Role: RoleImplementer})
+	refused("another server", ErrRefused, task.ID, "other", l.Implementer)
+	refused("unknown", ErrNotFound, NewID(), l.Server, l.Implementer)
+	if _, err := s.PauseLink(l.ID, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	refused("paused", ErrRefused, task.ID, l.Server, l.Implementer)
+	if _, err := s.ResumeLink(l.ID, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mustState(t, s).Task(task.ID); got.State != StateSent || len(got.Events) != 1 {
+		t.Fatalf("a refused request changed the task: %+v", got)
+	}
+
+	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); err != nil {
+		t.Fatal(err)
+	}
+	// The table allows blocked -> accepted, but that is no new start.
+	step := func(state TaskState) {
+		t.Helper()
+		mustAppend(t, s, Draft{Kind: "status", Link: l.ID, Task: task.ID, State: state, From: l.Implementer, To: l.Designer})
+	}
+	step(StateBlocked)
+	refused("blocked", ErrConflict, task.ID, l.Server, l.Implementer)
+	step(StateInterrupted)
+	if got, err := s.AcceptTask(task.ID, l.Server, l.Implementer); err != nil || got.State != StateAccepted {
+		t.Errorf("after an interruption: %+v, %v", got, err)
+	}
+}
+
+func TestAcceptNeedsAUsableDesign(t *testing.T) {
+	s, l, _, task := sentDesign(t)
+	version, err := mustState(t, s).TaskVersion(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt(t, s, version)
+	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrDamaged) {
+		t.Errorf("got %v", err)
+	}
+	corrupt(t, s, task.ID)
+	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrDamaged) {
+		t.Errorf("got %v", err)
 	}
 }

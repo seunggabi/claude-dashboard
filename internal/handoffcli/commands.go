@@ -17,6 +17,7 @@ var commands = map[string]command{
 	"design send":    {args: "<version> [<target>]", summary: "Send an approved version as a task", run: runDesignSend},
 	"task wait":      {args: "[--timeout <time>]", summary: "Wait for a task to accept, 90s if no time is given", run: runTaskWait},
 	"task show":      {args: "<task>", summary: "Show a task with the design it was sent with", run: runTaskShow},
+	"task accept":    {args: "<task>", summary: "Start the work on a task", run: runTaskAccept},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},

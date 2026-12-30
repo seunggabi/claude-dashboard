@@ -235,6 +235,59 @@ func TestShowTheVersionThatWasSent(t *testing.T) {
 	refuse(t, 7, task.ID, "task", "show", task.ID)
 }
 
+func TestAcceptATask(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.session("other", "claude", repo)
+	must[linkReply](t, "link", "create", "design", "other")
+	task := s.newTask(designText)
+
+	refuse(t, 4, "only the implementer session", "task", "accept", task.ID)
+	for _, session := range []string{"design", "other"} {
+		s.as(session, func() { refuse(t, 4, "only its implementer", "task", "accept", task.ID) })
+	}
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("impl", func() {
+		refuse(t, 4, "paused by the user", "task", "accept", task.ID)
+		refuse(t, 2, "one task", "task", "accept")
+		unknown := handoff.NewID()
+		refuse(t, 5, unknown, "task", "accept", unknown)
+	})
+	must[linkReply](t, "link", "resume", l.ID)
+
+	// Two processes of one session: one starts.
+	runs := []*background{s.start("impl", "task", "accept", task.ID, "--json"), s.start("impl", "task", "accept", task.ID, "--json")}
+	codes := map[int]int{}
+	for _, run := range runs {
+		code, _ := run.end()
+		codes[code]++
+	}
+	if codes[0] != 1 || codes[6] != 1 {
+		t.Errorf("exit codes: %v", codes)
+	}
+	s.as("impl", func() {
+		refuse(t, 6, "is accepted", "task", "accept", task.ID)
+		refuse(t, 3, "", "task", "wait", "--timeout", "0s")
+	})
+	if n := unread(t, l.Designer.Instance); n != 1 {
+		t.Errorf("the designer has %d messages", n)
+	}
+
+	next := s.newTask(strings.Replace(designText, "- B", "- next", 1))
+	damaged := s.newTask(strings.Replace(designText, "- B", "- damaged", 1))
+	damage(t, damaged.ID)
+	s.as("impl", func() { refuse(t, 7, damaged.ID, "task", "accept", damaged.ID) })
+	s.tmux("kill-session", "-t", "=design")
+	s.as("impl", func() {
+		refuse(t, 4, "session design has ended", "task", "accept", next.ID)
+		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || got[0].Blocked != "session design has ended" {
+			t.Errorf("got %+v", got)
+		}
+	})
+	must[linkReply](t, "link", "close", l.ID)
+	s.as("impl", func() { refuse(t, 4, "", "task", "accept", next.ID) })
+}
+
 // damage overwrites the record with this ID.
 func damage(t *testing.T, id string) {
 	t.Helper()

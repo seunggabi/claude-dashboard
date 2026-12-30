@@ -287,6 +287,11 @@ task, whose ID both sides use.
   reason why no answer can be sent. The wait ends with exit code 3 when the time is
   over (then it names links that deliver nothing and damaged tasks), 130 on Ctrl-C,
   and 4 when handoff is turned off or the last open link of the session is closed.
+- **Accepting:** the implementer starts a task with a record of kind `task.accept`,
+  over an active link, while the task is `sent` or `interrupted`. That is decided
+  under the lock: of several processes, also of one session, one starts and the
+  others get a conflict. A task that is accepted already is never reported as a
+  success. The approved version must still be readable.
 
 | State | Next, and who may do it |
 |---|---|
@@ -359,6 +364,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   |---|---|---|---|
   | `task wait [--timeout <time>]` | no | of an open link | no |
   | `task show <task>` | yes | yes | yes |
+  | `task accept <task>` | no | of the task | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
