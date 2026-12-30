@@ -56,23 +56,23 @@ func NewClient() (*Client, error) {
 // command line, so that further commands run in the same invocation. A server
 // that is not running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	// "-u": without a UTF-8 locale tmux prints every other character as "_".
-	args := append(c.serverArgs(), append([]string{"list-sessions", "-F", format}, more...)...)
-	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
-	out, err := cmd.CombinedOutput()
+	// Only stdout is the list: tmux may warn on stderr and still succeed.
+	out, err := c.query(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
 	if err != nil {
-		combined := strings.TrimSpace(string(out))
-		if strings.Contains(combined, "no server running") ||
-			strings.Contains(combined, "No such file or directory") || // no socket yet
-			strings.Contains(combined, "no current client") {
+		if noServer(err) {
 			return "", nil
 		}
-		return "", fmt.Errorf("tmux list-sessions: %w: %s", err, combined)
+		return "", err
 	}
-	// Only the final newline: a name or a path may end in a space.
-	return strings.TrimSuffix(string(out), "\n"), nil
+	return out, nil
+}
+
+// noServer reports whether a query failed only because no server is running.
+func noServer(err error) bool {
+	msg := err.Error() // holds what tmux wrote to stderr
+	return strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "No such file or directory") || // no socket yet
+		strings.Contains(msg, "no current client")
 }
 
 // serverArgs are the arguments every query starts with.
