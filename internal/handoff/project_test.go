@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -37,11 +39,7 @@ func repo(t *testing.T, parts ...string) string {
 
 func mailboxOf(t *testing.T, dir string) string {
 	t.Helper()
-	path, err := projectPath(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return projectID(path)
+	return projectID(mailboxPath(t, dir))
 }
 
 func TestProjectIdentity(t *testing.T) {
@@ -99,14 +97,127 @@ func TestProjectIgnoresGitEnvironment(t *testing.T) {
 	}
 }
 
-func TestBrokenGitFileIsAnError(t *testing.T) {
-	for _, content := range []string{"gitdir: /does/not/exist\n", "garbage"} {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if path, err := projectPath(dir); err == nil {
-			t.Errorf("%q: found %s", content, path)
-		}
+// write creates a file, with the directories above it.
+func write(t *testing.T, content string, parts ...string) {
+	t.Helper()
+	path := filepath.Join(parts...)
+	mkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectFollowsRealGitLinks(t *testing.T) {
+	base := t.TempDir()
+	one, two := repo(t, base, "one"), repo(t, base, "two")
+	at := func(name string) string { return filepath.Join(base, name) }
+
+	git(t, one, "worktree", "add", "-q", at("wt"))
+	if err := os.Rename(at("wt"), at("moved")); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxOf(t, at("moved")) == mailboxOf(t, one) {
+		t.Error("a moved worktree is joined before git worktree repair")
+	}
+	git(t, one, "worktree", "repair", at("moved"))
+	if mailboxOf(t, at("moved")) != mailboxOf(t, one) {
+		t.Error("a repaired worktree has its own mailbox")
+	}
+
+	// A name that git has to quote in the configuration.
+	git(t, two, "submodule", "add", "-q", one, "sub;# x")
+	sub := filepath.Join(two, "sub;# x")
+	path := mailboxPath(t, sub)
+	if want := filepath.Join(mailboxPath(t, two), "modules", "sub;# x"); path != want {
+		t.Errorf("submodule: %s, want %s", path, want)
+	}
+	git(t, sub, "worktree", "add", "-q", at("subwt"))
+	if mailboxOf(t, at("subwt")) != mailboxOf(t, sub) {
+		t.Error("the worktree of a submodule has its own mailbox")
+	}
+	git(t, sub, "sparse-checkout", "set", "x") // moves core.worktree
+	if mailboxOf(t, at("subwt")) != mailboxOf(t, sub) {
+		t.Error("worktree settings changed the mailbox of a submodule")
+	}
+}
+
+func mailboxPath(t *testing.T, dir string) string {
+	t.Helper()
+	path, err := projectPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A checkout with hostile content must get a mailbox of its own.
+func TestUnconfirmedGitDirIsNotJoined(t *testing.T) {
+	base := t.TempDir()
+	victim := repo(t, base, "victim")
+	git(t, victim, "worktree", "add", "-q", filepath.Join(base, "wt"))
+	git(t, victim, "submodule", "add", "-q", repo(t, base, "lib"), "sub")
+	victimGit := filepath.Join(victim, ".git")
+	for name, make := range map[string]func(dir string){
+		"git directory":  func(dir string) { write(t, "gitdir: "+victimGit+"\n", dir, ".git") },
+		"relative":       func(dir string) { write(t, "gitdir: ../victim/.git\n", dir, ".git") },
+		"worktree":       func(dir string) { write(t, "gitdir: "+victimGit+"/worktrees/wt\n", dir, ".git") },
+		"submodule":      func(dir string) { write(t, "gitdir: "+victimGit+"/modules/sub\n", dir, ".git") },
+		"missing target": func(dir string) { write(t, "gitdir: /does/not/exist\n", dir, ".git") },
+		"garbage":        func(dir string) { write(t, "garbage", dir, ".git") },
+		"huge":           func(dir string) { write(t, "gitdir: "+victimGit+strings.Repeat("\n", 2<<20), dir, ".git") },
+		"own registration": func(dir string) {
+			// Everything the checkout can bring along points at the victim.
+			fake := filepath.Join(dir, "x", "worktrees", "y")
+			write(t, filepath.Join(dir, ".git"), fake, "gitdir")
+			write(t, victimGit, fake, "commondir")
+			write(t, "ref: x", fake, "HEAD")
+			write(t, "gitdir: x/worktrees/y", dir, ".git")
+		},
+		"commondir": func(dir string) {
+			write(t, "ref: x", dir, ".git", "HEAD")
+			write(t, victimGit, dir, ".git", "commondir")
+		},
+		"symbolic link": func(dir string) {
+			if err := os.Symlink(victimGit, filepath.Join(dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"FIFO": func(dir string) {
+			if err := syscall.Mkfifo(filepath.Join(dir, ".git"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"FIFO in target": func(dir string) {
+			write(t, "gitdir: x", dir, ".git")
+			if err := syscall.Mkfifo(filepath.Join(mkdir(t, dir, "x"), "gitdir"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := mkdir(t, base, strings.ReplaceAll(name, " ", "-"))
+			make(dir)
+			real, err := realPath(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := mailboxPath(t, mkdir(t, dir, "below"))
+			want := real
+			if name == "commondir" { // a plain repository but for that file
+				want = filepath.Join(real, ".git")
+			}
+			if got != want {
+				t.Errorf("project %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestSeparateGitDirStandsForItself(t *testing.T) {
+	base := t.TempDir()
+	dir := mkdir(t, base, "app")
+	git(t, dir, "init", "-q", "--separate-git-dir", filepath.Join(base, "elsewhere"))
+	if got, _ := realPath(dir); mailboxPath(t, dir) != got {
+		t.Errorf("project %s, want %s", mailboxPath(t, dir), got)
 	}
 }

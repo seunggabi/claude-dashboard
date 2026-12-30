@@ -5,20 +5,24 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // projectPath returns the directory that stands for the project of dir: the
 // git common directory, which all worktrees of a repository share, or dir
 // itself outside git. Symbolic links are resolved.
 //
-// It reads the .git files directly, so the result does not depend on GIT_*
-// variables or on a git program. A broken .git is an error: falling back to
-// dir would silently open another mailbox.
+// The files in a checkout may come from someone hostile, and a .git file can
+// name any directory. So a checkout joins another git directory only when that
+// directory points back at the checkout. If it does not, the checkout stands
+// for itself. The files are read directly: git is not run, because it would
+// obey the configuration of the repository, and GIT_* variables have no effect.
 func projectPath(dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -33,12 +37,24 @@ func projectPath(dir string) (string, error) {
 		return "", fmt.Errorf("%w: %s is not a directory", ErrInvalid, dir)
 	}
 	for at := dir; ; at = filepath.Dir(at) {
-		common, err := gitCommonDir(at)
-		if err != nil {
+		dotGit := filepath.Join(at, ".git")
+		info, err := os.Lstat(dotGit)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
 			return "", err
-		}
-		if common != "" {
-			return realPath(common)
+		case info.IsDir():
+			if _, err := os.Lstat(filepath.Join(dotGit, "HEAD")); err == nil {
+				return dotGit, nil // a commondir file in it is not followed
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", err
+			}
+			// An unrelated directory of that name; git goes on as well.
+		default:
+			if common := linkedGitDir(at); common != "" {
+				return common, nil
+			}
+			return at, nil
 		}
 		if at == filepath.Dir(at) {
 			return dir, nil
@@ -46,43 +62,107 @@ func projectPath(dir string) (string, error) {
 	}
 }
 
-// gitCommonDir returns the common directory of a checkout whose top is dir, or
-// "" when dir is not the top of a checkout.
-func gitCommonDir(dir string) (string, error) {
-	gitDir := filepath.Join(dir, ".git")
-	info, err := os.Stat(gitDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+// linkedGitDir returns the common directory of the worktree or submodule at
+// top, whose .git is not a directory, or "" when the git directory it names
+// does not confirm that it belongs to top.
+func linkedGitDir(top string) string {
+	content, err := readSmall(filepath.Join(top, ".git"))
+	target, ok := strings.CutPrefix(content, "gitdir:")
+	if err != nil || !ok {
+		return ""
 	}
+	gitDir, err := realPath(against(top, strings.TrimSpace(target)))
 	if err != nil {
-		return "", err
+		return ""
 	}
-	if !info.IsDir() {
-		// Worktrees and submodules: .git is a file "gitdir: <path>".
-		data, err := os.ReadFile(gitDir)
+	// A linked worktree is registered at <common>/worktrees/<name>, and the
+	// file gitdir there names its .git file.
+	if back, err := readSmall(filepath.Join(gitDir, "gitdir")); err == nil {
+		back = against(gitDir, strings.TrimSpace(back))
+		common := filepath.Dir(filepath.Dir(gitDir))
+		if filepath.Base(filepath.Dir(gitDir)) == "worktrees" && filepath.Base(back) == ".git" && isDir(filepath.Dir(back), top) &&
+			isGitDir(common) {
+			return common
+		}
+		return ""
+	}
+	// The git directory of a submodule has its checkout in core.worktree. Git
+	// moves that to config.worktree when worktrees have their own settings.
+	for _, name := range []string{"config", "config.worktree"} {
+		config, err := readSmall(filepath.Join(gitDir, name))
 		if err != nil {
-			return "", err
+			continue
 		}
-		target, ok := strings.CutPrefix(string(data), "gitdir:")
-		if !ok {
-			return "", fmt.Errorf("%s does not name a git directory", gitDir)
+		if tree := coreWorktree(config); tree != "" && isDir(against(gitDir, tree), top) && isGitDir(gitDir) {
+			return gitDir
 		}
-		gitDir = against(dir, strings.TrimSpace(target))
 	}
-	if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil {
-		if info.IsDir() && errors.Is(err, fs.ErrNotExist) {
-			return "", nil // an unrelated .git directory; git skips it too
-		}
-		return "", err
-	}
-	data, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return gitDir, nil
-	}
+	return ""
+}
+
+// isDir reports whether path leads to the resolved directory want.
+func isDir(path, want string) bool {
+	got, err := realPath(path)
+	return err == nil && got == want
+}
+
+func isGitDir(path string) bool {
+	_, err := os.Lstat(filepath.Join(path, "HEAD"))
+	return err == nil
+}
+
+// readSmall reads a git file. A FIFO or device in its place must not block.
+func readSmall(path string) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
 	}
-	return against(gitDir, strings.TrimSpace(string(data))), nil
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return "", err
+	} else if !info.Mode().IsRegular() {
+		return "", ErrUnsafePath
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && len(data) > limit {
+		err = ErrTooLarge
+	}
+	return string(data), err
+}
+
+// coreWorktree returns core.worktree of a git configuration, or "". Includes
+// are not followed.
+func coreWorktree(config string) string {
+	var value string
+	inCore := false
+	for _, line := range strings.Split(config, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inCore = strings.EqualFold(line, "[core]")
+			continue
+		}
+		key, raw, ok := strings.Cut(line, "=")
+		if inCore && ok && strings.EqualFold(strings.TrimSpace(key), "worktree") {
+			value = unquote(strings.TrimSpace(raw))
+		}
+	}
+	return value
+}
+
+// unquote removes the quotes and escapes git puts around unusual values.
+func unquote(raw string) string {
+	var out strings.Builder
+	for i := 0; i < len(raw); i++ {
+		switch {
+		case raw[i] == '"':
+			continue
+		case raw[i] == '\\' && i+1 < len(raw):
+			i++
+		}
+		out.WriteByte(raw[i])
+	}
+	return out.String()
 }
 
 func against(base, path string) string {
