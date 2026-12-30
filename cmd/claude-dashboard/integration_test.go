@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/app"
+	"github.com/seunggabi/claude-dashboard/internal/session"
 )
 
 // The test binary also plays the programs the integration tests run, under
@@ -435,5 +436,32 @@ func TestNew_dryRunSkipsTheStartupChores(t *testing.T) {
 	s.waitForAgents(`claude ["--dry-run"]`)
 	if _, err := os.Stat(cache); err != nil {
 		t.Errorf("a real run wrote no version cache: %v", err)
+	}
+}
+
+// The history script shows the file path, which holds the session name, with
+// display-message, and tmux expands formats in that text.
+func TestSaveHistory_messageShowsTheNameLiterally(t *testing.T) {
+	s := newSandbox(t)
+	realTmux := requireTool(t, "tmux")
+	// Without a client a message goes nowhere: "-p" prints the expanded text.
+	shim := "#!/bin/sh\nif [ \"$1\" = display-message ] && [ \"$2\" != -p ]; then shift; set -- display-message -p \"$@\"; fi\nexec " +
+		session.ShellQuote(realTmux) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(s.bin, "tmux"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "h#S#(touch marker)#{pane_id}"
+	// new-session expands the name as well, so "##" stands for "#".
+	out, err := s.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", strings.ReplaceAll(name, "#", "##"), "echo hello; sleep 60")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	cmd := exec.Command("bash", "../../internal/setup/scripts/tmux-save-history.sh")
+	// The sandbox's own server and pane, as run-shell would set them.
+	cmd.Env = append(s.env, "TMUX="+s.socket+",0,0", "TMUX_PANE="+out)
+	message, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(message), "tmux-history_"+name+"_") {
+		t.Errorf("message = %q, %v; want the literal name %s", message, err, name)
 	}
 }
