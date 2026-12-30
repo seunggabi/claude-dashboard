@@ -51,7 +51,8 @@ func NewClient() (*Client, error) {
 func (c *Client) ListSessions(ctx context.Context, format string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-sessions", "-F", format)
+	// "-u": without a UTF-8 locale tmux prints every other character as "_".
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "-u", "list-sessions", "-F", format)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		combined := strings.TrimSpace(string(out))

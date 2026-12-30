@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -463,5 +464,41 @@ func TestSaveHistory_messageShowsTheNameLiterally(t *testing.T) {
 	message, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(message), "tmux-history_"+name+"_") {
 		t.Errorf("message = %q, %v; want the literal name %s", message, err, name)
+	}
+}
+
+// Without a UTF-8 locale tmux prints other characters as "_", and a session's
+// directory would no longer look like the one "new" runs in.
+func TestNew_nonASCIIDirectoryInAnyLocale(t *testing.T) {
+	utf8 := "LC_ALL=C.UTF-8"
+	if runtime.GOOS == "darwin" {
+		utf8 = "LC_ALL=en_US.UTF-8"
+	}
+	// CDT_LOCALE stands for no locale variable at all.
+	locales := []string{"CDT_LOCALE=none", "LC_ALL=C", utf8}
+	for _, server := range locales {
+		t.Run("server "+server, func(t *testing.T) {
+			s := newSandbox(t)
+			s.work = filepath.Join(s.work, "한글")
+			if err := os.Mkdir(s.work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			base := s.env
+			s.env = append(base[:len(base):len(base)], server)
+			s.run("new") // starts the server
+			s.waitForAgents("claude []")
+			for _, client := range locales {
+				s.env = append(base[:len(base):len(base)], client)
+				if out := s.run("new"); !strings.Contains(out, "Attaching to existing session") {
+					t.Errorf("client %s: new printed\n%s", client, out)
+				}
+				if out := s.run("new", "--dry-run"); !strings.Contains(out, "/한글\n") {
+					t.Errorf("client %s: dry run printed\n%s", client, out)
+				}
+			}
+			if got := s.sessions(); len(got) != 1 {
+				t.Errorf("sessions = %v, want one", got)
+			}
+		})
 	}
 }
