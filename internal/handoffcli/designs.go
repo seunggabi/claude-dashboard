@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -34,6 +35,15 @@ func designActor(in invocation) (handoff.Party, error) {
 	return handoff.Party{}, Refused("session %s is not the designer of an open link: link it first, or run this as the user outside tmux", who.caller.Name)
 }
 
+// noEmpty refuses an empty argument: it is most likely a shell variable that is
+// not set, and must not pass for one that was left out.
+func noEmpty(args []string) error {
+	if slices.Contains(args, "") {
+		return Invalid("an argument is empty: give it a value or leave it out")
+	}
+	return nil
+}
+
 // oneVersion reads the version ID that a command starts with.
 func oneVersion(args []string, most int) (string, error) {
 	if len(args) == 0 {
@@ -42,7 +52,7 @@ func oneVersion(args []string, most int) (string, error) {
 	if len(args) > most {
 		return "", Invalid("unexpected argument %q", args[most])
 	}
-	return args[0], nil
+	return args[0], noEmpty(args)
 }
 
 func runDesignTemplate(in invocation) (result, error) {
@@ -58,6 +68,9 @@ func runDesignTemplate(in invocation) (result, error) {
 // saveArgs reads the arguments of "design save", the only command whose options
 // take a value.
 func saveArgs(args []string) (previous, key string, attach []string, err error) {
+	if err := noEmpty(args); err != nil {
+		return "", "", nil, err
+	}
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
@@ -179,8 +192,18 @@ func gitBase(g handoff.GitBase) string {
 	return g.Commit + " on " + g.Branch
 }
 
+// writeBody shows the text and the attached files, which are sent with it. No
+// text can fake where a file starts or ends: each line of a file is marked, and
+// the ID of the version did not exist when the text was written.
 func writeBody(w io.Writer, v handoff.DesignVersion) {
 	fmt.Fprintf(w, "\n%s\n", strings.TrimSuffix(Visible(v.Body), "\n"))
+	for _, a := range v.Attachments {
+		fmt.Fprintf(w, "\n--- %s: start of attached file %s\n", v.ID, cell(a.Path))
+		for line := range strings.Lines(Visible(a.Content)) {
+			fmt.Fprintf(w, "| %s\n", strings.TrimSuffix(line, "\n"))
+		}
+		fmt.Fprintf(w, "--- %s: end of attached file %s\n", v.ID, cell(a.Path))
+	}
 }
 
 func runDesignShow(in invocation) (result, error) {
@@ -245,6 +268,9 @@ func runDesignDiff(in invocation) (result, error) {
 	}
 	if len(args) != 2 {
 		return result{}, Invalid("name two versions of a design: first the old one, then the new one")
+	}
+	if err := noEmpty(args); err != nil {
+		return result{}, err
 	}
 	st, err := in.store.State()
 	if err != nil {
@@ -454,6 +480,9 @@ func runTaskCancel(in invocation) (result, error) {
 	}
 	if len(args) != 1 {
 		return result{}, Invalid("name one task by its ID")
+	}
+	if err := noEmpty(args); err != nil {
+		return result{}, err
 	}
 	who, err := currentActor(in.ctx)
 	if err != nil {

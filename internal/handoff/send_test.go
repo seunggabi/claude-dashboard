@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -154,5 +155,86 @@ func TestDamagedTaskMayHaveBeenThisVersion(t *testing.T) {
 	}
 	if _, made, err := s.SendDesign(v2.ID, l.ID, l.Server, l.Designer, l.Implementer); err != nil || !made {
 		t.Errorf("a newer version: %v, %v", made, err)
+	}
+}
+
+// A renamed task record has no usable name, but its sequence still counts.
+func TestRenamedTaskMayHaveBeenThisVersion(t *testing.T) {
+	s, l, in, v := approvedDesign(t)
+	send := func(v DesignVersion) (Task, error) {
+		task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+		return task, err
+	}
+	// Neither a renamed record before the version nor a damaged one that is no
+	// task stands in the way.
+	early := mustSave(t, s, in)
+	in.Previous = v.ID
+	later := mustSave(t, s, in)
+	if _, err := s.ApproveDesign(later.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	path := logFile(t, s, early.ID)
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	r := mustAppend(t, s, message("m"))
+	corrupt(t, s, r.ID)
+	task, err := send(later)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path = logFile(t, s, task.ID)
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(later); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), task.ID) || !strings.Contains(err.Error(), "new design") {
+		t.Errorf("got %v", err)
+	}
+	in.Previous = ""
+	next := mustSave(t, s, in)
+	if _, err := s.ApproveDesign(next.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(next); err != nil {
+		t.Errorf("a new design: %v", err)
+	}
+}
+
+// Processes that send one version race with processes that take it back: there is
+// never more than one task at a time, and each is cancelled once.
+func TestSendAgainstCancel(t *testing.T) {
+	s, l, _, v := approvedDesign(t)
+	all := []process{
+		startHelper(t, "send-design", s, v.ID, "5"), startHelper(t, "send-design", s, v.ID, "5"),
+		startHelper(t, "cancel-tasks", s, "10"), startHelper(t, "cancel-tasks", s, "10"),
+	}
+	for _, p := range all {
+		p.start()
+	}
+	for _, p := range all {
+		if err := p.cmd.Wait(); err != nil {
+			t.Errorf("%v: %s", err, p.stderr)
+		}
+	}
+	st := mustState(t, s)
+	open, sent := "", 0
+	for _, r := range st.Records {
+		switch r.Kind {
+		case KindTask:
+			if open != "" {
+				t.Errorf("task %s was sent while %s was open", r.ID, open)
+			}
+			open = r.ID
+			sent++
+		case KindTaskCancel:
+			if r.Task != open {
+				t.Errorf("task %s was cancelled while %q was open", r.Task, open)
+			}
+			open = ""
+		}
+	}
+	if sent != 10 || open != "" || len(st.Unread(l.Implementer.ID)) != 0 {
+		t.Errorf("%d tasks sent, %q is open", sent, open)
 	}
 }

@@ -44,9 +44,17 @@ func (s *State) sentTask(version DesignVersion) (Task, bool, error) {
 		}
 	}
 	for _, d := range s.Damaged {
-		if d.ID != "" && d.ID == d.Task && d.Seq > version.seq {
-			return Task{}, false, fmt.Errorf("%w: task %s may have been sent with this version; save and approve a new version to send it", ErrDamaged, d.ID)
+		// The name of a task repeats its ID. A renamed record has neither, but
+		// still starts with its sequence. As mayFollow refuses a new version
+		// behind that, only a new design helps then.
+		if d.ID != d.Task || leadingSeq(d.File) <= version.seq {
+			continue
 		}
+		name, next := d.ID, "version"
+		if name == "" {
+			name, next = d.File, "design"
+		}
+		return Task{}, false, fmt.Errorf("%w: %s may be a task with this version; save and approve the text as a new %s to send it", ErrDamaged, name, next)
 	}
 	return Task{}, false, nil
 }
@@ -54,9 +62,10 @@ func (s *State) sentTask(version DesignVersion) (Task, bool, error) {
 // SendDesign sends an approved design version over a link, which starts a task
 // for the implementer to. server is the running tmux server, as for CheckLink.
 //
-// A version has one task at a time. Sending it again to the same implementer
-// returns that task, and made is false; to another one it is ErrConflict. Once
-// the task was rejected or cancelled, the version can be sent again.
+// A version has one task at a time. Sending it again over the same link to the
+// same implementer returns that task, and made is false; anything else is
+// ErrConflict. Once the task was rejected or cancelled, the version can be sent
+// again.
 func (s *Store) SendDesign(version, link, server string, from, to Party) (t Task, made bool, err error) {
 	data, err := encode(taskData{version})
 	if err != nil {
@@ -71,11 +80,13 @@ func (s *Store) SendDesign(version, link, server string, from, to Party) (t Task
 		switch {
 		case err != nil:
 			return err
-		case sent && old.Assignee.ID == to.ID && old.Designer.ID == from.ID:
+		case sent && old.Link == link && old.Assignee.ID == to.ID && old.Designer.ID == from.ID:
 			t = old
 			return errNoChange
+		case sent && old.State == StateSent:
+			return fmt.Errorf("%w: this version was sent as task %s over link %s; to send it again, the user first takes that back, outside tmux: claude-dashboard handoff task cancel %s", ErrConflict, old.ID, old.Link, old.ID)
 		case sent:
-			return fmt.Errorf("%w: this version was sent as task %s between other sessions, which is %s", ErrConflict, old.ID, old.State)
+			return fmt.Errorf("%w: this version was sent as task %s over link %s, which is %s", ErrConflict, old.ID, old.Link, old.State)
 		}
 		return CheckLink(link, server, from, to)(st)
 	})
@@ -107,7 +118,7 @@ func (s *Store) CancelSent(task, server string, by Party) (Task, error) {
 	if t.State == StateCancelled {
 		return t, nil
 	}
-	_, err = s.Append(Draft{Kind: KindTaskCancel, Link: t.Link, Task: task, State: StateCancelled, From: by}, func(st *State) error {
+	_, failed := s.Append(Draft{Kind: KindTaskCancel, Link: t.Link, Task: task, State: StateCancelled, From: by}, func(st *State) error {
 		t, _ := st.Task(task)
 		if t.State != StateSent {
 			return fmt.Errorf("%w: task %s is %s: only a task that was not accepted yet can be taken back", ErrConflict, task, t.State)
@@ -117,12 +128,14 @@ func (s *Store) CancelSent(task, server string, by Party) (Task, error) {
 		}
 		return CheckLink(t.Link, server, t.Designer, t.Assignee)(st)
 	})
-	if err != nil {
-		return Task{}, err
+	if failed != nil && !errors.Is(failed, ErrConflict) {
+		return Task{}, failed
 	}
 	if st, err = s.State(); err != nil {
 		return Task{}, err
 	}
-	t, _ = st.Task(task)
-	return t, nil
+	if t, _ = st.Task(task); failed != nil && t.State != StateCancelled {
+		return Task{}, failed
+	}
+	return t, nil // also when another process cancelled it first
 }
