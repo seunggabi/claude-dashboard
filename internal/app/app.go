@@ -806,15 +806,26 @@ func sessionTarget(name string) (string, error) {
 	return client.Target(context.Background(), name)
 }
 
+// tmuxError is what a failed tmux command said, or err when it said nothing.
+func tmuxError(out []byte, err error) error {
+	if msg := strings.TrimSpace(string(out)); msg != "" {
+		return fmt.Errorf("tmux: %s", msg)
+	}
+	return err
+}
+
 // attach hands the terminal to tmux until the user detaches.
 func attach(name string) error {
 	target, err := sessionTarget(name)
 	if err != nil {
 		return err
 	}
-	// switch-client fails with nothing but an exit status.
-	if exec.Command("tmux", "has-session", "-t", target).Run() != nil {
-		return fmt.Errorf("no session named %s", name)
+	// attach and switch-client below would only report an exit status.
+	if out, err := exec.Command("tmux", "has-session", "-t", target).CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "can't find session") {
+			return fmt.Errorf("no session named %s", name)
+		}
+		return tmuxError(out, err)
 	}
 
 	// Show the session name in its dashboard color. Session options only, so
@@ -829,7 +840,10 @@ func attach(name string) error {
 	// ponytail: switch-client picks tmux's current client; pass -c if several
 	// clients share one session and the wrong one moves.
 	if insideTmux() {
-		return exec.Command("tmux", "switch-client", "-t", target).Run()
+		if out, err := exec.Command("tmux", "switch-client", "-t", target).CombinedOutput(); err != nil {
+			return tmuxError(out, err)
+		}
+		return nil
 	}
 
 	// Drain stdin right before attach to consume any pending DA1 response.

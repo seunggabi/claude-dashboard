@@ -1,12 +1,27 @@
 package tmux
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
 
+// parse splits "name|rest" lines into the two listings ParseSessions joins.
+func parse(input string) []RawSession {
+	var names, rows []string
+	for i, line := range strings.Split(input, "\n") {
+		if name, rest, ok := strings.Cut(line, "|"); ok {
+			id := "$" + strconv.Itoa(i)
+			names = append(names, id+"|"+name)
+			rows = append(rows, id+"|"+rest)
+		}
+	}
+	return ParseSessions(strings.Join(names, "\n"), strings.Join(rows, "\n"))
+}
+
 func TestParseSessions_emptyInputReturnsNil(t *testing.T) {
-	result := ParseSessions("")
+	result := parse("")
 	if result != nil {
 		t.Errorf("expected nil, got %v", result)
 	}
@@ -14,8 +29,8 @@ func TestParseSessions_emptyInputReturnsNil(t *testing.T) {
 
 func TestParseSessions_singleValidLine(t *testing.T) {
 	// Unix timestamp 1700000000 = 2023-11-14 22:13:20 UTC
-	input := "$0|my-session|1700000000|1|3|1700000100|/home/user/project"
-	sessions := ParseSessions(input)
+	input := "my-session|1700000000|1|3|1700000100|/home/user/project"
+	sessions := parse(input)
 
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
@@ -42,8 +57,8 @@ func TestParseSessions_singleValidLine(t *testing.T) {
 }
 
 func TestParseSessions_attachedZeroMeansFalse(t *testing.T) {
-	input := "$0|detached|1700000000|0|1|1700000000|/tmp"
-	sessions := ParseSessions(input)
+	input := "detached|1700000000|0|1|1700000000|/tmp"
+	sessions := parse(input)
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
 	}
@@ -53,8 +68,8 @@ func TestParseSessions_attachedZeroMeansFalse(t *testing.T) {
 }
 
 func TestParseSessions_multipleLines(t *testing.T) {
-	input := "$0|session-a|1700000000|1|2|1700000000|/a\n$0|session-b|1700000001|0|1|1700000001|/b"
-	sessions := ParseSessions(input)
+	input := "session-a|1700000000|1|2|1700000000|/a\nsession-b|1700000001|0|1|1700000001|/b"
+	sessions := parse(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d", len(sessions))
 	}
@@ -67,8 +82,8 @@ func TestParseSessions_multipleLines(t *testing.T) {
 }
 
 func TestParseSessions_skipsEmptyLines(t *testing.T) {
-	input := "\n$0|session-a|1700000000|1|1|1700000000|/a\n\n$0|session-b|1700000001|0|1|1700000001|/b\n"
-	sessions := ParseSessions(input)
+	input := "\nsession-a|1700000000|1|1|1700000000|/a\n\nsession-b|1700000001|0|1|1700000001|/b\n"
+	sessions := parse(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d (empty lines should be skipped)", len(sessions))
 	}
@@ -76,15 +91,15 @@ func TestParseSessions_skipsEmptyLines(t *testing.T) {
 
 func TestParseSessions_skipsLineWithFewerThanSixFields(t *testing.T) {
 	input := "bad-line|only|four|fields"
-	sessions := ParseSessions(input)
+	sessions := parse(input)
 	if len(sessions) != 0 {
 		t.Errorf("expected 0 sessions for malformed line, got %d", len(sessions))
 	}
 }
 
 func TestParseSessions_windowsInvalidBecomesZero(t *testing.T) {
-	input := "$0|s|1700000000|0|notanumber|1700000000|/path"
-	sessions := ParseSessions(input)
+	input := "s|1700000000|0|notanumber|1700000000|/path"
+	sessions := parse(input)
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
 	}
@@ -94,8 +109,8 @@ func TestParseSessions_windowsInvalidBecomesZero(t *testing.T) {
 }
 
 func TestParseSessions_mixedValidAndInvalidLines(t *testing.T) {
-	input := "$0|good|1700000000|1|2|1700000000|/path\nbad-only-two\n$0|good2|1700000001|0|1|1700000001|/path2"
-	sessions := ParseSessions(input)
+	input := "good|1700000000|1|2|1700000000|/path\nbad-only-two\ngood2|1700000001|0|1|1700000001|/path2"
+	sessions := parse(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 valid sessions, got %d", len(sessions))
 	}
@@ -140,7 +155,7 @@ func TestParseUnixTimestamp_zeroTimestamp(t *testing.T) {
 }
 
 func TestParseSessions_claudeStateAndPipeInPath(t *testing.T) {
-	sessions := ParseSessions("$0|cd-a|1700000000|0|1|1700000001|waiting:1700000002|/tmp/a|b")
+	sessions := parse("cd-a|1700000000|0|1|1700000001|waiting:1700000002|/tmp/a|b")
 	if len(sessions) != 1 {
 		t.Fatalf("got %d sessions, want 1", len(sessions))
 	}

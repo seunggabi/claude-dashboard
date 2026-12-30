@@ -107,6 +107,13 @@ func TestExactAttach(t *testing.T) {
 			t.Errorf("switch to a missing %q: %v, clients %q", name, err, clients())
 		}
 	}
+	// Any other failure is shown as tmux put it.
+	inside := os.Getenv("TMUX")
+	t.Setenv("TMUX", dir+"/gone,1,0")
+	if err := attach("cd-k2"); err == nil || !strings.Contains(err.Error(), "error connecting to") {
+		t.Errorf("attach without a server: %v", err)
+	}
+	t.Setenv("TMUX", inside)
 	if err := attach("a:b"); err != nil || clients() != "a:b" {
 		t.Errorf("switch to a:b: %v, clients %q", err, clients())
 	}

@@ -48,8 +48,9 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
 	if output, err := d.client.ListSessions(ctx, tmux.SessionFormat); err == nil && output != "" {
 		procChildren := buildProcChildren(procTable)
+		names, _ := d.client.ListSessions(ctx, tmux.NameFormat)
 
-		for _, raw := range tmux.ParseSessions(output) {
+		for _, raw := range tmux.ParseSessions(names, output) {
 			// The agent comes from the executable running in any pane.
 			// A session that ended meanwhile has no panes.
 			panePIDs, _ := d.client.PanePIDs(ctx, raw.ID)

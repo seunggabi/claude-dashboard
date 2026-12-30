@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -157,7 +158,8 @@ func TestInstanceID(t *testing.T) {
 	}
 	wg.Wait()
 	for _, id := range ids {
-		if len(id) != 16 || id != ids[0] {
+		// internal/handoff refuses any other form.
+		if !regexp.MustCompile(`^[a-z0-9]{16}$`).MatchString(id) || id != ids[0] {
 			t.Fatalf("racing callers got %q", ids)
 		}
 	}

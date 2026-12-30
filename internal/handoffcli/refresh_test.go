@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,38 @@ func TestRefreshCallsDoNotGrowWithNames(t *testing.T) {
 	odd, listed := refresh()
 	if listed != len(agents) || len(odd) != len(plain) {
 		t.Errorf("odd names: listed %d, %d calls instead of %d:\n%s", listed, len(odd), len(plain), strings.Join(odd, "\n"))
+	}
+}
+
+// A "|" in a name must not turn it into the name of another session, which
+// attach and kill would then reach.
+func TestRefreshKeepsNamesWithBars(t *testing.T) {
+	s := newServer(t)
+	// tmux shows non-ASCII only to a client whose locale says UTF-8.
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	project := os.Getenv("HOME") + "/a|1|b"
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"cd-a", "cd-a|1|x", "작업|2"}
+	for _, name := range want {
+		s.tmux("new-session", "-d", "-s", name, "-c", project, s.agent("claude"))
+	}
+	found, err := session.NewDetector(client(t)).Detect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range found {
+		if f.Managed {
+			got = append(got, f.Name)
+			if !strings.HasSuffix(f.Path, "/a|1|b") || f.StartedAt.IsZero() {
+				t.Errorf("%q: path %q, started %v", f.Name, f.Path, f.StartedAt)
+			}
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("names = %q, want %q", got, want)
 	}
 }
