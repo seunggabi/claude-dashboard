@@ -73,13 +73,14 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	args := []string{"new-session", "-d", "-s", name}
-	if startDir != "" {
-		args = append(args, "-c", startDir)
-	}
 	if command != "" {
 		args = append(args, command)
 	}
 	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+	// Not "-c": tmux expands formats in it, so a directory named "x#S" or
+	// "x#(command)" would not be taken literally. Without -c the session starts
+	// in the directory tmux is run from.
+	cmd.Dir = startDir
 	return cmd.Run()
 }
 

@@ -300,3 +300,38 @@ func TestNew_endedSessionIsNotMistakenForAnother(t *testing.T) {
 		t.Errorf("cd-k22 options changed from %q to %q", before, after)
 	}
 }
+
+// tmux expands formats in the directory given to "new-session -c", and #(...)
+// in a format runs a shell command. A cloned repository can carry such a name.
+func TestNew_directoryNameIsTakenLiterally(t *testing.T) {
+	s := newSandbox(t)
+	marker := filepath.Join(s.home, "marker")
+	s.env = append(s.env, "CDT_MARKER="+marker) // a directory name cannot hold a "/"
+
+	for i, base := range []string{"x#(touch $CDT_MARKER)", "w#S", "y#{session_name}"} {
+		dir := filepath.Join(s.work, base)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("d%d", i)
+		out := s.run("new", name, "--path", dir)
+		for _, format := range []string{"#{session_path}", "#{pane_current_path}"} {
+			var got string
+			for deadline := time.Now().Add(5 * time.Second); got != dir && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				got, _ = s.tmux("display-message", "-p", "-t", "=cd-"+name+":", format)
+			}
+			if got != dir {
+				t.Errorf("%s = %q, want %q\n%s", format, got, dir, out)
+			}
+		}
+	}
+	// The command of a format runs in the background.
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the command in the directory name ran")
+	}
+}
