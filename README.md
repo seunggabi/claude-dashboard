@@ -212,7 +212,10 @@ claude-dashboard new my-project        # Explicit name
 claude-dashboard new --path ~/project  # Specify directory
 claude-dashboard new --args "--model opus"
 claude-dashboard new --cli codex       # Run OpenAI Codex CLI instead of claude
+claude-dashboard new --cli codex k2    # Same, named k2 (also: new k2 --cli codex)
 ```
+
+The name goes first, or right after `--path` and `--cli`. Put it before any option meant for the agent: in `new -r abc`, `abc` belongs to `-r`. To start the agent with a prompt or subcommand and no name, use `--args`: `new --cli codex --args "resume --last"`. A quoted prompt with spaces after `--cli` or `--path` is still passed on as a prompt.
 
 Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
 

@@ -160,9 +160,14 @@ func notifyCommand(goos, sessionName string) []string {
 	return nil
 }
 
-// parseNewArgs parses the arguments that follow "new". A leading argument that
-// is not a flag is the session name. --path, --cli and --args are consumed
-// here; every other argument is forwarded to the agent.
+// parseNewArgs parses the arguments that follow "new". --path, --cli and --args
+// are consumed here; every other argument is forwarded to the agent.
+//
+// The session name is the first argument, or the first one after --path and
+// --cli, so that an alias ending in "--cli codex" can be followed by a name.
+// In that second position an argument with whitespace is a prompt, not a name.
+// Once anything is forwarded, a bare word may be the value of a forwarded flag
+// ("-r ID"), so it is forwarded too.
 func parseNewArgs(args []string) (name, path, agent, claudeArgs string, err error) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name = args[0]
@@ -193,6 +198,10 @@ func parseNewArgs(args []string) (name, path, agent, claudeArgs string, err erro
 				i++
 			}
 		default:
+			if name == "" && len(forwarded) == 0 && !strings.HasPrefix(args[i], "-") && !strings.ContainsAny(args[i], " \t\r\n") {
+				name = args[i]
+				continue
+			}
 			forwarded = append(forwarded, args[i])
 		}
 	}
@@ -289,6 +298,7 @@ New Session Options:
   --path <dir>         Working directory (default: current dir)
   --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
   --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
+  NAME goes first or right after --path/--cli, before any agent option.
 
 Keybindings:
   enter   Attach to session
