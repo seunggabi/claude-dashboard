@@ -201,40 +201,6 @@ func TestRenamedTaskMayHaveBeenThisVersion(t *testing.T) {
 	}
 }
 
-func TestResendOverANewLink(t *testing.T) {
-	s, l, _, v := approvedDesign(t)
-	old, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CloseLink(l.ID, user); err != nil {
-		t.Fatal(err)
-	}
-	l2 := mustLink(t, s)
-	if l2.ID == l.ID {
-		t.Fatal("the closed link came back")
-	}
-	if _, _, err := s.SendDesign(v.ID, l2.ID, l2.Server, l2.Designer, l2.Implementer); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "task cancel "+old.ID) {
-		t.Errorf("got %v", err)
-	}
-	if _, err := s.CancelSent(old.ID, l2.Server, user); err != nil {
-		t.Fatal(err)
-	}
-	task, made, err := s.SendDesign(v.ID, l2.ID, l2.Server, l2.Designer, l2.Implementer)
-	if err != nil || !made || task.Link != l2.ID {
-		t.Fatalf("got %+v, %v, %v", task, made, err)
-	}
-	// An accepted task cannot be taken back, so that is not offered.
-	mustAppend(t, s, Draft{Kind: "task.accept", Link: l2.ID, Task: task.ID, State: StateAccepted, From: l2.Implementer, To: l2.Designer})
-	if _, err := s.CloseLink(l2.ID, user); err != nil {
-		t.Fatal(err)
-	}
-	l3 := mustLink(t, s)
-	if _, _, err := s.SendDesign(v.ID, l3.ID, l3.Server, l3.Designer, l3.Implementer); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "accepted") || strings.Contains(err.Error(), "task cancel") {
-		t.Errorf("got %v", err)
-	}
-}
-
 // Processes that send one version race with processes that take it back: there is
 // never more than one task at a time, and each is cancelled once.
 func TestSendAgainstCancel(t *testing.T) {

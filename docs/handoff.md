@@ -247,7 +247,8 @@ task, whose ID both sides use.
   not attached; only their paths are stored and shown. The rules are a safety net
   and no guarantee: a password in a file with a harmless name is not found, so the
   preview has to be read: like `design show`, it prints the content of each attached
-  file. Names count in any letter case, without a backup ending
+  file. Each line of a file starts with `| `, and the lines around it carry the
+  version ID, which did not exist when the text was written. Names count in any letter case, without a backup ending
   (`~ .bak .old .orig .save .swp`), also with a dot in front (`.id_rsa`), and also
   for the target of a symbolic link.
   - Environment: `.env*`, `*.env`, `*.env.*` (also examples), `env`, `env.local`,

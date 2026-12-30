@@ -277,3 +277,35 @@ func TestEmptyArgumentIsRefused(t *testing.T) {
 		t.Error("something was stored")
 	}
 }
+
+func TestResendOverANewLink(t *testing.T) {
+	s, _ := newProject(t)
+	link := func() linkInfo { return must[linkReply](t, "link", "create", "design", "impl").Link }
+	l := link()
+	v := mustSave(t, designText)
+	must[versionReply](t, "design", "approve", v.ID)
+	var old, next taskReply
+	s.as("design", func() { old = must[taskReply](t, "design", "send", v.ID) })
+	must[linkReply](t, "link", "close", l.ID)
+	l2 := link()
+	s.as("design", func() { refuse(t, 6, "claude-dashboard handoff task cancel "+old.Task.ID, "design", "send", v.ID) })
+	must[taskReply](t, "task", "cancel", old.Task.ID)
+	s.as("design", func() { next = must[taskReply](t, "design", "send", v.ID) })
+	if !next.Created || next.Task.Link != l2.ID || l2.ID == l.ID || unread(t, l2.Implementer.Instance) != 1 {
+		t.Errorf("got %+v", next)
+	}
+
+	// An accepted task cannot be taken back, so that is not offered.
+	self, peer := handoff.Party{ID: l2.Implementer.Instance, Role: handoff.RoleImplementer}, handoff.Party{ID: l2.Designer.Instance, Role: handoff.RoleDesigner}
+	if _, err := projectStore(t).Append(handoff.Draft{Kind: "task.accept", Link: l2.ID, Task: next.Task.ID, State: handoff.StateAccepted, From: self, To: peer}, nil); err != nil {
+		t.Fatal(err)
+	}
+	must[linkReply](t, "link", "close", l2.ID)
+	link()
+	s.as("design", func() {
+		code, r := runJSON(t, "design", "send", v.ID)
+		if code != 6 || !strings.Contains(r.Error.Message, "accepted") || strings.Contains(r.Error.Message, "task cancel") {
+			t.Errorf("exit %d, %+v", code, r.Error)
+		}
+	})
+}

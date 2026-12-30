@@ -30,6 +30,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// pause is how long a helper waits before it asks again. The lock goes to whoever
+// asks at the right moment, so processes that ask without a break can keep it from
+// the others until they give up.
+const pause = 20 * time.Millisecond
+
 func helper(mode string, args []string) error {
 	s, err := Open(args[0], args[1])
 	if err != nil {
@@ -62,6 +67,8 @@ func helper(mode string, args []string) error {
 			}
 			if made {
 				count--
+			} else {
+				time.Sleep(pause)
 			}
 		}
 	case "cancel-tasks": // args: count; until there are that many tasks and all are cancelled
@@ -88,6 +95,7 @@ func helper(mode string, args []string) error {
 				}
 				cancelled++
 			}
+			time.Sleep(pause)
 		}
 	case "hang": // stop in the middle of a write
 		s.write = func(f *os.File, data []byte) error {
