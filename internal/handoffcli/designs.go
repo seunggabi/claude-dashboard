@@ -445,12 +445,9 @@ func runDesignSend(in invocation) (result, error) {
 }
 
 func runTaskCancel(in invocation) (result, error) {
-	args, _, err := options(in.args)
+	id, err := oneTask(in.args)
 	if err != nil {
 		return result{}, err
-	}
-	if len(args) != 1 {
-		return result{}, Invalid("name one task by its ID")
 	}
 	who, err := currentActor(in.ctx)
 	if err != nil {
@@ -464,7 +461,7 @@ func runTaskCancel(in invocation) (result, error) {
 	if !who.user {
 		by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner}
 	}
-	t, err := in.store.CancelSent(args[0], now.server, by)
+	t, err := in.store.CancelSent(id, now.server, by)
 	if err != nil {
 		return result{}, err
 	}

@@ -358,9 +358,12 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | Command | User | Implementer | Others |
   |---|---|---|---|
   | `task wait [--timeout <time>]` | no | of an open link | no |
+  | `task show <task>` | yes | yes | yes |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
+  `task show` prints the version that the task was sent with, its done conditions
+  and attachments. A newer version is only named: it is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

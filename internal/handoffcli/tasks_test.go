@@ -180,6 +180,61 @@ func TestWaitNamesDamagedTasks(t *testing.T) {
 	s.as("impl", func() { refuse(t, 3, "task "+task.ID+" is damaged", "task", "wait", "--timeout", "0s") })
 }
 
+type showReply struct {
+	Task    taskDetail            `json:"task"`
+	Version handoff.DesignVersion `json:"version"`
+	Newest  string                `json:"newest"`
+	Count   int                   `json:"condition_count"`
+}
+
+func TestShowTheVersionThatWasSent(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	if err := os.WriteFile("note.md", []byte("attached \x1b[1m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v1 := mustSave(t, designText, "--attach", "note.md")
+	must[versionReply](t, "design", "approve", v1.ID)
+	var task sentInfo
+	s.as("design", func() { task = must[taskReply](t, "design", "send", v1.ID).Task })
+	v2 := mustSave(t, strings.Replace(designText, "- B", "- C", 1), v1.ID)
+	must[versionReply](t, "design", "approve", v2.ID)
+	must[linkReply](t, "link", "close", l.ID) // history stays readable
+
+	size := logSize(t)
+	for _, session := range []string{"impl", "design", ""} {
+		s.as(session, func() {
+			got := must[showReply](t, "task", "show", task.ID)
+			if got.Version.ID != v1.ID || got.Version.Body != designText || got.Newest != v2.ID || got.Count != 2 || got.Version.Approval == nil ||
+				got.Version.Conditions[1].Text != "B" || got.Task.State != handoff.StateSent || len(got.Task.Events) != 1 {
+				t.Errorf("%q: got %+v", session, got)
+			}
+		})
+	}
+	text := plain(t, "task", "show", task.ID)
+	for _, want := range []string{"is sent, from design to impl", "Approved: by the user", "c2  B", "not part of this task: " + v2.ID, "attached \\x1b[1m"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "\x1b") {
+		t.Errorf("control characters: %q", text)
+	}
+	if n := logSize(t); n != size {
+		t.Errorf("reading wrote %d records", n-size)
+	}
+
+	refuse(t, 2, "one task", "task", "show")
+	refuse(t, 2, "ID", "task", "show", "../x")
+	unknown := handoff.NewID()
+	refuse(t, 5, unknown, "task", "show", unknown)
+	refuse(t, 5, v1.ID, "task", "show", v1.ID) // not a task
+	damage(t, v1.ID)
+	refuse(t, 7, v1.ID, "task", "show", task.ID)
+	damage(t, task.ID)
+	refuse(t, 7, task.ID, "task", "show", task.ID)
+}
+
 // damage overwrites the record with this ID.
 func damage(t *testing.T, id string) {
 	t.Helper()

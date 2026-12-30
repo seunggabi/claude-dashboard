@@ -219,3 +219,65 @@ func whyNone(st *handoff.State, who actor) string {
 	}
 	return b.String()
 }
+
+// taskDetail is a task with its history.
+type taskDetail struct {
+	sentInfo
+	Designer handoff.Party   `json:"designer"`
+	Damaged  bool            `json:"damaged"`
+	Events   []handoff.Event `json:"events"`
+}
+
+// oneTask reads the task ID that is the only argument of a command.
+func oneTask(args []string) (string, error) {
+	args, _, err := options(args)
+	if err != nil {
+		return "", err
+	}
+	if len(args) != 1 {
+		return "", Invalid("name one task by its ID")
+	}
+	return args[0], nil
+}
+
+func runTaskShow(in invocation) (result, error) {
+	id, err := oneTask(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	version, err := st.TaskVersion(id)
+	if err != nil {
+		return result{}, err
+	}
+	t, _ := st.Task(id)
+	p, err := st.PreviewDesign(version, t.Assignee)
+	if err != nil {
+		return result{}, fmt.Errorf("task %s: %w", id, err)
+	}
+	return result{
+		data: map[string]any{
+			"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, t.Events},
+			"version":         p.Version,
+			"newest":          p.Newest,
+			"condition_count": len(p.Version.Conditions),
+		},
+		text: func(w io.Writer) {
+			fmt.Fprintf(w, "Task %s is %s, from %s to %s over link %s\n", t.ID, t.State, cell(t.Designer.Name), cell(t.Assignee.Name), t.Link)
+			if t.Damaged {
+				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
+			}
+			writeVersionHead(w, p.Version)
+			if p.Newest != version {
+				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
+			}
+			writeBody(w, p.Version)
+			for _, a := range p.Version.Attachments {
+				fmt.Fprintf(w, "\nAttached file %s:\n%s\n", cell(a.Path), strings.TrimSuffix(Visible(a.Content), "\n"))
+			}
+		},
+	}, nil
+}
