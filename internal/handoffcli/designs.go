@@ -392,10 +392,7 @@ func runDesignPreview(in invocation) (result, error) {
 		return result{}, err
 	}
 	p.To.Name = now.name(p.To)
-	reason := l.Reason(now.server)
-	if reason == "" && now.gone(p.To) {
-		reason = "session " + p.To.Name + " has ended"
-	}
+	reason := now.blocked(l, p.To)
 	return result{
 		data: map[string]any{"preview": p, "link": l.ID, "blocked": reason, "condition_count": len(p.Version.Conditions)},
 		text: func(w io.Writer) {

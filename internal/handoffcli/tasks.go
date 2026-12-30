@@ -1,0 +1,221 @@
+package handoffcli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+const (
+	// defaultWait ends before the two minutes after which an agent's shell tool
+	// commonly kills a command.
+	defaultWait = 90 * time.Second
+	// waitStep is the time between two looks at the log.
+	waitStep = 500 * time.Millisecond
+)
+
+// valueOption takes one option with a value out of args. What is left is for
+// options.
+func valueOption(args []string, name string) (rest []string, value string, set bool, err error) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--":
+			return append(rest, args[i:]...), value, set, nil
+		case name:
+			if set {
+				return nil, "", false, Invalid("%s is given twice", name)
+			}
+			if i++; i == len(args) {
+				return nil, "", false, Invalid("%s needs a value", name)
+			}
+			value, set = args[i], true
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	return rest, value, set, nil
+}
+
+// waitingInfo is a task that the caller can accept. Blocked says why its answer
+// would not be delivered now, "" when it would.
+type waitingInfo struct {
+	sentInfo
+	Designer handoff.Party `json:"designer"`
+	Blocked  string        `json:"blocked"`
+}
+
+// blocked says why nothing can be sent to the peer over this link, or "".
+func (s scene) blocked(l handoff.Link, peer handoff.Party) string {
+	if why := l.Reason(s.server); why != "" {
+		return why
+	}
+	if s.gone(peer) {
+		return "session " + s.name(peer) + " has ended"
+	}
+	return ""
+}
+
+func runTaskWait(in invocation) (result, error) {
+	args, value, set, err := valueOption(in.args, "--timeout")
+	if err != nil {
+		return result{}, err
+	}
+	if args, _, err = options(args); err != nil {
+		return result{}, err
+	}
+	if len(args) > 0 {
+		return result{}, Invalid("unexpected argument %q", args[0])
+	}
+	timeout := defaultWait
+	if set {
+		if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 {
+			return result{}, Invalid("--timeout needs a time such as 90s or 10m, not %q", value)
+		}
+	}
+	who, err := currentActor(in.ctx)
+	if err != nil {
+		return result{}, err
+	}
+	if who.user {
+		return result{}, Refused("only an implementer session can wait for a task")
+	}
+	tasks, err := waitForTasks(in.ctx, in.store, who, timeout)
+	if err != nil {
+		return result{}, err
+	}
+	now, err := look(in.ctx)
+	if err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	list := make([]waitingInfo, len(tasks))
+	for i, t := range tasks {
+		l, err := st.Link(t.Link)
+		if err != nil {
+			return result{}, err
+		}
+		version, err := st.TaskVersion(t.ID)
+		if err != nil {
+			return result{}, err
+		}
+		list[i] = waitingInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, now.blocked(l, t.Designer)}
+	}
+	return result{
+		data: map[string]any{"tasks": list},
+		text: func(w io.Writer) {
+			for _, t := range list {
+				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: claude-dashboard handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
+				if t.Blocked != "" {
+					fmt.Fprintf(w, "  It cannot be answered now: %s\n", cell(t.Blocked))
+				}
+			}
+		},
+	}, nil
+}
+
+// waitForTasks returns as soon as a task waits for the session. It writes
+// nothing, so a task is returned again until it is accepted or rejected.
+//
+// It looks at the state and not at arrivals, so nothing can come unseen between
+// two looks. The whole log is only read again when something was added to it.
+func waitForTasks(ctx context.Context, store *handoff.Store, who actor, timeout time.Duration) ([]handoff.Task, error) {
+	type answer struct {
+		tasks []handoff.Task
+		err   error
+	}
+	done := make(chan answer, 1)
+	// Aside, since a look can itself wait for the lock of the mailbox.
+	go func() {
+		tasks, err := pollTasks(ctx, store, who, timeout)
+		done <- answer{tasks, err}
+	}()
+	select {
+	case a := <-done:
+		return a.tasks, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func pollTasks(ctx context.Context, store *handoff.Store, who actor, timeout time.Duration) ([]handoff.Task, error) {
+	deadline := time.Now().Add(timeout)
+	self := who.caller.Instance
+	var st *handoff.State
+	var seen uint64 // the highest sequence in st
+	for {
+		// It may be turned off meanwhile, and then nothing arrives any more.
+		if on, err := store.Enabled(); err != nil {
+			return nil, err
+		} else if !on {
+			return nil, handoff.ErrNotEnabled
+		}
+		news := st == nil
+		if !news {
+			page, err := store.List(handoff.Query{After: seen, Limit: 1})
+			if err != nil {
+				return nil, err
+			}
+			news = len(page.Records)+len(page.Damaged) > 0
+		}
+		if news {
+			var err error
+			if st, err = store.State(); err != nil {
+				return nil, err
+			}
+			for _, r := range st.Records {
+				seen = max(seen, r.Seq)
+			}
+			for _, d := range st.Damaged {
+				seen = max(seen, d.Seq)
+			}
+			if tasks := st.Waiting(self); len(tasks) > 0 {
+				return tasks, nil
+			}
+			if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
+				return nil, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, TimedOut("no task arrived within %s%s", timeout, whyNone(st, who))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(left, waitStep)):
+		}
+	}
+}
+
+// whyNone names what may keep tasks from the session: links that deliver nothing
+// and damaged tasks.
+func whyNone(st *handoff.State, who actor) string {
+	var b strings.Builder
+	mine := map[string]bool{}
+	for _, l := range st.Links() {
+		if l.Closed || l.Implementer.ID != who.caller.Instance {
+			continue
+		}
+		mine[l.ID] = true
+		// The session is alive, so the server is the one it was linked on.
+		if why := l.Reason(l.Server); why != "" {
+			fmt.Fprintf(&b, "; link %s delivers nothing: %s", l.ID, why)
+		}
+	}
+	damaged := map[string]bool{}
+	for _, d := range st.Damaged {
+		if d.Task != "" && mine[d.Link] && !damaged[d.Task] {
+			damaged[d.Task] = true
+			fmt.Fprintf(&b, "; task %s is damaged and cannot be used", d.Task)
+		}
+	}
+	return b.String()
+}

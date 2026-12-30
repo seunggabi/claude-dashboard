@@ -279,6 +279,14 @@ task, whose ID both sides use.
   user cancels it with a record of kind `task.cancel`, which has no receiver.
   What sent a task that is over is not among the unread records, so nothing is left
   in the inbox.
+- **Waiting:** an implementer session asks for the tasks that it can accept: those
+  that are `sent` to it, and interrupted ones that the user assigned to it since.
+  The wait looks at the state again and again, not at arrivals, so nothing is
+  missed between two looks. It writes nothing: a task is returned until it is
+  accepted or rejected. A task that came before a pause is returned too, with the
+  reason why no answer can be sent. The wait ends with exit code 3 when the time is
+  over (then it names links that deliver nothing and damaged tasks), 130 on Ctrl-C,
+  and 4 when handoff is turned off or the last open link of the session is closed.
 
 | State | Next, and who may do it |
 |---|---|
@@ -345,6 +353,14 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `approve` and `preview` print the number of done conditions
   (`condition_count`): compare it with the text, because a code block outside a list
   that is not closed can hide some.
+- **Tasks, for the implementer:**
+
+  | Command | User | Implementer | Others |
+  |---|---|---|---|
+  | `task wait [--timeout <time>]` | no | of an open link | no |
+
+  The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
+  seconds, which ends before the shell tool of an agent usually gives up.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.
