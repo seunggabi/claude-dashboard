@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,6 +168,32 @@ func TestValidateClaudeArgs_dangerousCharactersAreRejected(t *testing.T) {
 func TestValidateClaudeArgs_emptyStringPasses(t *testing.T) {
 	if err := validateClaudeArgs(""); err != nil {
 		t.Errorf("expected no error for empty string, got %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// ShellQuote
+// ---------------------------------------------------------------------------
+
+// Every word must come back from a shell unchanged, and run nothing.
+func TestShellQuote_roundTripsThroughShells(t *testing.T) {
+	words := []string{
+		"plain", "--cli", "", "fix the bug", "it's", `a\b`, `\'; echo hit; '`, `\`, "'",
+		"$(echo hit)", "`echo hit`", "$HOME", "a;b|c&d", "*", "~", "=ls", "#x", "two\nlines", `"q"`,
+	}
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = ShellQuote(w)
+	}
+	want := strings.Join(words, "\x01") + "\x01"
+	for _, shell := range []string{"sh", "bash", "zsh", "fish"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		out, err := exec.Command(shell, "-c", `printf '%s\001' `+strings.Join(quoted, " ")).Output()
+		if err != nil || string(out) != want {
+			t.Errorf("%s: got %q, %v; want %q", shell, out, err, want)
+		}
 	}
 }
 

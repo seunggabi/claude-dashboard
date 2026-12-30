@@ -949,9 +949,18 @@ func formatStatusSummary(sessions []session.Session) string {
 	return strings.Join(parts, " ") + " | "
 }
 
-// CreateSession creates a new session from CLI (non-TUI). An empty agent
-// means the configured one.
-func CreateSession(name, projectDir, agent, claudeArgs string) error {
+// NewOptions is what the "new" command was asked to do.
+type NewOptions struct {
+	Name  string
+	Path  string
+	Agent string   // "" means the configured one
+	Args  string   // agent arguments, put into the shell command as they are
+	Rest  []string // the words after "--", each passed on as one argument
+}
+
+// CreateSession creates a new session from CLI (non-TUI).
+func CreateSession(opts NewOptions) error {
+	name, agent := opts.Name, opts.Agent
 	asked := agent != ""
 	if !asked {
 		agent = config.Load().Agent
@@ -961,7 +970,7 @@ func CreateSession(name, projectDir, agent, claudeArgs string) error {
 		return fmt.Errorf("tmux is required: %w", err)
 	}
 	mgr := session.NewManager(client)
-	err = mgr.Create(context.Background(), name, projectDir, agent, claudeArgs)
+	err = mgr.Create(context.Background(), name, opts.Path, agent, opts.Args, opts.Rest...)
 	// --cli must not attach to a session that runs the other agent.
 	if asked && errors.Is(err, session.ErrSessionExists) {
 		sessions, _ := mgr.List(context.Background())

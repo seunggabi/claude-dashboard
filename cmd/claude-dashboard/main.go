@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,24 +82,24 @@ func main() {
 			}
 			os.Exit(0)
 		case "new":
-			name, path, agent, claudeArgs, err := parseNewArgs(os.Args[2:])
+			opts, err := parseNewArgs(os.Args[2:])
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
-			if path == "" {
-				path, _ = os.Getwd()
+			if opts.Path == "" {
+				opts.Path, _ = os.Getwd()
 			}
-			if name == "" {
+			if opts.Name == "" {
 				homeDir, _ := os.UserHomeDir()
-				name = defaultSessionName(path, homeDir)
+				opts.Name = defaultSessionName(opts.Path, homeDir)
 			}
-			sessionName := session.SessionPrefix + name
+			sessionName := session.SessionPrefix + opts.Name
 
-			err = app.CreateSession(name, path, agent, claudeArgs)
+			err = app.CreateSession(opts)
 			switch {
 			case err == nil:
-				fmt.Printf("Session '%s' created in %s\n", sessionName, path)
+				fmt.Printf("Session '%s' created in %s\n", sessionName, opts.Path)
 			case errors.Is(err, session.ErrSessionExists):
 				fmt.Printf("Attaching to existing session '%s'...\n", sessionName)
 			default:
@@ -161,36 +162,40 @@ func notifyCommand(goos, sessionName string) []string {
 }
 
 // parseNewArgs parses the arguments that follow "new". --path, --cli and --args
-// are consumed here; every other argument is forwarded to the agent.
+// are consumed here; every other argument is forwarded to the agent. "--" ends
+// the dashboard's own arguments: it is dropped and the rest is left untouched.
 //
 // The session name is the first argument, or the first one after --path and
 // --cli, so that an alias ending in "--cli codex" can be followed by a name.
 // In that second position an argument with whitespace is a prompt, not a name.
 // Once anything is forwarded, a bare word may be the value of a forwarded flag
 // ("-r ID"), so it is forwarded too.
-func parseNewArgs(args []string) (name, path, agent, claudeArgs string, err error) {
+func parseNewArgs(args []string) (opts app.NewOptions, err error) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, opts.Rest = args[:i], args[i+1:]
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		name = args[0]
+		opts.Name = args[0]
 		args = args[1:]
 	}
 
 	var forwarded []string
 	for i := 0; i < len(args); i++ {
 		if v, ok := strings.CutPrefix(args[i], "--cli="); ok {
-			agent = v
+			opts.Agent = v
 			continue
 		}
 		switch args[i] {
 		case "--path":
 			if i+1 < len(args) {
-				path = args[i+1]
+				opts.Path = args[i+1]
 				i++
 			}
 		case "--cli":
 			if i+1 >= len(args) {
-				return "", "", "", "", errors.New("--cli needs a value: claude or codex")
+				return opts, errors.New("--cli needs a value: claude or codex")
 			}
-			agent = args[i+1]
+			opts.Agent = args[i+1]
 			i++
 		case "--args":
 			if i+1 < len(args) {
@@ -198,14 +203,15 @@ func parseNewArgs(args []string) (name, path, agent, claudeArgs string, err erro
 				i++
 			}
 		default:
-			if name == "" && len(forwarded) == 0 && !strings.HasPrefix(args[i], "-") && !strings.ContainsAny(args[i], " \t\r\n") {
-				name = args[i]
+			if opts.Name == "" && len(forwarded) == 0 && !strings.HasPrefix(args[i], "-") && !strings.ContainsAny(args[i], " \t\r\n") {
+				opts.Name = args[i]
 				continue
 			}
 			forwarded = append(forwarded, args[i])
 		}
 	}
-	return name, path, agent, strings.Join(forwarded, " "), nil
+	opts.Args = strings.Join(forwarded, " ")
+	return opts, nil
 }
 
 // invalidNameChars matches characters that are not allowed in a session name.
@@ -298,6 +304,7 @@ New Session Options:
   --path <dir>         Working directory (default: current dir)
   --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
   --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
+  -- <words>           Pass every word after -- to the agent unchanged
   NAME goes first or right after --path/--cli, before any agent option.
 
 Keybindings:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,6 +44,19 @@ func validateClaudeArgs(args string) error {
 	return nil
 }
 
+// plainShellWord matches a word every shell reads as it is.
+var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./,:@%+-]+$`)
+
+// ShellQuote returns word quoted so that a shell reads it as one argument.
+// A backslash stays outside the quotes, because fish, unlike sh, treats it as
+// special inside them.
+func ShellQuote(word string) string {
+	if plainShellWord.MatchString(word) {
+		return word
+	}
+	return "'" + strings.NewReplacer(`'`, `'\''`, `\`, `'\\'`).Replace(word) + "'"
+}
+
 // ErrSessionExists is returned by Create when the session name is already taken.
 var ErrSessionExists = errors.New("session already exists")
 
@@ -66,8 +80,9 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 }
 
 // Create creates a new session running agent ("" is the default agent) with
-// optional arguments for it.
-func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string) error {
+// optional arguments for it. claudeArgs goes into the shell command as it is;
+// each word of rest reaches the agent as one argument.
+func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string, rest ...string) error {
 	if agent == "" {
 		agent = tmux.AgentNames[0]
 	}
@@ -105,6 +120,9 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 	command := agent
 	if claudeArgs != "" {
 		command = agent + " " + claudeArgs
+	}
+	for _, word := range rest {
+		command += " " + ShellQuote(word)
 	}
 
 	err := m.client.NewSession(ctx, sessionName, projectDir, command)
