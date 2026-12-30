@@ -206,10 +206,14 @@ func (s *sandbox) waitForAgents(want ...string) {
 func TestNew_claudeAndCodexSideBySide(t *testing.T) {
 	s := newSandbox(t)
 
-	out := s.run("new", "--name", "app")
+	out := s.run("new")
 	s.waitForAgents("claude []")
-	if got := s.sessions(); len(got) != 1 || got["cd-app"] == "" {
-		t.Fatalf("after claude: %v\n%s", got, out)
+	unnamed := ""
+	for name := range s.sessions() {
+		unnamed = name
+	}
+	if !strings.HasSuffix(unnamed, "-app") {
+		t.Fatalf("after claude: session %q\n%s", unnamed, out)
 	}
 	// k22 first, so that k2 is a prefix of a running session.
 	s.run("new", "--cli", "codex", "k22")
@@ -219,8 +223,8 @@ func TestNew_claudeAndCodexSideBySide(t *testing.T) {
 	s.waitForAgents(log...)
 
 	before := s.sessions()
-	if len(before) != 3 || before["cd-app"] == "" || before["cd-k2"] == "" || before["cd-k22"] == "" {
-		t.Fatalf("sessions = %v, want cd-app, cd-k2 and cd-k22", before)
+	if len(before) != 3 || before[unnamed] == "" || before["cd-k2"] == "" || before["cd-k22"] == "" {
+		t.Fatalf("sessions = %v, want %s, cd-k2 and cd-k22", before, unnamed)
 	}
 
 	// The same commands again come back, the other CLI is refused, a dry run

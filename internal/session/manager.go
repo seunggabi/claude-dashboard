@@ -95,15 +95,15 @@ func (m *Manager) ListTmux(ctx context.Context) ([]Session, error) {
 // command of the new session. claudeArgs goes into the command as it is; each
 // word of rest reaches the agent as one argument.
 func Prepare(name, projectDir, agent, claudeArgs string, rest ...string) (dir, command string, err error) {
-	if err := tmux.ValidateSessionName(SessionPrefix + name); err != nil {
-		return "", "", err
-	}
 	if agent == "" {
 		agent = tmux.AgentNames[0]
 	}
 	// The agent becomes a shell command: accept known names only.
 	if !slices.Contains(tmux.AgentNames, agent) {
 		return "", "", fmt.Errorf("unknown agent %q (want one of: %s)", agent, strings.Join(tmux.AgentNames, ", "))
+	}
+	if err := tmux.ValidateSessionName(SessionPrefix + name); err != nil {
+		return "", "", err
 	}
 	if claudeArgs != "" {
 		if err := validateClaudeArgs(claudeArgs); err != nil {
