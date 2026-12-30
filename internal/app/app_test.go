@@ -155,7 +155,7 @@ func TestPlanSession_namedSession(t *testing.T) {
 	for _, tt := range tests {
 		got, err := planSession(NewOptions{Name: tt.name, Agent: tt.flag}, "claude", list)
 		if tt.conflict {
-			if err == nil || !strings.Contains(err.Error(), "already runs claude") {
+			if err == nil || !strings.Contains(err.Error(), "cd-k2 runs claude") {
 				t.Errorf("%s --cli %q: got %+v, %v; want a conflict", tt.name, tt.flag, got, err)
 			}
 			continue
@@ -187,6 +187,29 @@ func TestPlanSession_unnamed(t *testing.T) {
 		got, err := planSession(NewOptions{DefaultName: "app", Agent: tt.flag}, tt.configured, lister(tt.list...))
 		if (err != nil) != tt.conflict || !tt.conflict && got != tt.want {
 			t.Errorf("%s: got %+v, %v; want %+v, conflict %v", tt.desc, got, err, tt.want, tt.conflict)
+		}
+	}
+}
+
+func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
+	tests := []struct {
+		opts NewOptions
+		list []string
+		want string
+	}{
+		{NewOptions{Name: "k2", Agent: "codex"}, []string{"cd-k2", "claude"},
+			"claude-dashboard new --name=k2-codex --cli codex"},
+		{NewOptions{Name: "k2", Agent: "codex", Path: "/tmp/it's here"}, []string{"cd-k2", "claude", "cd-k2-codex", "codex", "cd-k2-codex-2", "claude"},
+			`claude-dashboard new --name=k2-codex-3 --cli codex --path '/tmp/it'\''s here'`},
+		{NewOptions{DefaultName: "-tmp-x", Agent: "codex"}, []string{"cd--tmp-x-codex", "claude"},
+			"claude-dashboard new --name=-tmp-x-codex-2 --cli codex"},
+		{NewOptions{Name: "k2", Agent: "claude", Path: "."}, []string{"cd-k2", "codex"},
+			"claude-dashboard new --name=k2-claude --cli claude --path ."},
+	}
+	for _, tt := range tests {
+		_, err := planSession(tt.opts, "claude", lister(tt.list...))
+		if err == nil || !strings.HasSuffix(err.Error(), "\n  "+tt.want) {
+			t.Errorf("%+v: got %v, want the command %s", tt.opts, err, tt.want)
 		}
 	}
 }

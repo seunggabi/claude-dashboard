@@ -953,7 +953,7 @@ func formatStatusSummary(sessions []session.Session) string {
 type NewOptions struct {
 	Name        string // "" means a name derived from DefaultName
 	DefaultName string
-	Path        string
+	Path        string // as typed, "" means the current directory
 	Agent       string   // "" means the configured one
 	Args        string   // agent arguments, put into the shell command as they are
 	Rest        []string // the words after "--", each passed on as one argument
@@ -1001,11 +1001,27 @@ func planSession(opts NewOptions, agent string, list func(context.Context) ([]se
 		// --cli must not attach to a session that runs the other agent, nor
 		// may a suffixed name, which another directory can own.
 		if (opts.Agent != "" || suffixed) && other != agent {
-			return plan, fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", plan.SessionName(), other, agent)
+			command := "claude-dashboard new --name=" + freeName(name, agent, running) + " --cli " + agent
+			if opts.Path != "" {
+				command += " --path " + session.ShellQuote(opts.Path)
+			}
+			return plan, fmt.Errorf("%w: %s runs %s; to start %s under a free name:\n  %s",
+				session.ErrSessionExists, plan.SessionName(), other, agent, command)
 		}
 		plan.Agent, plan.Exists = other, true
 	}
 	return plan, nil
+}
+
+// freeName returns a name for an agent's session that no running session has:
+// k2-codex, then k2-codex-2 and so on.
+func freeName(name, agent string, running map[string]string) string {
+	base := strings.TrimSuffix(name, "-"+agent) + "-" + agent
+	free := base
+	for i := 2; running[session.SessionPrefix+free] != ""; i++ {
+		free = fmt.Sprintf("%s-%d", base, i)
+	}
+	return free
 }
 
 // SessionName is the tmux session name.

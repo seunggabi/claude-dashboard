@@ -273,7 +273,7 @@ alias cxn='claude-dashboard new --cli codex'
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
 - A tmux session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in any of its panes. A `codex` binary under another name is not recognised.
-- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and asks for a name: `claude-dashboard new NAME --cli codex`.
+- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and prints a command with a free name to copy, such as `claude-dashboard new --name=k2-codex --cli codex`.
 
 ### Exact status with Claude Code hooks
 

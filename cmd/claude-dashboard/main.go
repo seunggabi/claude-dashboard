@@ -87,11 +87,12 @@ func main() {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
-			if opts.Path == "" {
-				opts.Path, _ = os.Getwd()
+			path := opts.Path
+			if path == "" {
+				path, _ = os.Getwd()
 			}
 			homeDir, _ := os.UserHomeDir()
-			opts.DefaultName = defaultSessionName(opts.Path, homeDir)
+			opts.DefaultName = defaultSessionName(path, homeDir)
 
 			plan, err := app.CreateSession(opts)
 			switch {
@@ -101,7 +102,7 @@ func main() {
 			case plan.Exists:
 				fmt.Printf("Attaching to existing session '%s'...\n", plan.SessionName())
 			default:
-				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), opts.Path)
+				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), path)
 			}
 
 			if err := app.ExecAttach(plan.SessionName()); err != nil {
