@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -77,16 +78,42 @@ type DesignVersion struct {
 	Body        string       `json:"body"` // the exact text
 
 	lastID int
+	seq    uint64
+}
+
+// UnusableVersion is a version whose record is there but cannot be used: its
+// text does not say what it said when it was saved, or its data is not valid.
+// It keeps its number, and nothing can follow it.
+type UnusableVersion struct {
+	ID      string `json:"id"`
+	Version int    `json:"version,omitempty"` // 0 if it is not known
+
+	seq uint64
 }
 
 // Design is a design with its readable versions, oldest first.
 type Design struct {
 	ID       string          `json:"id"`
-	Versions []DesignVersion `json:"versions"`
+	Versions []DesignVersion `json:"versions"` // empty if none can be used
+
+	Unusable []UnusableVersion `json:"unusable,omitempty"`
 }
 
-// Newest returns the last version.
-func (d Design) Newest() DesignVersion { return d.Versions[len(d.Versions)-1] }
+// Newest returns the last version that can be used, or an empty one.
+func (d Design) Newest() DesignVersion {
+	if len(d.Versions) == 0 {
+		return DesignVersion{}
+	}
+	return d.Versions[len(d.Versions)-1]
+}
+
+// unusableAfter returns the last unusable version, if it is newer than Newest.
+func (d Design) unusableAfter() (UnusableVersion, bool) {
+	if n := len(d.Unusable); n > 0 && d.Unusable[n-1].seq > d.Newest().seq {
+		return d.Unusable[n-1], true
+	}
+	return UnusableVersion{}, false
+}
 
 // mayDesign reports whether p may write and approve designs: a designer session,
 // or the user outside an agent's pane.
@@ -109,7 +136,7 @@ func readDesignRecord(r Record) (DesignVersion, bool) {
 		ID: r.ID, Design: data.Design, Version: data.Version, Previous: r.ReplyTo, Time: r.Time, Author: r.From,
 		Title: text.title, Goal: text.goal, OutOfScope: text.outOfScope, Paths: text.paths, Commands: text.commands,
 		Git: data.Git, Attachments: data.Attachments, Excluded: data.Excluded, Body: r.Body,
-		lastID: data.LastID,
+		lastID: data.LastID, seq: r.Seq,
 	}
 	if v.Design == "" {
 		v.Design = r.ID
@@ -120,24 +147,40 @@ func readDesignRecord(r Record) (DesignVersion, bool) {
 	return v, true
 }
 
-// Designs returns all designs, oldest first. Versions that cannot be read are
-// left out.
+// Designs returns all designs, oldest first. Records that are damaged as a whole
+// are only in State.Damaged.
 func (s *State) Designs() []Design {
 	var out []Design
 	design := map[string]int{}     // by design ID
+	belongs := map[string]int{}    // by version ID, unusable ones too
 	version := map[string][2]int{} // by version ID
 	for _, r := range s.Records {
 		switch r.Kind {
 		case KindDesign:
-			v, ok := readDesignRecord(r)
-			if !ok {
-				continue
+			if !mayDesign(r.From) {
+				continue // SaveDesign never writes this
+			}
+			v, usable := readDesignRecord(r)
+			if !usable {
+				v = DesignVersion{ID: r.ID, Design: r.ID}
+				var data designData
+				if json.Unmarshal(r.Data, &data) == nil {
+					v.Version, v.Design = data.Version, cmp.Or(data.Design, r.ID)
+				}
+				if i, ok := belongs[r.ReplyTo]; ok {
+					v.Design = out[i].ID
+				}
 			}
 			i, ok := design[v.Design]
 			if !ok {
 				i = len(out)
 				design[v.Design] = i
 				out = append(out, Design{ID: v.Design})
+			}
+			belongs[v.ID] = i
+			if !usable {
+				out[i].Unusable = append(out[i].Unusable, UnusableVersion{v.ID, v.Version, r.Seq})
+				continue
 			}
 			version[v.ID] = [2]int{i, len(out[i].Versions)}
 			out[i].Versions = append(out[i].Versions, v)
@@ -159,7 +202,8 @@ func (s *State) Designs() []Design {
 // name any of them.
 func (s *State) Design(id string) (Design, error) {
 	for _, d := range s.Designs() {
-		if d.ID == id || slices.ContainsFunc(d.Versions, func(v DesignVersion) bool { return v.ID == id }) {
+		if d.ID == id || slices.ContainsFunc(d.Versions, func(v DesignVersion) bool { return v.ID == id }) ||
+			slices.ContainsFunc(d.Unusable, func(v UnusableVersion) bool { return v.ID == id }) {
 			return d, nil
 		}
 	}
@@ -184,7 +228,7 @@ func (s *State) DesignVersion(id string) (DesignVersion, error) {
 			return v, nil
 		}
 	}
-	return DesignVersion{}, fmt.Errorf("%w: %s", ErrDamaged, id) // the first version
+	return DesignVersion{}, fmt.Errorf("%w: design version %s cannot be used", ErrDamaged, id)
 }
 
 // ApprovedDesign returns the version if it may be sent: it must be approved
@@ -198,11 +242,14 @@ func (s *State) ApprovedDesign(id string) (DesignVersion, error) {
 	return v, err
 }
 
-// mustBeNewest refuses to build on a version that has a newer one.
+// mustBeNewest refuses to build on a version that has a newer one, usable or not.
 func (s *State) mustBeNewest(id string) (Design, error) {
 	d, err := s.Design(id)
 	if err != nil {
 		return d, err
+	}
+	if bad, ok := d.unusableAfter(); ok {
+		return d, fmt.Errorf("%w: the newest version of the design, %s, cannot be used; save the text as a new design", ErrDamaged, bad.ID)
 	}
 	if n := d.Newest(); n.ID != id {
 		return d, fmt.Errorf("%w: %s is not the newest version of the design, %s is", ErrConflict, id, n.ID)
@@ -214,20 +261,30 @@ func (s *State) mustBeNewest(id string) (Design, error) {
 // have been given already: id is not the newest version, or a damaged record
 // behind it could be a newer one. The name of a damaged record tells only that
 // it has neither link nor task, like every design record, so it counts for each
-// design it could belong to. A damaged record before id does no harm, since the
+// design it could belong to. So does a renamed record, which still starts with
+// its sequence; any other file is no record. A damaged record before id does no harm, since the
 // newest version carries the numbers on.
 func (s *State) mayFollow(id string) (Design, error) {
 	d, err := s.mustBeNewest(id)
 	if err != nil {
 		return d, err
 	}
-	newest, _ := s.Record(id)
 	for _, bad := range s.Damaged {
-		if bad.Link == "" && bad.Task == "" && (bad.Seq == 0 || bad.Seq > newest.Seq) {
+		if bad.Link == "" && bad.Task == "" && leadingSeq(bad.File) > d.Newest().seq {
 			return d, fmt.Errorf("%w: %s may be a newer version of this design; save the text as a new design", ErrDamaged, cmp.Or(bad.ID, bad.File))
 		}
 	}
 	return d, nil
+}
+
+// leadingSeq returns the sequence that a file name in the log starts with, or 0.
+func leadingSeq(file string) uint64 {
+	digits, _, ok := strings.Cut(file, "-")
+	if !ok || len(digits) != 12 {
+		return 0
+	}
+	seq, _ := strconv.ParseUint(digits, 10, 64) // 0 for anything but digits
+	return seq
 }
 
 // conditionIDs gives each condition the ID its text has in an earlier version,
@@ -409,7 +466,7 @@ func (s *Store) ApproveDesign(version string, by Party, told bool) (Approval, er
 type DesignPreview struct {
 	To      Party         `json:"to"`
 	Version DesignVersion `json:"version"` // with the body and the approval, if any
-	Newest  string        `json:"newest"`  // another ID than the version's when there is a newer one
+	Newest  string        `json:"newest"`  // another ID than the version's when there is a newer one, usable or not
 }
 
 // PreviewDesign shows what sending a version to an implementer would deliver. It
@@ -426,5 +483,9 @@ func (s *State) PreviewDesign(version string, to Party) (DesignPreview, error) {
 	if err != nil {
 		return DesignPreview{}, err
 	}
-	return DesignPreview{To: to, Version: v, Newest: d.Newest().ID}, nil
+	newest := d.Newest().ID
+	if bad, ok := d.unusableAfter(); ok {
+		newest = bad.ID
+	}
+	return DesignPreview{To: to, Version: v, Newest: newest}, nil
 }

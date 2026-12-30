@@ -135,16 +135,19 @@ task, whose ID both sides use.
   quoting the text. The text is stored byte for byte; it must be UTF-8. What it
   says is read from it again when needed, and a digest of the conditions and paths
   is stored: if a later program reads others from the same text, the version
-  counts as damaged. The commands are shown, never run.
+  cannot be used. It is listed with its design, keeps its number, and while it is
+  the newest one nothing can follow it and no older version can be approved. The
+  commands are shown, never run. Comments are left out wherever they stand, except
+  in code; one that is not closed is reported, like a code block.
 - **Version:** a record of kind `design`, with the version before it in `reply_to`.
   The ID of a design is that of its first version; where one version is meant, an
   ID means exactly that version. A new version must follow the newest one,
   otherwise it is a conflict. Its number and condition IDs are never given twice:
-  after a damaged record that may be a newer version (it has no link and no task,
-  and is newer than the last readable version) a new version is refused, with the
-  ID of that record. The text can be saved as a new design.
+  after a damaged record that may be a newer version (its name starts with a higher
+  sequence than the last readable version has, and it has no link and no task) a
+  new version is refused, with the ID or file name of that record. The text can be saved as a new design.
 - **Done conditions** are the top-level list items, at most 200, each one only
-  once. They get the IDs `c1`, `c2`, ... in the data of the version, not in the
+  once. A heading or a rule such as `* * *` ends an item. They get the IDs `c1`, `c2`, ... in the data of the version, not in the
   text. A condition with the same text as in any earlier version, white space
   aside, keeps that ID. A reworded one gets a new ID, because the proof of the old
   one may not hold for it.
@@ -165,10 +168,28 @@ task, whose ID both sides use.
   draft exists, and never covers that draft.
 - **Attachments** are UTF-8 text files of the checkout, stored with the version;
   together they have room for 240 KiB as JSON. One that does not fit is reported
-  by name with the other problems. Private keys, environment
-  files (also examples) and files with credentials are never attached: they are
-  known by name in any letter case, also behind a symbolic link, and private keys
-  by content as well. Only their paths are stored and shown.
+  by name with the other problems. Files that match a rule below are
+  not attached; only their paths are stored and shown. The rules are a safety net
+  and no guarantee: a password in a file with a harmless name is not found, so the
+  preview has to be read. Names count in any letter case, without a backup ending
+  (`~ .bak .old .orig .save .swp`), and also for the target of a symbolic link.
+  - Environment: `.env*`, `*.env`, `*.env.*` (also examples), `env`, `env.local`,
+    `env.*.local`, `env.dev*`, `env.prod*`, `env.stag*`, `env.test`.
+  - Keys: `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` (not `id_*.pub`),
+    `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`,
+    `*.kdbx`.
+  - Logins: `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`,
+    `.git-credentials`, `.pgpass`, `pgpass.conf`, `.my.cnf`, `.mylogin.cnf`,
+    `.htpasswd`, `.vault-token`, `.dockercfg`, `.dockerconfigjson`, `.s3cfg`,
+    `.boto`, `kubeconfig*`, `*.kubeconfig`, `.docker/config.json`,
+    `.config/gh/hosts.yml`.
+  - Terraform: `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.*`,
+    `.terraformrc`, `terraform.rc`.
+  - Everything below `.ssh`, `.gnupg`, `.aws`, `.kube` and `.azure`.
+  - A name with "credential" or "secret" in it and no ending or one of `.json .yml
+    .yaml .toml .ini .cfg .conf .properties .xml .csv .txt`.
+  - Content: the first line of a private key (PEM, OpenSSH, PGP, SSH2, PuTTY), or
+    `"type": "service_account"`. Files above 1 MiB are refused unread.
 
 | State | Next, and who may do it |
 |---|---|

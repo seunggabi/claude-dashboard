@@ -150,6 +150,89 @@ func TestNumbersOfADamagedVersionAreNotUsedAgain(t *testing.T) {
 	}
 }
 
+func TestUnusableVersionKeepsItsNumber(t *testing.T) {
+	s, dir := designStore(t)
+	in := DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"A"})}
+	v1 := mustSave(t, s, in)
+	in.Previous = v1.ID
+	v2 := mustSave(t, s, in)
+	in.Previous = v2.ID
+	v3 := mustSave(t, s, in)
+	r, _ := mustState(t, s).Record(v3.ID)
+	other := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: in.Body})
+
+	for name, data := range map[string]string{
+		"other digest": strings.Replace(string(r.Data), `"digest":"`, `"digest":"0`, 1),
+		"other data":   `{"version":"x"}`,
+	} {
+		d := r.Draft
+		d.Data = []byte(data)
+		d.ReplyTo = mustState(t, s).mustNewest(t, v1.ID)
+		bad := mustAppend(t, s, d)
+		st := mustState(t, s)
+		got, err := st.Design(bad.ID)
+		if err != nil || got.ID != v1.ID || len(got.Versions) != 3 || got.Unusable[len(got.Unusable)-1].ID != bad.ID {
+			t.Fatalf("%s: got %+v, %v", name, got, err)
+		}
+		if _, err := st.DesignVersion(bad.ID); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), bad.ID) {
+			t.Errorf("%s: read: %v", name, err)
+		}
+		in.Previous = v3.ID
+		if _, err := s.SaveDesign(in); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), bad.ID) {
+			t.Errorf("%s: a new version: %v", name, err)
+		}
+		if _, err := s.ApproveDesign(v3.ID, user, false); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), bad.ID) {
+			t.Errorf("%s: approval of the version before: %v", name, err)
+		}
+		if p, err := st.PreviewDesign(v3.ID, implementer); err != nil || p.Newest != bad.ID {
+			t.Errorf("%s: preview: newest %s, %v", name, p.Newest, err)
+		}
+	}
+
+	// Another design is not affected, and one with no usable version is listed.
+	in.Previous = other.ID
+	mustSave(t, s, in)
+	lone := r.Draft
+	lone.ReplyTo, lone.Data = "", []byte(`{}`)
+	id := mustAppend(t, s, lone).ID
+	d, err := mustState(t, s).Design(id)
+	if err != nil || len(d.Versions) != 0 || d.Newest().ID != "" || len(d.Unusable) != 1 {
+		t.Errorf("got %+v, %v", d, err)
+	}
+	in.Previous = id
+	if _, err := s.SaveDesign(in); !errors.Is(err, ErrDamaged) {
+		t.Errorf("a version after an unusable one: %v", err)
+	}
+}
+
+// mustNewest returns the ID of the newest version that can be used.
+func (s *State) mustNewest(t *testing.T, id string) string {
+	t.Helper()
+	d, err := s.Design(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.Newest().ID
+}
+
+func TestOnlyRecordsStopANewVersion(t *testing.T) {
+	s, dir := designStore(t)
+	in := DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"A"})}
+	in.Previous = mustSave(t, s, in).ID
+	for _, name := range []string{"notes.txt", "20261231-notes.txt", "0000000000x9-a", "000000000099"} {
+		write(t, "x", s.path("log"), name)
+	}
+	in.Previous = mustSave(t, s, in).ID
+	v3 := mustSave(t, s, in)
+	path := logFile(t, s, v3.ID)
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveDesign(in); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), v3.ID) {
+		t.Errorf("after a renamed record: %v", err)
+	}
+}
+
 func TestTextThatReadsDifferentlyIsNotUsed(t *testing.T) {
 	s, dir := designStore(t)
 	v := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"A"})})
