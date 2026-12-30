@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
@@ -22,11 +23,14 @@ const fakeAgent = `package main
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"time"
 )
 
 func main() {
 	if len(os.Args) == 1 {
+		// Tells the test that this process has replaced the shell that started it.
+		_ = os.WriteFile(os.Getenv("HOME")+"/ready."+strconv.Itoa(os.Getpid()), nil, 0o600)
 		time.Sleep(10 * time.Minute)
 	}
 	cmd := exec.Command(os.Args[1], os.Args[2:]...)
@@ -121,9 +125,22 @@ func newServer(t *testing.T) *testServer {
 
 func (s *testServer) tmux(args ...string) string {
 	s.t.Helper()
+	ready := func() int {
+		files, _ := filepath.Glob(os.Getenv("HOME") + "/ready.*")
+		return len(files)
+	}
+	before := ready()
 	out, err := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null"}, args...)...).CombinedOutput()
 	if err != nil {
 		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
+	}
+	// An agent is only seen once it runs under its own name.
+	if strings.HasPrefix(args[len(args)-1], s.agents) {
+		for deadline := time.Now().Add(10 * time.Second); ready() == before; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				s.t.Fatalf("tmux %v: the agent did not start", args)
+			}
+		}
 	}
 	return strings.TrimSuffix(string(out), "\n")
 }

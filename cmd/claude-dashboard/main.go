@@ -154,7 +154,7 @@ func runHook(state string) {
 
 	if state == "waiting" && config.Load().Notify {
 		out, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
-		name := strings.TrimSpace(string(out))
+		name := strings.TrimSuffix(string(out), "\n")
 		if cmd := notifyCommand(runtime.GOOS, name); cmd != nil && name != "" {
 			// Not waited for: the hook must return at once.
 			_ = exec.Command(cmd[0], cmd[1:]...).Start()
