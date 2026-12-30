@@ -1,0 +1,96 @@
+package handoff
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"unicode/utf16"
+)
+
+func TestSecretNames(t *testing.T) {
+	for _, name := range []string{
+		".env", ".ENV", "app/.env.local", ".env.example", ".envrc", ".env~", "prod.env", "prod.env.bak", "id_rsa", "ID_RSA.bak", "k/id_ed25519",
+		"id_ed25519_sk", "server.KEY", "cert.pem", "a.p12", "a.pfx", "a.p8", "a.ppk", "a.jks", ".npmrc", ".netrc", ".SSH/config", ".aws/credentials",
+	} {
+		if !secretName(name) {
+			t.Errorf("%s may be attached", name)
+		}
+	}
+	for _, name := range []string{"env.go", "environment.md", "docs/env/a.md", "id_rsa.pub", "key.go", "keys.md", "pem.txt"} {
+		if secretName(name) {
+			t.Errorf("%s is excluded", name)
+		}
+	}
+}
+
+func TestSecretFilesAreNotAttached(t *testing.T) {
+	s, dir := designStore(t)
+	begin := "-----BEGIN "
+	write(t, "내용\r\n", dir, "docs", "note.md")
+	write(t, "TOKEN=hunter2\n", dir, ".Env.Local")
+	write(t, "hunter2\n", dir, "id_rsa")
+	write(t, "a\n"+strings.Repeat("x\n", 40000)+begin+"RSA PRIVATE KEY-----\nhunter2\n", dir, "notes.txt")
+	write(t, begin+"openssh private key-----\nhunter2\n", dir, "lower.txt")
+	write(t, begin+"PGP PRIVATE KEY BLOCK-----\nhunter2\n", dir, "pgp.asc")
+	write(t, "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nhunter2\n", dir, "ssh2")
+	write(t, "PuTTY-User-Key-File-3: ssh-ed25519\nhunter2\n", dir, "putty.txt")
+	write(t, begin+"PUBLIC KEY-----\nabc\n", dir, "public.txt")
+	wide := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(begin + "PRIVATE KEY-----\nhunter2\n")) {
+		wide = append(wide, byte(u), byte(u>>8))
+	}
+	write(t, string(wide), dir, "wide.txt")
+	if err := os.Symlink(".Env.Local", filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	secrets := []string{".Env.Local", "id_rsa", "notes.txt", "lower.txt", "pgp.asc", "ssh2", "putty.txt", "wide.txt", "link.txt", "gone/.env"}
+	v, err := s.SaveDesign(DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"c"}),
+		Attach: append([]string{"docs/note.md", "./docs//note.md", "public.txt", "./id_rsa"}, secrets...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Attachment{{"docs/note.md", "내용\r\n"}, {"public.txt", begin + "PUBLIC KEY-----\nabc\n"}}; !reflect.DeepEqual(v.Attachments, want) {
+		t.Errorf("attached %+v", v.Attachments)
+	}
+	want := append([]string{"id_rsa", ".Env.Local"}, secrets[2:]...)
+	if !reflect.DeepEqual(v.Excluded, want) {
+		t.Errorf("excluded %q, want %q", v.Excluded, want)
+	}
+	data, err := os.ReadFile(logFile(t, s, v.ID))
+	if err != nil || strings.Contains(string(data), "hunter2") {
+		t.Errorf("a secret is in the record (%v)", err)
+	}
+}
+
+func TestAttachmentsThatCannotBeRead(t *testing.T) {
+	s, dir := designStore(t)
+	out := t.TempDir()
+	write(t, "x", out, "x.txt")
+	if err := os.Symlink(filepath.Join(out, "x.txt"), filepath.Join(dir, "out.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(t, "\xff\x00", dir, "binary")
+	write(t, strings.Repeat("x", 1<<20+1), dir, "huge")
+	mkdir(t, dir, "folder")
+	names := []string{"out.txt", "fifo", "binary", "huge", "folder", "gone.txt", "../x", "/etc/hosts", ".git/config", "."}
+	in := DesignInput{From: designer, Dir: dir, Body: "", Attach: names}
+	_, err := s.SaveDesign(in)
+	p := problemsOf(t, err)
+	if len(p) != len(designSections)+len(names) {
+		t.Errorf("got %v", err)
+	}
+	for _, name := range names {
+		if !strings.Contains(err.Error(), `attachment "`+name+`"`) {
+			t.Errorf("%s is not reported", name)
+		}
+	}
+	if n := len(mustState(t, s).Records); n != 0 {
+		t.Errorf("%d records", n)
+	}
+}

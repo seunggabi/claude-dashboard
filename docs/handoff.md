@@ -112,6 +112,47 @@ A design has immutable versions. Approval names one version; an edited draft is
 a new, unapproved version. Sending an approved version over a link creates a
 task, whose ID both sides use.
 
+- **Text:** Markdown with five `##` sections: "Goal", "Out of scope", "Files to
+  change", "Done conditions", "Verification commands". All are needed and none may
+  be empty ("None" is an answer). Other headings are allowed. Headings in code
+  blocks and comments do not count, nor do comments count as content. Everything
+  that is missing or wrong is reported at once, by line and section, without
+  quoting the text. The text is stored byte for byte; it must be UTF-8. What it
+  says is read from it again when needed, and a digest of the conditions and paths
+  is stored: if a later program reads others from the same text, the version
+  counts as damaged. The commands are shown, never run.
+- **Version:** a record of kind `design`, with the version before it in `reply_to`.
+  The ID of a design is that of its first version; where one version is meant, an
+  ID means exactly that version. A new version must follow the newest one,
+  otherwise it is a conflict. If the newest version is damaged, its number and its
+  new condition IDs are given again; a task names the version ID, which is what
+  counts.
+- **Done conditions** are the top-level list items, at most 200, each one only
+  once. They get the IDs `c1`, `c2`, ... in the data of the version, not in the
+  text. A condition with the same text as in any earlier version, white space
+  aside, keeps that ID. A reworded one gets a new ID, because the proof of the old
+  one may not hold for it.
+- **Paths** are list items, one path each, in backticks if a note follows, at most
+  500. They are relative to the top of the checkout. Refused are absolute paths,
+  `~`, `..`, backslashes, control characters, `.git`, and symbolic links that lead
+  out of the checkout, into `.git` or nowhere. A path allows itself and everything
+  below it; `*` and `?` match within one name, `**` as a whole name matches any
+  number of directories, and `.` is everything. Brackets and braces are ordinary
+  characters. In a pattern, links are tested up to the first wildcard.
+- **Git base:** the commit and branch of the author's checkout, not of the main
+  worktree. The branch is empty on a detached HEAD, the commit before the first
+  one. Outside git there is no base. A repeated request keeps its first base.
+- **Approval:** a record of kind `approval` for exactly one version, which must be
+  the newest one at that time. The user approves from outside an agent's pane, or
+  the designer session does when the user told it to, which is recorded. The
+  implementer never does. An approval stays valid for its version when a newer
+  draft exists, and never covers that draft.
+- **Attachments** are UTF-8 text files of the checkout, stored with the version;
+  together with the other data they must fit in `data`. Private keys, environment
+  files (also examples) and files with credentials are never attached: they are
+  known by name in any letter case, also behind a symbolic link, and private keys
+  by content as well. Only their paths are stored and shown.
+
 | State | Next, and who may do it |
 |---|---|
 | `sent` | `accepted` I, `rejected` I, `cancelled` D U |
