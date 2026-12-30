@@ -3,10 +3,12 @@ package handoff
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // sentDesign returns a store with a task that was sent and not accepted yet.
@@ -103,10 +105,28 @@ func TestAcceptedOnce(t *testing.T) {
 	}
 }
 
+func TestRenamedStartIsNotRepeated(t *testing.T) {
+	s, l, in, task := sentDesign(t)
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil {
+		t.Fatal(err)
+	}
+	st := mustState(t, s)
+	name := logFile(t, s, st.Records[len(st.Records)-1].ID)
+	if err := os.Rename(name, name+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mustState(t, s).Task(task.ID); got.State != StateSent {
+		t.Fatalf("got %+v", got)
+	}
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), task.ID) {
+		t.Errorf("started twice: %v", err)
+	}
+}
+
 func TestAcceptAgainstCancel(t *testing.T) {
 	s, l, in, v := approvedDesign(t)
 	results := map[TaskState]int{}
-	for range 12 {
+	for i := range 12 {
 		task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
 		if err != nil {
 			t.Fatal(err)
@@ -115,7 +135,12 @@ func TestAcceptAgainstCancel(t *testing.T) {
 		var accepted, cancelled error
 		wg.Add(2)
 		go func() { defer wg.Done(); _, accepted = accept(s, task.ID, l.Server, l.Implementer, in.Dir) }()
-		go func() { defer wg.Done(); _, cancelled = s.CancelSent(task.ID, l.Server, l.Designer) }()
+		go func() {
+			defer wg.Done()
+			// Accepting asks git first: without a delay the cancel always wins.
+			time.Sleep(time.Duration(i) * 30 * time.Millisecond)
+			_, cancelled = s.CancelSent(task.ID, l.Server, l.Designer)
+		}()
 		wg.Wait()
 		got, _ := mustState(t, s).Task(task.ID)
 		results[got.State]++
@@ -179,6 +204,29 @@ func TestWhoMayAccept(t *testing.T) {
 	step(StateInterrupted)
 	if got, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil || got.State != StateAccepted {
 		t.Errorf("after an interruption: %+v, %v", got, err)
+	}
+}
+
+// What changes while git is asked counts too: the lock decides.
+func TestAcceptIsDecidedUnderTheLock(t *testing.T) {
+	s, l, _, task := sentDesign(t)
+	draft := Draft{Kind: KindTaskAccept, Task: task.ID, State: StateAccepted, From: l.Implementer}
+	_, err := s.answerTask(draft, l.Server, nil, func() ([]byte, error) {
+		_, err := s.PauseLink(l.ID, user)
+		return nil, err
+	})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "paused") {
+		t.Errorf("paused meanwhile: %v", err)
+	}
+	if _, err := s.ResumeLink(l.ID, user); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.answerTask(draft, l.Server, nil, func() ([]byte, error) {
+		_, err := s.CancelSent(task.ID, l.Server, l.Designer)
+		return nil, err
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Errorf("cancelled meanwhile: %v", err)
 	}
 }
 

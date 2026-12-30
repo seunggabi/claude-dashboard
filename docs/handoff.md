@@ -294,7 +294,8 @@ task, whose ID both sides use.
   over an active link, while the task is `sent` or `interrupted`. That is decided
   under the lock: of several processes, also of one session, one starts and the
   others get a conflict. A task that is accepted already is never reported as a
-  success. The approved version must still be readable.
+  success. The approved version must still be readable. A renamed record after the
+  last one of the task may have been its start, so the task is then not started.
 - **Commit of the start:** the commit of the checkout in which the command is run
   must be the Git base of the version that was sent. The branch does not matter.
   Otherwise the start is refused and nothing is stored; the message shows both

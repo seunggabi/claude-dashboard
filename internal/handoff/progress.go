@@ -72,6 +72,12 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 		if t.State != StateSent && t.State != StateInterrupted {
 			return fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, in.Task, t.State)
 		}
+		// The task of a renamed record is not known. It may have been a start.
+		for _, d := range st.Damaged {
+			if d.ID == "" && leadingSeq(d.File) > t.Events[len(t.Events)-1].Seq {
+				return fmt.Errorf("%w: %s may say that task %s was started already; the user can cancel the task, and the text can be sent as a new design", ErrDamaged, d.File, in.Task)
+			}
+		}
 		version, err := st.TaskVersion(in.Task)
 		if err == nil {
 			v, err = st.ApprovedDesign(version)
