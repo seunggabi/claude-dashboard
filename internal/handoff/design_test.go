@@ -116,6 +116,40 @@ func TestDesignSurvivesADamagedVersion(t *testing.T) {
 	}
 }
 
+func TestNumbersOfADamagedVersionAreNotUsedAgain(t *testing.T) {
+	s, dir := designStore(t)
+	in := func(previous string, conditions ...string) DesignInput {
+		return DesignInput{Previous: previous, From: designer, Dir: dir, Body: designBody("g", []string{"a"}, conditions)}
+	}
+	old := mustSave(t, s, in("", "A"))
+	mustAppend(t, s, message("not a design"))
+	v1 := mustSave(t, s, in("", "A"))
+	v2 := mustSave(t, s, in(v1.ID, "A", "B"))
+	msg := mustAppend(t, s, message("not a design"))
+	corrupt(t, s, msg.ID) // it has a link, so it is no design
+	v3 := mustSave(t, s, in(v2.ID, "A", "B", "C"))
+
+	corrupt(t, s, v3.ID)
+	files := len(dirNames(t, s.path("log")))
+	// It could be a version of either design.
+	for _, previous := range []string{v2.ID, old.ID} {
+		if _, err := s.SaveDesign(in(previous, "A", "D")); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), v3.ID) {
+			t.Errorf("a version after %s: %v", previous, err)
+		}
+	}
+	if n := len(dirNames(t, s.path("log"))); n != files {
+		t.Errorf("%d files, want %d", n, files)
+	}
+	// Approval names a version by its ID, which is never used twice.
+	if _, err := s.ApproveDesign(v2.ID, user, false); err != nil {
+		t.Error(err)
+	}
+	fresh := mustSave(t, s, in("", "A", "D"))
+	if v := mustSave(t, s, in(fresh.ID, "D")); v.Version != 2 || ids(v.Conditions) != "c2=D" {
+		t.Errorf("a new design: %+v", v)
+	}
+}
+
 func TestTextThatReadsDifferentlyIsNotUsed(t *testing.T) {
 	s, dir := designStore(t)
 	v := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"A"})})

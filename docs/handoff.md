@@ -139,9 +139,10 @@ task, whose ID both sides use.
 - **Version:** a record of kind `design`, with the version before it in `reply_to`.
   The ID of a design is that of its first version; where one version is meant, an
   ID means exactly that version. A new version must follow the newest one,
-  otherwise it is a conflict. If the newest version is damaged, its number and its
-  new condition IDs are given again; a task names the version ID, which is what
-  counts.
+  otherwise it is a conflict. Its number and condition IDs are never given twice:
+  after a damaged record that may be a newer version (it has no link and no task,
+  and is newer than the last readable version) a new version is refused, with the
+  ID of that record. The text can be saved as a new design.
 - **Done conditions** are the top-level list items, at most 200, each one only
   once. They get the IDs `c1`, `c2`, ... in the data of the version, not in the
   text. A condition with the same text as in any earlier version, white space
@@ -163,7 +164,8 @@ task, whose ID both sides use.
   implementer never does. An approval stays valid for its version when a newer
   draft exists, and never covers that draft.
 - **Attachments** are UTF-8 text files of the checkout, stored with the version;
-  together with the other data they must fit in `data`. Private keys, environment
+  together they have room for 240 KiB as JSON. One that does not fit is reported
+  by name with the other problems. Private keys, environment
   files (also examples) and files with credentials are never attached: they are
   known by name in any letter case, also behind a symbolic link, and private keys
   by content as well. Only their paths are stored and shown.

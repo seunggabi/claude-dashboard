@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -209,6 +210,26 @@ func (s *State) mustBeNewest(id string) (Design, error) {
 	return d, nil
 }
 
+// mayFollow refuses a new version after id when the numbers it would get may
+// have been given already: id is not the newest version, or a damaged record
+// behind it could be a newer one. The name of a damaged record tells only that
+// it has neither link nor task, like every design record, so it counts for each
+// design it could belong to. A damaged record before id does no harm, since the
+// newest version carries the numbers on.
+func (s *State) mayFollow(id string) (Design, error) {
+	d, err := s.mustBeNewest(id)
+	if err != nil {
+		return d, err
+	}
+	newest, _ := s.Record(id)
+	for _, bad := range s.Damaged {
+		if bad.Link == "" && bad.Task == "" && (bad.Seq == 0 || bad.Seq > newest.Seq) {
+			return d, fmt.Errorf("%w: %s may be a newer version of this design; save the text as a new design", ErrDamaged, cmp.Or(bad.ID, bad.File))
+		}
+	}
+	return d, nil
+}
+
 // conditionIDs gives each condition the ID its text has in an earlier version,
 // or the next free one. It also returns the highest number used so far, which
 // the versions carry on: one of them may have become unreadable.
@@ -249,7 +270,8 @@ type DesignInput struct {
 
 // SaveDesign stores a new version of a design, not approved. Everything that is
 // wrong with it is reported at once in a *DesignError. If Previous is not the
-// newest version any more, that is ErrConflict and nothing is stored.
+// newest version any more, that is ErrConflict and nothing is stored. After a
+// damaged record that may be a newer version it is ErrDamaged.
 //
 // Repeating a request with the same key returns the first version, also when
 // commits were made since: it keeps the Git base it was written on.
@@ -294,7 +316,7 @@ func (s *Store) SaveDesign(in DesignInput) (DesignVersion, error) {
 	} else {
 		var d Design
 		if in.Previous != "" {
-			if d, err = st.mustBeNewest(in.Previous); err != nil {
+			if d, err = st.mayFollow(in.Previous); err != nil {
 				return DesignVersion{}, err
 			}
 			data.Design, data.Version = d.ID, d.Newest().Version
@@ -316,7 +338,7 @@ func (s *Store) SaveDesign(in DesignInput) (DesignVersion, error) {
 			return nil
 		}
 		// With no newer version, the number and the condition IDs are still right.
-		_, err := st.mustBeNewest(in.Previous)
+		_, err := st.mayFollow(in.Previous)
 		return err
 	})
 	if err != nil {
