@@ -91,20 +91,23 @@ func (m *Manager) ListTmux(ctx context.Context) ([]Session, error) {
 	return m.detector.tmuxSessions(ctx, procTable)
 }
 
-// Create creates a new session running agent ("" is the default agent) with
-// optional arguments for it. claudeArgs goes into the shell command as it is;
-// each word of rest reaches the agent as one argument.
-func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string, rest ...string) error {
+// Prepare checks what Create is given and returns the directory and the shell
+// command of the new session. claudeArgs goes into the command as it is; each
+// word of rest reaches the agent as one argument.
+func Prepare(name, projectDir, agent, claudeArgs string, rest ...string) (dir, command string, err error) {
+	if err := tmux.ValidateSessionName(SessionPrefix + name); err != nil {
+		return "", "", err
+	}
 	if agent == "" {
 		agent = tmux.AgentNames[0]
 	}
 	// The agent becomes a shell command: accept known names only.
 	if !slices.Contains(tmux.AgentNames, agent) {
-		return fmt.Errorf("unknown agent %q (want one of: %s)", agent, strings.Join(tmux.AgentNames, ", "))
+		return "", "", fmt.Errorf("unknown agent %q (want one of: %s)", agent, strings.Join(tmux.AgentNames, ", "))
 	}
 	if claudeArgs != "" {
 		if err := validateClaudeArgs(claudeArgs); err != nil {
-			return err
+			return "", "", err
 		}
 	}
 
@@ -112,16 +115,34 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 	if projectDir != "" {
 		resolved, err := resolvePath(projectDir)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		info, err := os.Stat(resolved)
 		if err != nil {
-			return fmt.Errorf("directory does not exist: %s", resolved)
+			return "", "", fmt.Errorf("directory does not exist: %s", resolved)
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("path is not a directory: %s", resolved)
+			return "", "", fmt.Errorf("path is not a directory: %s", resolved)
 		}
 		projectDir = resolved
+	}
+
+	command = agent
+	if claudeArgs != "" {
+		command = agent + " " + claudeArgs
+	}
+	for _, word := range rest {
+		command += " " + ShellQuote(word)
+	}
+	return projectDir, command, nil
+}
+
+// Create creates a new session running agent ("" is the default agent) with
+// optional arguments for it, see Prepare.
+func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string, rest ...string) error {
+	dir, command, err := Prepare(name, projectDir, agent, claudeArgs, rest...)
+	if err != nil {
+		return err
 	}
 
 	sessionName := SessionPrefix + name
@@ -129,15 +150,7 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 		return fmt.Errorf("%w: %s", ErrSessionExists, sessionName)
 	}
 
-	command := agent
-	if claudeArgs != "" {
-		command = agent + " " + claudeArgs
-	}
-	for _, word := range rest {
-		command += " " + ShellQuote(word)
-	}
-
-	err := m.client.NewSession(ctx, sessionName, projectDir, command)
+	err = m.client.NewSession(ctx, sessionName, dir, command)
 	if err != nil {
 		return fmt.Errorf("failed to create session %s: %w", sessionName, err)
 	}

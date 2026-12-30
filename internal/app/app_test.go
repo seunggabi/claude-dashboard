@@ -160,6 +160,7 @@ func TestPlanSession_namedSession(t *testing.T) {
 			}
 			continue
 		}
+		got.Dir, got.Command = "", ""
 		if err != nil || got != tt.want {
 			t.Errorf("%s --cli %q: got %+v, %v; want %+v", tt.name, tt.flag, got, err, tt.want)
 		}
@@ -185,6 +186,7 @@ func TestPlanSession_unnamed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got, err := planSession(NewOptions{DefaultName: "app", Agent: tt.flag}, tt.configured, lister(tt.list...))
+		got.Dir, got.Command = "", ""
 		if (err != nil) != tt.conflict || !tt.conflict && got != tt.want {
 			t.Errorf("%s: got %+v, %v; want %+v, conflict %v", tt.desc, got, err, tt.want, tt.conflict)
 		}
@@ -192,6 +194,10 @@ func TestPlanSession_unnamed(t *testing.T) {
 }
 
 func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("it's here", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		opts NewOptions
 		list []string
@@ -199,8 +205,8 @@ func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
 	}{
 		{NewOptions{Name: "k2", Agent: "codex"}, []string{"cd-k2", "claude"},
 			"claude-dashboard new --name=k2-codex --cli codex"},
-		{NewOptions{Name: "k2", Agent: "codex", Path: "/tmp/it's here"}, []string{"cd-k2", "claude", "cd-k2-codex", "codex", "cd-k2-codex-2", "claude"},
-			`claude-dashboard new --name=k2-codex-3 --cli codex --path '/tmp/it'\''s here'`},
+		{NewOptions{Name: "k2", Agent: "codex", Path: "it's here"}, []string{"cd-k2", "claude", "cd-k2-codex", "codex", "cd-k2-codex-2", "claude"},
+			`claude-dashboard new --name=k2-codex-3 --cli codex --path 'it'\''s here'`},
 		{NewOptions{DefaultName: "-tmp-x", Agent: "codex"}, []string{"cd--tmp-x-codex", "claude"},
 			"claude-dashboard new --name=-tmp-x-codex-2 --cli codex"},
 		{NewOptions{Name: "k2", Agent: "claude", Path: "."}, []string{"cd-k2", "codex"},
@@ -210,6 +216,29 @@ func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
 		_, err := planSession(tt.opts, "claude", lister(tt.list...))
 		if err == nil || !strings.HasSuffix(err.Error(), "\n  "+tt.want) {
 			t.Errorf("%+v: got %v, want the command %s", tt.opts, err, tt.want)
+		}
+	}
+}
+
+func TestSessionPlan_String(t *testing.T) {
+	list := lister("cd-k2", "claude")
+	dir := t.TempDir()
+	got, err := planSession(NewOptions{Name: "k3", Agent: "codex", Path: dir, Args: "-c", Rest: []string{"fix it; now"}}, "claude", list)
+	want := "Name:    cd-k3\nPath:    " + dir + "\nCLI:     codex\nCommand: codex -c 'fix it; now'\nAction:  create a new session\n"
+	if err != nil || got.String() != want {
+		t.Errorf("got %v, %v; want\n%s", got, err, want)
+	}
+	got, err = planSession(NewOptions{Name: "k2"}, "claude", list)
+	if err != nil || !strings.HasSuffix(got.String(), "CLI:     claude\nCommand: (already running)\nAction:  attach to the existing session\n") {
+		t.Errorf("got %v, %v; want an attach", got, err)
+	}
+	got, err = planSession(NewOptions{Name: "k2", Agent: "codex"}, "claude", list)
+	if err == nil || !strings.HasSuffix(got.String(), "CLI:     codex\nCommand: codex\nAction:  conflict, the name is taken\n") {
+		t.Errorf("got %v, %v; want a conflict", got, err)
+	}
+	for _, opts := range []NewOptions{{Name: "a b"}, {Name: "k3", Agent: "sh"}, {Name: "k3", Args: "a;b"}, {Name: "k3", Path: dir + "/none"}} {
+		if got, err := planSession(opts, "claude", list); err == nil {
+			t.Errorf("%+v: got %v, want the error a real run gives", opts, got)
 		}
 	}
 }

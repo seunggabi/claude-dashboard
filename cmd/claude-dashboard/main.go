@@ -45,7 +45,8 @@ func main() {
 	// Skip for --version, --help, and setup commands
 	skipAutoSetup := len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v" ||
 		os.Args[1] == "--help" || os.Args[1] == "-h" || os.Args[1] == "setup" ||
-		os.Args[1] == "status") // status output goes to the tmux status bar
+		os.Args[1] == "status" || // status output goes to the tmux status bar
+		os.Args[1] == "new" && slices.Contains(os.Args[2:], "--dry-run"))
 	if !skipAutoSetup {
 		runAutoSetup()
 	}
@@ -95,14 +96,19 @@ func main() {
 			opts.DefaultName = defaultSessionName(path, homeDir)
 
 			plan, err := app.CreateSession(opts)
+			if opts.DryRun && (err == nil || plan.Taken) {
+				fmt.Print(plan)
+			}
 			switch {
 			case err != nil:
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
+			case opts.DryRun:
+				os.Exit(0)
 			case plan.Exists:
 				fmt.Printf("Attaching to existing session '%s'...\n", plan.SessionName())
 			default:
-				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), path)
+				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), plan.Dir)
 			}
 
 			if err := app.ExecAttach(plan.SessionName()); err != nil {
@@ -159,8 +165,8 @@ func notifyCommand(goos, sessionName string) []string {
 	return nil
 }
 
-// parseNewArgs parses the arguments that follow "new". --name, --path, --cli and
-// --args are consumed here; every other argument is forwarded to the agent. "--" ends
+// parseNewArgs parses the arguments that follow "new". --name, --path, --cli,
+// --args and --dry-run are consumed here; every other argument is forwarded to the agent. "--" ends
 // the dashboard's own arguments: it is dropped and the rest is left untouched.
 //
 // The session name is the first argument, or the first one after --path and
@@ -210,6 +216,8 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 				flagName = args[i+1]
 				i++
 			}
+		case "--dry-run":
+			opts.DryRun = true
 		case "--args":
 			if i+1 < len(args) {
 				forwarded = append(forwarded, args[i+1])
@@ -327,6 +335,7 @@ New Session Options:
   --path <dir>         Working directory (default: current dir)
   --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
   --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
+  --dry-run            Print the name, path, CLI, command and whether it would create or attach; change nothing
   -- <words>           Pass every word after -- to the agent unchanged
   NAME goes first or right after --path/--cli, before any agent option.
 

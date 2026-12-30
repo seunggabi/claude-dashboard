@@ -23,6 +23,9 @@ func validateSessionName(name string) error {
 	return nil
 }
 
+// ValidateSessionName returns an error if name is not a safe session name.
+func ValidateSessionName(name string) error { return validateSessionName(name) }
+
 // withTimeout returns a context with the default 5-second timeout derived from
 // the parent. Callers must call the returned cancel function.
 func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -57,6 +57,16 @@ func TestParseNewArgs(t *testing.T) {
 	}
 }
 
+func TestParseNewArgs_dryRun(t *testing.T) {
+	got, err := parseNewArgs([]string{"--cli", "codex", "--dry-run", "k2"})
+	if err != nil || !got.DryRun || got.Name != "k2" || got.Args != "" {
+		t.Errorf("got %+v, %v; want a dry run of k2", got, err)
+	}
+	if got, _ := parseNewArgs([]string{"k2", "--", "--dry-run"}); got.DryRun {
+		t.Error("--dry-run after -- belongs to the agent")
+	}
+}
+
 func TestParseNewArgs_everythingAfterDashesIsForwarded(t *testing.T) {
 	tests := []struct {
 		args     []string
