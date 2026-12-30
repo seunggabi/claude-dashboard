@@ -236,8 +236,9 @@ task, whose ID both sides use.
   worktree. The branch is empty on a detached HEAD, the commit before the first
   one. Outside git there is no base. A repeated request keeps its first base.
 - **Approval:** a record of kind `approval` for exactly one version, which must be
-  the newest one at that time. The user approves from outside an agent's pane, or
-  the designer session does when the user told it to, which is recorded. The
+  the newest one at that time. The user approves from outside
+  tmux, by the same rule as for links ("Who may change a link"), or the designer
+  session does when the user told it to, which is recorded. The
   implementer never does. An approval stays valid for its version when a newer
   draft exists, and never covers that draft.
 - **Attachments** are UTF-8 text files of the checkout, stored with the version;

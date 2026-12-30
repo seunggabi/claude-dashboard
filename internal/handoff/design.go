@@ -116,7 +116,7 @@ func (d Design) unusableAfter() (UnusableVersion, bool) {
 }
 
 // mayDesign reports whether p may write and approve designs: a designer session,
-// or the user outside an agent's pane.
+// or the user outside tmux.
 func mayDesign(p Party) bool {
 	return p.Role == RoleDesigner && p.ID != "" || p.Role == RoleUser && p.ID == ""
 }
