@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,7 +13,8 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
-// Caller is who runs a command: a session, or someone outside tmux.
+// Caller is who runs a command: a session, or someone without a tmux pane, who
+// is not the user for that reason alone: see StartedBy.
 type Caller struct {
 	External bool
 	tmux.SessionRef
@@ -89,15 +91,33 @@ func CallerClient() (*tmux.Client, error) {
 	return client.At(socket), nil
 }
 
-// UnderAgent reports whether an agent CLI started this process, directly or
-// not. It also finds an agent that runs outside tmux or has cleared $TMUX, but
-// not a process that was detached from its agent.
-func UnderAgent() (bool, error) {
+// StartedBy names what started this process, directly or not: an agent CLI,
+// "tmux" for a tmux server (a pane, run-shell or a hook), or "" for neither. It
+// works without $TMUX, but does not see a process that was detached from them.
+func StartedBy() (string, error) {
 	table, err := monitor.ReadProcessTable()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return hasAgentAncestor(strconv.Itoa(os.Getpid()), table), nil
+	return startedBy(strconv.Itoa(os.Getpid()), table), nil
+}
+
+func startedBy(pid string, table monitor.ProcessTable) string {
+	// The depth cap guards against a PPID cycle in a malformed table.
+	for depth := 0; depth < 64; depth++ {
+		if pid = table[pid].PPID; pid == "" {
+			return ""
+		}
+		args := table[pid].Args
+		if agent := agentOf(args); agent != "" {
+			return agent
+		}
+		// On Linux a server calls itself "tmux: server".
+		if f := strings.Fields(args); len(f) > 0 && strings.TrimSuffix(path.Base(f[0]), ":") == "tmux" {
+			return "tmux"
+		}
+	}
+	return ""
 }
 
 // parseTmuxEnv splits $TMUX, "socket,pid,session". The socket path may itself

@@ -3,14 +3,15 @@ package handoffcli
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
-// underAgent is replaced in tests, which may themselves be run by an agent.
-var underAgent = session.UnderAgent
+// startedBy is replaced in tests, which may themselves be run by an agent.
+var startedBy = session.StartedBy
 
 // actor is who asks for a change: the user, or a session.
 type actor struct {
@@ -18,20 +19,24 @@ type actor struct {
 	caller session.Caller // when not the user
 }
 
-// currentActor tells the user from a session. The user is a caller outside tmux
-// that no agent started. An agent outside tmux is neither and is refused. This
-// catches mistakes only: docs/handoff.md says what it cannot prove.
+// currentActor tells the user from a session. The user has neither $TMUX nor
+// $TMUX_PANE, and neither an agent nor a tmux server started this process. What
+// has no pane but fails that, such as tmux run-shell, is nobody and is refused.
+// This catches mistakes only: docs/handoff.md says what it cannot prove.
 func currentActor(ctx context.Context) (actor, error) {
 	caller, err := currentCaller(ctx)
 	if err != nil || !caller.External {
 		return actor{caller: caller}, err
 	}
-	agent, err := underAgent()
+	if os.Getenv("TMUX") != "" || os.Getenv("TMUX_PANE") != "" {
+		return actor{}, Refused("only one of $TMUX and $TMUX_PANE is set, as in tmux run-shell: this is neither a session nor the user outside tmux")
+	}
+	by, err := startedBy()
 	if err != nil {
 		return actor{}, err
 	}
-	if agent {
-		return actor{}, Refused("this was started by an agent outside tmux, which is neither the user nor a session that can be linked")
+	if by != "" {
+		return actor{}, Refused("this was started by %s, without a session: only a session, or the user in a terminal outside tmux, can do this", by)
 	}
 	return actor{user: true}, nil
 }

@@ -119,7 +119,8 @@ one write. The ID of a link or task is the ID of the record that started it.
   project. Making the same link again returns the existing open one, also when it
   is paused. A session with both CLIs can take either role, but not both in one
   link. The project of a session is that of its tmux start directory, and it must
-  be the project the command is run in.
+  be the project the command is run in. Without an absolute start directory
+  it is refused.
 - **Target:** when none is given, a session must have exactly one open link in
   its role. Otherwise the candidates are listed and nothing is sent. Paused,
   suspended and gone ones count too, so that a message for a paused session never
@@ -157,13 +158,17 @@ new one has to be made.
 | `link confirm` | yes | no | no |
 | `link status` | yes | yes | yes |
 
-- **The user** is a caller outside tmux with no agent CLI among the processes
-  that started it. A caller in any tmux pane is that session, also in a pane with
-  only a shell. An agent outside tmux is neither, and is refused.
+- **The user** is a caller with neither `$TMUX` nor `$TMUX_PANE`, with no agent
+  CLI and no tmux server among the processes that started it. A caller in any tmux
+  pane is that session, also in a pane with only a shell. Everything else is
+  nobody and is refused: an agent outside tmux, `tmux run-shell`, a tmux hook, and
+  a pane that cleared the variables.
 - **What this cannot prove:** that a person typed the command. A process that
-  cleared `$TMUX` and was detached from its agent, for example by starting it in a
-  new tmux window, looks like the user. So does a program that is not a known
-  agent CLI. See rule 4: this stops an agent that follows a wrong idea, not one
+  cleared the variables and was detached from its parents (`nohup ... &` and an
+  ended shell, `launchd`, `cron`) looks like the user, and so does a program that
+  is not a known agent CLI. Agents and tmux are known by the name of the program.
+  The other way round, a terminal that was opened from a tmux pane may be taken
+  for tmux. See rule 4: this stops an agent that follows a wrong idea, not one
   that wants to get around it.
 
 ### Pause, close and restart
@@ -176,9 +181,11 @@ new one has to be made.
   to another link.
 - **Restart:** no record is written; a link is suspended because its server is not
   the running one. All its sessions have ended with the old server.
-- **Confirm:** looks up the sessions that now have the two stored names, and
-  checks their CLIs and project as for a new link. Then it binds their new instance
-  IDs and the new server to the same link ID. The time of the link and a pause
+- **Confirm:** after a restart, looks up the sessions that now have the two stored
+  names. On the same server (after a damaged record) it goes by the instance IDs
+  instead, since another session may have taken a name; if one has ended, it is
+  refused. The CLIs and the project are checked as for a new link. Then the
+  instance IDs and the server are bound to the same link ID. The time of the link and a pause
   stay. If a name is missing, or another open link joins the two sessions already,
   it is refused: make a new link. Confirming a link that is not suspended changes
   nothing.

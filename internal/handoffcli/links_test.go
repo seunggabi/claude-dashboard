@@ -110,7 +110,7 @@ func refuse(t *testing.T, exit int, text string, args ...string) {
 
 func projectStore(t *testing.T) *handoff.Store {
 	t.Helper()
-	s, err := openStore(".")
+	s, err := openHere()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,9 +520,9 @@ func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 			refuse(t, 4, "waits for the user", "link", "create", "design", "impl")
 		})
 	}
-	underAgent = func() (bool, error) { return true, nil }
-	refuse(t, 4, "started by an agent", "link", "confirm", old.ID)
-	underAgent = func() (bool, error) { return false, nil }
+	startedBy = func() (string, error) { return "claude", nil }
+	refuse(t, 4, "started by claude", "link", "confirm", old.ID)
+	startedBy = func() (string, error) { return "", nil }
 	if id := s.instanceOption("design") + s.instanceOption("impl"); id != "" || logSize(t) != before {
 		t.Errorf("a refused confirmation wrote something: ID %q", id)
 	}
@@ -559,33 +559,125 @@ func TestSessionsCannotEnable(t *testing.T) {
 	}
 }
 
-// With real processes: an agent that clears $TMUX is still told from the user.
-func TestAgentWithoutTmuxIsNotTheUser(t *testing.T) {
-	s := newServer(t)
-	repo := newRepo(t, "repo")
+// With real processes: who can turn handoff off, and who cannot.
+func TestOnlyTheUserIsTheUser(t *testing.T) {
+	s, repo := newProject(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(name, prefix string) string {
+	const clear = "env -u TMUX -u TMUX_PANE "
+	cmd := func(prefix, name string) string {
 		out := filepath.Join(repo, name)
-		// tmux starts it, so that whoever runs this test is not an ancestor.
-		s.tmux("new-session", "-d", "-s", name, "-c", repo,
-			fmt.Sprintf("env -u TMUX -u TMUX_PANE %s=1 %s %s enable > %s.tmp 2>&1; mv %s.tmp %s", runEnv, prefix, self, out, out, out))
-		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if text, err := os.ReadFile(out); err == nil {
-				return string(text)
-			}
+		return fmt.Sprintf("cd '%s'; %s=1 %s '%s' disable > %s.tmp 2>&1; mv %s.tmp %s", repo, runEnv, prefix, self, out, out, out)
+	}
+	pane := func(line string) { s.tmux("new-session", "-d", line) }
+	runShell := func(line string) { s.tmux("run-shell", "-t", "=impl:", line) }
+	// Neither whoever runs this test nor a tmux server is a parent of it.
+	detached := func(line string) {
+		c := exec.Command("sh", "-c", `(sleep 1; exec sh -c "$0") >/dev/null 2>&1 &`, line)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
 		}
-		t.Fatalf("%s did not finish", name)
-		return ""
 	}
-	if out := run("agent", s.agent("claude")); !strings.Contains(out, "started by an agent") {
-		t.Errorf("agent: %q", out)
+	for _, tc := range []struct {
+		name, prefix, want string
+		start              func(string)
+	}{
+		{"agent", clear + s.agent("claude"), "started by claude", detached},
+		{"agent-in-pane", clear + s.agent("claude"), "started by claude", pane},
+		{"pane", "", "only the user", pane},
+		{"cleared-pane", clear, "started by tmux", pane},
+		{"run-shell", "", "only one of", runShell},
+		{"cleared-run-shell", clear, "started by tmux", runShell},
+		{"user", clear, "Handoff is off", detached}, // last: it succeeds
+	} {
+		tc.start(cmd(tc.prefix, tc.name))
+		var got string
+		for deadline := time.Now().Add(20 * time.Second); got == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			text, _ := os.ReadFile(filepath.Join(repo, tc.name))
+			got = string(text)
+		}
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		if on, err := projectStore(t).Enabled(); err != nil || on != (tc.name != "user") {
+			t.Errorf("%s: enabled = %v, %v", tc.name, on, err)
+		}
 	}
-	if out := run("user", ""); !strings.Contains(out, "Handoff is on") {
-		t.Errorf("user: %q", out)
+}
+
+func TestHalfATmuxEnvironmentIsNobody(t *testing.T) {
+	s, _ := newProject(t)
+	env := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
+	for name, value := range map[string]string{"TMUX": env, "TMUX_PANE": "%0"} {
+		os.Setenv(name, value)
+		refuse(t, 4, "only one of", "disable")
+		os.Unsetenv(name)
 	}
+}
+
+// On the same server a confirmation goes by the ID of a session, not by a name
+// that another session has taken since.
+func TestConfirmOnTheSameServer(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log")
+	damage := func(seq int, id string) {
+		name := fmt.Sprintf("%012d-%s-%s-.json", seq, id, l.ID)
+		if err := os.WriteFile(filepath.Join(log, name), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damage(2, "aaaaaaaaaaaaaaaa")
+	s.tmux("rename-session", "-t", "=impl", "moved")
+	s.session("impl", "claude", repo)
+	got := must[linkReply](t, "link", "confirm", l.ID).Link
+	if got.State != handoff.LinkActive || got.Implementer.Name != "moved" || got.Implementer.Instance != l.Implementer.Instance {
+		t.Errorf("confirmed = %+v", got)
+	}
+	if id := s.instanceOption("impl"); id != "" {
+		t.Errorf("the session with the old name got the ID %q", id)
+	}
+
+	damage(4, "bbbbbbbbbbbbbbbb")
+	s.tmux("kill-session", "-t", "=moved")
+	refuse(t, 4, "has ended", "link", "confirm", l.ID)
+	if id := s.instanceOption("impl"); id != "" {
+		t.Errorf("a refused confirmation gave the ID %q", id)
+	}
+}
+
+func TestSessionWithoutADirectoryIsNotLinked(t *testing.T) {
+	newProject(t)
+	store := projectStore(t)
+	now, err := look(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	design, _ := now.find("design")
+	impl, _ := now.find("impl")
+	for _, dir := range []string{"", ".", "repo"} {
+		impl.Path = dir
+		if err := now.checkEnds(t.Context(), store, design, impl); err == nil || asError(err).Exit != 4 || !strings.Contains(err.Error(), "session impl belongs to") {
+			t.Errorf("%q: %v", dir, err)
+		}
+		if _, err := openStore(dir); asError(err).Exit != 2 {
+			t.Errorf("openStore(%q): %v", dir, err)
+		}
+	}
+}
+
+func TestOneBadInstanceIDStopsNobodyElse(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.session("bad", "claude", repo)
+	s.tmux("set-option", "-t", "=bad:", "@cd_instance", "../../etc")
+	must[statusReply](t, "link", "status")
+	must[linkReply](t, "link", "pause", l.ID)
+	must[linkReply](t, "link", "resume", l.ID)
+	refuse(t, 4, "session bad: ", "link", "create", "design", "bad")
+	must[linkReply](t, "link", "close", l.ID)
 }
 
 // A mailbox that cannot be used is a storage failure that names the file.

@@ -316,8 +316,8 @@ func change(in invocation, apply func(id string, by handoff.Party) (handoff.Link
 	return changed(in, l, now, who)
 }
 
-// runLinkConfirm binds a suspended link to the sessions that now have the names
-// it was made with, after the checks of a new link.
+// runLinkConfirm binds a suspended link to its sessions again, after the checks
+// of a new link.
 func runLinkConfirm(in invocation) (result, error) {
 	who, now, l, err := oneLinkArg(in)
 	if err != nil {
@@ -333,11 +333,7 @@ func runLinkConfirm(in invocation) (result, error) {
 	default:
 		return changed(in, l, now, who) // confirmed already
 	}
-	designer, err := now.findName(l.Designer.Name)
-	if err != nil {
-		return result{}, err
-	}
-	implementer, err := now.findName(l.Implementer.Name)
+	designer, implementer, err := now.ends(l)
 	if err != nil {
 		return result{}, err
 	}

@@ -111,9 +111,9 @@ func newServer(t *testing.T) *testServer {
 	t.Setenv("SHELL", "/bin/sh")
 	// TMUX wins over TMUX_TMPDIR: left set, these tests would use a live server.
 	// Whoever runs the tests may be an agent.
-	agentCheck := underAgent
-	underAgent = func() (bool, error) { return false, nil }
-	t.Cleanup(func() { underAgent = agentCheck })
+	real := startedBy
+	startedBy = func() (string, error) { return "", nil }
+	t.Cleanup(func() { startedBy = real })
 	for _, name := range []string{"TMUX", "TMUX_PANE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)

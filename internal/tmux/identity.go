@@ -21,6 +21,9 @@ var instanceIDRe = regexp.MustCompile(`^[a-z0-9]{16}$`)
 
 var paneIDRe = regexp.MustCompile(`^%[0-9]+$`)
 
+// ErrBadInstance is returned for a session whose instance ID has another form.
+var ErrBadInstance = errors.New("session option " + instanceOption + " holds an invalid ID")
+
 // ErrNoPane is returned for a pane that no session of this server has.
 var ErrNoPane = errors.New("no such tmux pane")
 
@@ -146,7 +149,7 @@ func (c *Client) ReadInstanceID(ctx context.Context, target string) (string, err
 		return "", err
 	}
 	if out != "" && !instanceIDRe.MatchString(out) {
-		return "", fmt.Errorf("session option %s holds an invalid ID", instanceOption)
+		return "", ErrBadInstance
 	}
 	return out, nil
 }

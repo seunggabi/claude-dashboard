@@ -9,8 +9,22 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
 
+// openHere opens the mailbox of the current directory.
+func openHere() (*handoff.Store, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	return openStore(dir)
+}
+
 // openStore opens the mailbox of the project that holds dir. It writes nothing.
+// An empty or relative dir is refused: it would mean the current directory,
+// which has nothing to do with a session whose directory is not known.
 func openStore(dir string) (*handoff.Store, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, Invalid("%q is not an absolute directory", dir)
+	}
 	// config.ConfigDir goes on without a home directory; a mailbox must not end
 	// up in the current one.
 	home, err := os.UserHomeDir()
@@ -23,7 +37,7 @@ func openStore(dir string) (*handoff.Store, error) {
 // openEnabled opens the mailbox of the current directory for a command that
 // works only after "handoff enable".
 func openEnabled() (*handoff.Store, error) {
-	s, err := openStore(".")
+	s, err := openHere()
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +65,7 @@ func setEnabled(in invocation, on bool) (result, error) {
 	if !who.user {
 		return result{}, userOnly("turn handoff on or off")
 	}
-	s, err := openStore(".")
+	s, err := openHere()
 	if err != nil {
 		return result{}, err
 	}

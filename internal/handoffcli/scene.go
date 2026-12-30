@@ -2,6 +2,7 @@ package handoffcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,7 +21,8 @@ type scene struct {
 
 type liveSession struct {
 	tmux.SessionRef
-	instance string // "" when it has none
+	instance string // "" when it has none, or none that can be used
+	badID    bool
 }
 
 // look reads the server the caller is on. It changes nothing.
@@ -39,10 +41,12 @@ func look(ctx context.Context) (scene, error) {
 	}
 	for _, ref := range refs {
 		id, err := client.ReadInstanceID(ctx, ref.ID)
-		if err != nil {
+		// One bad session must not stop the work on links of others.
+		bad := errors.Is(err, tmux.ErrBadInstance)
+		if err != nil && !bad {
 			return scene{}, fmt.Errorf("session %s: %w", ref.Name, err)
 		}
-		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id})
+		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id, badID: bad})
 	}
 	return now, nil
 }
@@ -95,6 +99,31 @@ func (s scene) only(arg string, match func(liveSession) bool) (liveSession, erro
 	return liveSession{}, Invalid("%q is the name of one session and the ID of another", arg)
 }
 
+// ends returns the sessions to confirm a link with. On the server it was made on
+// they are the same sessions, whatever they are called now: another one may have
+// taken a name. Only after a restart, which gives new IDs, are they looked up by
+// name.
+func (s scene) ends(l handoff.Link) (designer, implementer liveSession, err error) {
+	if l.Server != s.server {
+		if designer, err = s.findName(l.Designer.Name); err == nil {
+			implementer, err = s.findName(l.Implementer.Name)
+		}
+		return
+	}
+	var ok bool
+	if designer, ok = s.live(l.Designer); !ok {
+		return designer, implementer, ended(l, l.Designer)
+	}
+	if implementer, ok = s.live(l.Implementer); !ok {
+		return designer, implementer, ended(l, l.Implementer)
+	}
+	return
+}
+
+func ended(l handoff.Link, p handoff.Party) error {
+	return Refused("session %s of link %s has ended: close the link and make a new one", p.Name, l.ID)
+}
+
 // checkEnds refuses two sessions that cannot be linked in this project, with
 // the reason. It changes nothing.
 func (s scene) checkEnds(ctx context.Context, store *handoff.Store, designer, implementer liveSession) error {
@@ -130,6 +159,9 @@ func (s scene) checkEnds(ctx context.Context, store *handoff.Store, designer, im
 		}
 	}
 	for _, l := range []liveSession{designer, implementer} {
+		if l.badID {
+			return Refused("session %s: %v", l.Name, tmux.ErrBadInstance)
+		}
 		other, err := openStore(l.Path)
 		if err != nil {
 			return Refused("cannot tell which repository session %s belongs to: %v", l.Name, err)
