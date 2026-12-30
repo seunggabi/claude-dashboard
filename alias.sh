@@ -30,6 +30,11 @@ fi
 
 # cdn starts claude, cxn starts codex. Each is checked on its own, so a rerun
 # adds cxn for someone who already has cdn.
+#
+#   cxn                      codex in the current directory
+#   cxn k2                   the same, in a session named k2
+#   cxn k2 --path ~/foo      the name first, then other options
+#   cxn k2 -- "fix the bug"  the name, then a prompt for codex
 for ALIAS_DEF in "cdn|claude-dashboard new" "cxn|claude-dashboard new --cli codex"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059

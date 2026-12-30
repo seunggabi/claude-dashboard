@@ -90,6 +90,9 @@ cdn -r                                 # Resume (interactive picker)
 cdn -c                                 # Continue most recent conversation
 cdn my-project -r                      # Resume with session name
 cxn                                    # Same as cdn, but runs codex
+cxn k2                                 # codex session named k2
+cxn k2 --path ~/code/foo --model o3    # Name first, then other options
+cxn k2 -- "fix the bug"                # Name, then a prompt for codex
 ```
 
 ### 🔄 Upgrade
