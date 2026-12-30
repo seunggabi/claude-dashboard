@@ -28,7 +28,7 @@ func ListLinkable(ctx context.Context, client *tmux.Client) ([]Linkable, error) 
 	// Grouped sessions show the same panes: the oldest one stands for them.
 	seen := make(map[string]bool)
 	for _, ref := range refs {
-		for _, pid := range client.SessionPanePIDs(ctx, ref.ID) {
+		for _, pid := range client.SessionPanePIDs(ctx, ref.Name) {
 			if seen[pid] {
 				continue
 			}

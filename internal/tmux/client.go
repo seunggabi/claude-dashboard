@@ -101,7 +101,11 @@ func (c *Client) KillSession(ctx context.Context, name string) error {
 	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", name)
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", target)
 	return cmd.Run()
 }
 
@@ -109,7 +113,11 @@ func (c *Client) KillSession(ctx context.Context, name string) error {
 func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLines int) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	args := []string{"capture-pane", "-t", name, "-p"}
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("capture-pane failed: %w", err)
+	}
+	args := []string{"capture-pane", "-t", target, "-p"}
 	if historyLines > 0 {
 		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
 	}
@@ -125,7 +133,11 @@ func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLin
 func (c *Client) GetSessionPID(ctx context.Context, name string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", name, "-F", "#{pane_pid}")
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid}")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -151,7 +163,11 @@ var AgentNames = []string{"claude", "codex"}
 func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", name, "-F", "#{window_active} #{pane_pid}").Output()
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", target, "-F", "#{window_active} #{pane_pid}").Output()
 	if err != nil {
 		return nil
 	}
@@ -181,7 +197,11 @@ func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren
 	// Check pane current command first (fast path).
 	tctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(tctx, c.tmuxPath, "list-panes", "-t", name, "-F", "#{pane_current_command}")
+	target, err := c.Target(tctx, name)
+	if err != nil {
+		return false
+	}
+	cmd := exec.CommandContext(tctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_current_command}")
 	out, err := cmd.Output()
 	if err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

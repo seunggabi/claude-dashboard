@@ -109,25 +109,34 @@ func TestInstanceID(t *testing.T) {
 	c := client(t)
 	s.tmux("new-session", "-d", "-s", "k22", s.agent("claude"))
 
+	target := func(name string) string {
+		got, err := c.Target(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
 	// k2 is a prefix of k22 and must not reach it.
-	if id, err := c.InstanceID(ctx, tmux.ExactTarget("k2")); err == nil {
+	if id, err := c.InstanceID(ctx, target("k2")); err == nil {
 		t.Fatalf("missing session got ID %q", id)
 	}
 	if got := s.instanceOption("k22"); got != "" {
 		t.Fatalf("k22 was given %q through k2", got)
 	}
-	if id, err := c.ReadInstanceID(ctx, tmux.ExactTarget("k22")); err != nil || id != "" {
+	if id, err := c.ReadInstanceID(ctx, target("k22")); err != nil || id != "" {
 		t.Fatalf("read before set = %q, %v", id, err)
 	}
 
 	ids := make([]string, 8)
+	k22 := target("k22")
 	var wg sync.WaitGroup
 	for i := range ids {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			var err error
-			if ids[i], err = c.InstanceID(ctx, tmux.ExactTarget("k22")); err != nil {
+			if ids[i], err = c.InstanceID(ctx, k22); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -142,13 +151,13 @@ func TestInstanceID(t *testing.T) {
 	s.tmux("new-session", "-d", "-s", "keep", s.agent("claude"))
 	s.tmux("kill-session", "-t", "=k22")
 	s.tmux("new-session", "-d", "-s", "k22", s.agent("claude"))
-	again, err := c.InstanceID(ctx, tmux.ExactTarget("k22"))
+	again, err := c.InstanceID(ctx, target("k22"))
 	if err != nil || again == ids[0] || len(again) != 16 {
 		t.Fatalf("re-created session: ID %q (was %q), %v", again, ids[0], err)
 	}
 
 	s.tmux("set-option", "-t", "=keep:", "@cd_instance", "../../etc")
-	if id, err := c.InstanceID(ctx, tmux.ExactTarget("keep")); err == nil {
+	if id, err := c.InstanceID(ctx, target("keep")); err == nil {
 		t.Fatalf("invalid stored ID accepted: %q", id)
 	}
 }

@@ -24,11 +24,6 @@ var paneIDRe = regexp.MustCompile(`^%[0-9]+$`)
 // ErrNoPane is returned for a pane that no session of this server has.
 var ErrNoPane = errors.New("no such tmux pane")
 
-// ExactTarget is the target that names only the session called name: a bare
-// name also matches by prefix, and "=name" without ":" is refused by
-// set-option, show-options and capture-pane.
-func ExactTarget(name string) string { return "=" + name + ":" }
-
 // SessionRef identifies a live session. ID ("$3") is exact as a target and is
 // not reused while the server runs.
 type SessionRef struct {
@@ -57,6 +52,28 @@ func noServer(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "no server running") ||
 		strings.Contains(msg, "error connecting to") && strings.Contains(msg, "No such file or directory")
+}
+
+// Target returns a "-t" value that reaches only the session called name. tmux
+// matches a bare name by prefix too, so "cd-k2" would reach "cd-k22".
+func (c *Client) Target(ctx context.Context, name string) (string, error) {
+	// "=name:" is exact and every command used here takes it ("=name" alone is
+	// refused by set-option and capture-pane).
+	if validSessionNameRe.MatchString(name) {
+		return "=" + name + ":", nil
+	}
+	// A name the user made may read as something else, such as one with ":" or
+	// "$0": look up its ID, which is always exact.
+	refs, err := c.Sessions(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, ref := range refs {
+		if ref.Name == name {
+			return ref.ID, nil
+		}
+	}
+	return "", fmt.Errorf("no such session: %q", name)
 }
 
 // Sessions lists the live sessions, oldest first. No server means none.
@@ -138,7 +155,7 @@ func (c *Client) ServerID(ctx context.Context) (string, error) {
 }
 
 // ReadInstanceID returns the instance ID of the session at target (a session
-// ID or ExactTarget), "" when it has none. It changes nothing.
+// ID or what Target returns), "" when it has none. It changes nothing.
 func (c *Client) ReadInstanceID(ctx context.Context, target string) (string, error) {
 	out, err := c.query(ctx, "show-options", "-qv", "-t", target, instanceOption)
 	if err != nil {
