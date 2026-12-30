@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,15 +35,22 @@ func main() {
 	session.SessionPrefix = config.Load().SessionPrefix
 	app.DrainStdin()
 
+	// A dry run changes nothing, so it skips the startup chores as well.
+	dryRun := false
+	if len(os.Args) > 1 && os.Args[1] == "new" {
+		opts, _ := parseNewArgs(os.Args[2:])
+		dryRun = opts.DryRun
+	}
+
 	// Always update version cache on startup (important for Homebrew upgrades)
 	// This is silent and fast, so it won't impact user experience
-	if version != "" && version != "dev" {
+	if version != "" && version != "dev" && !dryRun {
 		_ = setup.UpdateVersionCache(version)
 	}
 
 	// Offer tmux setup on first run (asks first; never changes anything without consent)
 	// Skip for --version, --help, and setup commands
-	skipAutoSetup := len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v" ||
+	skipAutoSetup := dryRun || len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v" ||
 		os.Args[1] == "--help" || os.Args[1] == "-h" || os.Args[1] == "setup" ||
 		os.Args[1] == "status") // status output goes to the tmux status bar
 	if !skipAutoSetup {
@@ -81,32 +89,37 @@ func main() {
 			}
 			os.Exit(0)
 		case "new":
-			name, path, agent, claudeArgs, err := parseNewArgs(os.Args[2:])
+			opts, err := parseNewArgs(os.Args[2:])
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
-			if path == "" {
-				path, _ = os.Getwd()
-			}
-			if name == "" {
-				homeDir, _ := os.UserHomeDir()
-				name = defaultSessionName(path, homeDir)
-			}
-			sessionName := session.SessionPrefix + name
-
-			err = app.CreateSession(name, path, agent, claudeArgs)
-			switch {
-			case err == nil:
-				fmt.Printf("Session '%s' created in %s\n", sessionName, path)
-			case errors.Is(err, session.ErrSessionExists):
-				fmt.Printf("Attaching to existing session '%s'...\n", sessionName)
-			default:
+			// "~/app/" and "../app" must lead to the same name as "~/app".
+			path, err := session.ResolvePath(opts.Path)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
+			homeDir, _ := os.UserHomeDir()
+			opts.DefaultName = defaultSessionName(path, homeDir)
 
-			if err := app.ExecAttach(sessionName); err != nil {
+			plan, err := app.CreateSession(opts)
+			if opts.DryRun && (err == nil || plan.Taken) {
+				fmt.Print(plan)
+			}
+			switch {
+			case err != nil:
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			case opts.DryRun:
+				os.Exit(0)
+			case plan.Exists:
+				fmt.Printf("Attaching to existing session '%s'...\n", plan.SessionName())
+			default:
+				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), plan.Dir)
+			}
+
+			if err := app.ExecAttach(plan.SessionName()); err != nil {
 				fmt.Fprintf(os.Stderr, "Error attaching: %v\n", err)
 				os.Exit(1)
 			}
@@ -160,43 +173,83 @@ func notifyCommand(goos, sessionName string) []string {
 	return nil
 }
 
-// parseNewArgs parses the arguments that follow "new". A leading argument that
-// is not a flag is the session name. --path, --cli and --args are consumed
-// here; every other argument is forwarded to the agent.
-func parseNewArgs(args []string) (name, path, agent, claudeArgs string, err error) {
+// parseNewArgs parses the arguments that follow "new". --name, --path, --cli,
+// --args and --dry-run are consumed here; every other argument is forwarded to the agent. "--" ends
+// the dashboard's own arguments: it is dropped and the rest is left untouched.
+//
+// The session name is the first argument, or the first one after --path and
+// --cli, so that an alias ending in "--cli codex" can be followed by a name.
+// In that second position an argument with whitespace is a prompt, not a name.
+// Once anything is forwarded, a bare word may be the value of a forwarded flag
+// ("-r ID"), so it is forwarded too.
+//
+// --name names the session from any position. A word that would have been the
+// name without it is an error then, not silently a prompt.
+func parseNewArgs(args []string) (opts app.NewOptions, err error) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, opts.Rest = args[:i], args[i+1:]
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		name = args[0]
+		opts.Name = args[0]
 		args = args[1:]
 	}
 
 	var forwarded []string
+	var flagName string
+	nameFlag := false
 	for i := 0; i < len(args); i++ {
 		if v, ok := strings.CutPrefix(args[i], "--cli="); ok {
-			agent = v
+			opts.Agent = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--name="); ok {
+			flagName, nameFlag = v, true
 			continue
 		}
 		switch args[i] {
 		case "--path":
 			if i+1 < len(args) {
-				path = args[i+1]
+				opts.Path = args[i+1]
 				i++
 			}
 		case "--cli":
 			if i+1 >= len(args) {
-				return "", "", "", "", errors.New("--cli needs a value: claude or codex")
+				return opts, errors.New("--cli needs a value: claude or codex")
 			}
-			agent = args[i+1]
+			opts.Agent = args[i+1]
 			i++
+		case "--name":
+			nameFlag = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flagName = args[i+1]
+				i++
+			}
+		case "--dry-run":
+			opts.DryRun = true
 		case "--args":
 			if i+1 < len(args) {
 				forwarded = append(forwarded, args[i+1])
 				i++
 			}
 		default:
+			if opts.Name == "" && len(forwarded) == 0 && !strings.HasPrefix(args[i], "-") && !strings.ContainsAny(args[i], " \t\r\n") {
+				opts.Name = args[i]
+				continue
+			}
 			forwarded = append(forwarded, args[i])
 		}
 	}
-	return name, path, agent, strings.Join(forwarded, " "), nil
+	if nameFlag {
+		if flagName == "" {
+			return opts, errors.New("--name needs a value")
+		}
+		if opts.Name != "" && opts.Name != flagName {
+			return opts, fmt.Errorf("two session names given: %q and --name %q (put words for the agent after --)", opts.Name, flagName)
+		}
+		opts.Name = flagName
+	}
+	opts.Args = strings.Join(forwarded, " ")
+	return opts, nil
 }
 
 // invalidNameChars matches characters that are not allowed in a session name.
@@ -278,17 +331,21 @@ Usage:
   claude-dashboard                                     Start the TUI dashboard
   claude-dashboard setup [--dry-run]                   Install helper scripts, configure tmux and Claude hooks
                                                        (--dry-run only shows what would change)
-  claude-dashboard new [NAME] [options]                Create a new session (name defaults to path)
-  claude-dashboard attach NAME                         Attach to a session directly
+  claude-dashboard new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
+  claude-dashboard attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook
   claude-dashboard --version                           Show version
   claude-dashboard --help                              Show this help
 
 New Session Options:
+  --name <name>        Session name, in any position (same as NAME)
   --path <dir>         Working directory (default: current dir)
   --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
   --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
+  --dry-run            Print the name, path, CLI, command and whether it would create or attach; change nothing
+  -- <words>           Pass every word after -- to the agent unchanged
+  NAME goes first or right after --path/--cli, before any agent option.
 
 Keybindings:
   enter   Attach to session

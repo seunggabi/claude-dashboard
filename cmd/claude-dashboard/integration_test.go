@@ -1,0 +1,531 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/app"
+	"github.com/seunggabi/claude-dashboard/internal/session"
+)
+
+// The test binary also plays the programs the integration tests run, under
+// symlinks with their names: an agent is recognised by its process name.
+func TestMain(m *testing.M) {
+	switch filepath.Base(os.Args[0]) {
+	case "claude-dashboard":
+		if v := os.Getenv("CDT_VERSION"); v != "" {
+			version = v
+		}
+		main()
+	case "claude", "codex":
+		fakeAgent()
+	default:
+		os.Exit(m.Run())
+	}
+}
+
+// fakeAgent records its arguments in $HOME and stays alive like an agent. With
+// the argument "exit" it ends at once.
+func fakeAgent() {
+	line := fmt.Sprintf("%s %q\n", filepath.Base(os.Args[0]), os.Args[1:])
+	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "agents.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, _ = f.WriteString(line)
+		_ = f.Close()
+	}
+	if len(os.Args) > 1 && os.Args[1] == "exit" {
+		return
+	}
+	time.Sleep(2 * time.Minute) // a limit, in case the cleanup never runs
+}
+
+// requireTool skips a test that needs a missing program, except in CI, where
+// a skip would hide that the test never runs.
+func requireTool(t *testing.T, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("%s is required in CI: %v", name, err)
+		}
+		t.Skipf("%s not found", name)
+	}
+	return path
+}
+
+// The aliases alias.sh writes must hand the words to "new" in an order that
+// parses as the README examples promise.
+func TestAliasesInZsh(t *testing.T) {
+	zsh := requireTool(t, "zsh")
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Prints its arguments, one per line.
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude-dashboard"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + home, "ZDOTDIR=" + home, "SHELL=" + zsh, "PATH=" + bin + ":" + os.Getenv("PATH")}
+
+	setup := exec.Command("bash", "../../alias.sh")
+	setup.Env = env
+	if out, err := setup.CombinedOutput(); err != nil {
+		t.Fatalf("alias.sh: %v\n%s", err, out)
+	}
+
+	tests := []struct {
+		line, words string // words are joined with "|"
+		want        app.NewOptions
+	}{
+		{"cdn k2", "new|k2", app.NewOptions{Name: "k2"}},
+		{"cxn", "new|--cli|codex", app.NewOptions{Agent: "codex"}},
+		{"cxn k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
+		{"cxn k2 --path /tmp/x --model o3", "new|--cli|codex|k2|--path|/tmp/x|--model|o3",
+			app.NewOptions{Agent: "codex", Name: "k2", Path: "/tmp/x", Args: "--model o3"}},
+		{"cxn --name k2 -- 'fix the bug'", "new|--cli|codex|--name|k2|--|fix the bug",
+			app.NewOptions{Agent: "codex", Name: "k2", Rest: []string{"fix the bug"}}},
+	}
+	for _, tt := range tests {
+		// eval: zsh expands aliases while it reads a line, so the line must be
+		// read after .zshrc has run.
+		cmd := exec.Command(zsh, "-c", `. "$HOME/.zshrc"; eval "$1"`, "zsh", tt.line)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		words := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if err != nil || strings.Join(words, "|") != tt.words {
+			t.Errorf("%s: got %q, %v; want %q", tt.line, words, err, tt.words)
+			continue
+		}
+		got, err := parseNewArgs(words[1:])
+		if err != nil || got.Agent != tt.want.Agent || got.Name != tt.want.Name || got.Path != tt.want.Path ||
+			got.Args != tt.want.Args || strings.Join(got.Rest, "|") != strings.Join(tt.want.Rest, "|") {
+			t.Errorf("%s: parsed as %+v, %v; want %+v", tt.line, got, err, tt.want)
+		}
+	}
+}
+
+// sandbox is a tmux server of its own, with fake agents. Nothing in it can
+// reach the tmux server of the person who runs the tests.
+type sandbox struct {
+	t         *testing.T
+	env       []string
+	bin, work string
+	home      string
+	socket    string
+}
+
+func newSandbox(t *testing.T) *sandbox {
+	t.Helper()
+	requireTool(t, "tmux")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &sandbox{t: t, home: t.TempDir(), work: filepath.Join(t.TempDir(), "app")}
+	s.bin = filepath.Join(s.home, "bin")
+	for _, dir := range []string{s.bin, s.work} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"claude-dashboard", "claude", "codex"} {
+		if err := os.Symlink(self, filepath.Join(s.bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Not t.TempDir: a socket path has a length limit of about 100 bytes.
+	tmuxDir, err := os.MkdirTemp("/tmp", "cdt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketDir := filepath.Join(tmuxDir, fmt.Sprintf("tmux-%d", os.Getuid()))
+	s.socket = filepath.Join(socketDir, "default")
+	// tmux -S does not create it, unlike a tmux without -S.
+	if err := os.Mkdir(socketDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Written out in full, so that TMUX is not passed on.
+	s.env = []string{
+		"HOME=" + s.home, "TMUX_TMPDIR=" + tmuxDir, "SHELL=/bin/sh", "TERM=xterm",
+		"PATH=" + s.bin + ":" + os.Getenv("PATH"), "CLAUDE_DASHBOARD_NO_SETUP=1",
+	}
+	t.Cleanup(func() {
+		_, _ = s.tmux("kill-server")
+		for _, path := range []string{s.socket, socketDir, tmuxDir} {
+			_ = os.Remove(path)
+		}
+	})
+	return s
+}
+
+// tmux runs a tmux command on the sandbox's socket, named in full.
+func (s *sandbox) tmux(args ...string) (string, error) {
+	cmd := exec.Command("tmux", append([]string{"-S", s.socket}, args...)...)
+	cmd.Env = s.env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// run runs claude-dashboard in the work directory. Without a terminal a
+// successful "new" still ends with an error, from the attach.
+func (s *sandbox) run(args ...string) string {
+	cmd := exec.Command(filepath.Join(s.bin, "claude-dashboard"), args...)
+	cmd.Env, cmd.Dir = s.env, s.work
+	out, _ := cmd.CombinedOutput()
+	return string(out)
+}
+
+// sessions returns the pane PID of every session, by session name.
+func (s *sandbox) sessions() map[string]string {
+	sessions := map[string]string{}
+	out, err := s.tmux("list-panes", "-a", "-F", "#{session_name} #{pane_pid}")
+	if err != nil { // no server yet
+		return sessions
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if name, pid, ok := strings.Cut(line, " "); ok {
+			sessions[name] = pid
+		}
+	}
+	return sessions
+}
+
+// waitForAgents waits until the fake agents have logged exactly these lines:
+// a session counts as claude until its agent process is up.
+func (s *sandbox) waitForAgents(want ...string) {
+	s.t.Helper()
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		log, _ := os.ReadFile(filepath.Join(s.home, "agents.log"))
+		if got = strings.TrimSpace(string(log)); got == strings.Join(want, "\n") {
+			return
+		}
+	}
+	s.t.Fatalf("agents started:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+}
+
+func TestNew_claudeAndCodexSideBySide(t *testing.T) {
+	s := newSandbox(t)
+
+	out := s.run("new")
+	s.waitForAgents("claude []")
+	unnamed := ""
+	for name := range s.sessions() {
+		unnamed = name
+	}
+	if !strings.HasSuffix(unnamed, "-app") {
+		t.Fatalf("after claude: session %q\n%s", unnamed, out)
+	}
+	// k22 first, so that k2 is a prefix of a running session.
+	s.run("new", "--cli", "codex", "k22")
+	s.waitForAgents("claude []", "codex []")
+	s.run("new", "--cli", "codex", "k2", "--", "fix it; $(now)")
+	log := []string{"claude []", "codex []", `codex ["fix it; $(now)"]`}
+	s.waitForAgents(log...)
+
+	before := s.sessions()
+	if len(before) != 3 || before[unnamed] == "" || before["cd-k2"] == "" || before["cd-k22"] == "" {
+		t.Fatalf("sessions = %v, want %s, cd-k2 and cd-k22", before, unnamed)
+	}
+
+	// The same commands again come back, the other CLI is refused, a dry run
+	// only tells. None of them touches a session.
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"new", "--cli", "codex", "k2"}, "Attaching to existing session 'cd-k2'"},
+		{[]string{"new", "--cli", "codex", "k22"}, "Attaching to existing session 'cd-k22'"},
+		{[]string{"new", "--cli", "claude", "k2"}, "claude-dashboard new --name=k2-claude --cli claude"},
+		{[]string{"new", "--cli", "codex", "k", "--dry-run"}, "Action:  create a new session"},
+		{[]string{"new", "--cli", "codex", "k2", "--dry-run"}, "Action:  attach to the existing session"},
+		{[]string{"new", "--cli", "claude", "k2", "--dry-run"}, "Action:  conflict"},
+	} {
+		if out := s.run(tt.args...); !strings.Contains(out, tt.want) {
+			t.Errorf("%q printed\n%s\nwant %q", tt.args, out, tt.want)
+		}
+	}
+	if after := s.sessions(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("sessions changed from %v to %v", before, after)
+	}
+	s.waitForAgents(log...)
+}
+
+func TestNew_unnamedAgentsShareADirectory(t *testing.T) {
+	s := newSandbox(t)
+
+	out := s.run("new", "--dry-run")
+	if got := s.sessions(); len(got) != 0 || !strings.Contains(out, "Action:  create") {
+		t.Fatalf("dry run: sessions %v, output\n%s", got, out)
+	}
+	s.run("new")
+	s.waitForAgents("claude []")
+	s.run("new", "--cli", "codex")
+	s.waitForAgents("claude []", "codex []")
+	s.run("new")
+	s.run("new", "--cli", "codex")
+
+	got := s.sessions()
+	plain, suffixed := 0, 0
+	for name := range got {
+		if strings.HasSuffix(name, "-app") {
+			plain++
+		} else if strings.HasSuffix(name, "-app-codex") {
+			suffixed++
+		}
+	}
+	if len(got) != 2 || plain != 1 || suffixed != 1 {
+		t.Errorf("sessions = %v, want one -app and one -app-codex", got)
+	}
+	s.waitForAgents("claude []", "codex []")
+}
+
+// tmux also finds a session by the start of its name. When a new session ends
+// at once, attaching must fail and not land in one with a longer name.
+func TestNew_endedSessionIsNotMistakenForAnother(t *testing.T) {
+	s := newSandbox(t)
+	s.run("new", "--cli", "codex", "k22")
+	s.waitForAgents("codex []")
+	before, _ := s.tmux("show-options", "-t", "=cd-k22:")
+
+	s.run("new", "--cli", "codex", "k2", "--", "exit")
+	s.waitForAgents("codex []", `codex ["exit"]`)
+	for deadline := time.Now().Add(10 * time.Second); s.sessions()["cd-k2"] != "" && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	out := s.run("attach", "cd-k2")
+	if !strings.Contains(out, "can't find session") {
+		t.Errorf("attach to the ended cd-k2 printed\n%s", out)
+	}
+	if after, _ := s.tmux("show-options", "-t", "=cd-k22:"); after != before || before == "" {
+		t.Errorf("cd-k22 options changed from %q to %q", before, after)
+	}
+}
+
+// tmux expands formats in the directory given to "new-session -c", and #(...)
+// in a format runs a shell command. A cloned repository can carry such a name.
+func TestNew_directoryNameIsTakenLiterally(t *testing.T) {
+	s := newSandbox(t)
+	marker := filepath.Join(s.home, "marker")
+	s.env = append(s.env, "CDT_MARKER="+marker) // a directory name cannot hold a "/"
+
+	for i, base := range []string{"x#(touch $CDT_MARKER)", "w#S", "y#{session_name}"} {
+		dir := filepath.Join(s.work, base)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("d%d", i)
+		out := s.run("new", name, "--path", dir)
+		for _, format := range []string{"#{session_path}", "#{pane_current_path}"} {
+			var got string
+			for deadline := time.Now().Add(5 * time.Second); got != dir && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				got, _ = s.tmux("display-message", "-p", "-t", "=cd-"+name+":", format)
+			}
+			if got != dir {
+				t.Errorf("%s = %q, want %q\n%s", format, got, dir, out)
+			}
+		}
+	}
+	// The command of a format runs in the background.
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the command in the directory name ran")
+	}
+}
+
+func TestNew_doesNotEnterAnotherDirectory(t *testing.T) {
+	s := newSandbox(t)
+	s.run("new", "--cli", "codex")
+	s.waitForAgents("codex []")
+	before := s.sessions()
+
+	s.work += "-codex" // its default name is the one codex got in "app"
+	if err := os.Mkdir(s.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.run("new"); !strings.Contains(out, "session already exists") {
+		t.Errorf("new in app-codex printed\n%s", out)
+	}
+	if after := s.sessions(); len(before) != 1 || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("sessions changed from %v to %v", before, after)
+	}
+}
+
+// The command a conflict prints must ask for the same thing again.
+func TestNew_conflictCommandKeepsEveryOption(t *testing.T) {
+	s := newSandbox(t)
+	s.run("new", "k2")
+	s.waitForAgents("claude []")
+	dir := filepath.Join(s.work, "it's here")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"--cli", "codex", "k2", "--path", dir, "-c", "--args", "--model 'o 3'", "--", "fix it; $(now)", "", "--cli", "--"}
+	want, err := parseNewArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, ok := strings.Cut(s.run(append([]string{"new"}, args...)...), "claude-dashboard new ")
+	if !ok {
+		t.Fatal("no command printed")
+	}
+	out, err := exec.Command("sh", "-c", `printf '%s\001' `+command).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	got, err := parseNewArgs(strings.Split(strings.TrimSuffix(string(out), "\x01"), "\x01"))
+	want.Name = "k2-codex"
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%s\nparsed as %+v, %v\nwant      %+v", command, got, err, want)
+	}
+}
+
+func TestNew_worksWithoutPsWhenNoSessionIsInTheWay(t *testing.T) {
+	s := newSandbox(t)
+	if err := os.WriteFile(filepath.Join(s.bin, "ps"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.run("new", "k2")
+	s.waitForAgents("claude []")
+	if out := s.run("new", "--cli", "codex", "k2"); !strings.Contains(out, "ps failed") {
+		t.Errorf("codex k2 without ps printed\n%s", out)
+	}
+	s.run("new", "--cli", "codex", "k3")
+	s.waitForAgents("claude []", "codex []")
+}
+
+// A release build caches its version at every start and offers the tmux setup
+// on a terminal. A dry run does neither.
+func TestNew_dryRunSkipsTheStartupChores(t *testing.T) {
+	s := newSandbox(t)
+	s.env = append(s.env, "CDT_VERSION=v9.9.9", "CLAUDE_DASHBOARD_NO_SETUP=")
+	cache := filepath.Join(s.home, ".cache")
+
+	// A tmux pane is the terminal the setup prompt needs.
+	if out, err := s.tmux("new-session", "-d", "-s", "terminal", "-c", s.work, "claude-dashboard new --dry-run; sleep 60"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var screen string
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		screen, _ = s.tmux("capture-pane", "-p", "-t", "=terminal:")
+		if strings.Contains(screen, "Action:") || strings.Contains(screen, "[y/N]") {
+			break
+		}
+	}
+	if !strings.Contains(screen, "Action:") || strings.Contains(screen, "First run") {
+		t.Errorf("dry run on a terminal shows\n%s", screen)
+	}
+	if _, err := os.Stat(cache); err == nil {
+		t.Error("dry run wrote the version cache")
+	}
+	// After "--" it is a word for the agent, and the run a real one.
+	s.run("new", "k2", "--", "--dry-run")
+	s.waitForAgents(`claude ["--dry-run"]`)
+	if _, err := os.Stat(cache); err != nil {
+		t.Errorf("a real run wrote no version cache: %v", err)
+	}
+}
+
+// The history script shows the file path, which holds the session name, with
+// display-message, and tmux expands formats in that text.
+func TestSaveHistory_messageShowsTheNameLiterally(t *testing.T) {
+	s := newSandbox(t)
+	realTmux := requireTool(t, "tmux")
+	// Without a client a message goes nowhere: "-p" prints the expanded text.
+	shim := "#!/bin/sh\nif [ \"$1\" = display-message ] && [ \"$2\" != -p ]; then shift; set -- display-message -p \"$@\"; fi\nexec " +
+		session.ShellQuote(realTmux) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(s.bin, "tmux"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "h#S#(touch marker)#{pane_id}"
+	// new-session expands the name as well, so "##" stands for "#".
+	out, err := s.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", strings.ReplaceAll(name, "#", "##"), "echo hello; sleep 60")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	cmd := exec.Command("bash", "../../internal/setup/scripts/tmux-save-history.sh")
+	// The sandbox's own server and pane, as run-shell would set them.
+	cmd.Env = append(s.env, "TMUX="+s.socket+",0,0", "TMUX_PANE="+out)
+	message, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(message), "tmux-history_"+name+"_") {
+		t.Errorf("message = %q, %v; want the literal name %s", message, err, name)
+	}
+}
+
+// Without a UTF-8 locale tmux prints other characters as "_", and a session's
+// directory would no longer look like the one "new" runs in.
+func TestNew_nonASCIIDirectoryInAnyLocale(t *testing.T) {
+	utf8 := "LC_ALL=C.UTF-8"
+	if runtime.GOOS == "darwin" {
+		utf8 = "LC_ALL=en_US.UTF-8"
+	}
+	// CDT_LOCALE stands for no locale variable at all.
+	locales := []string{"CDT_LOCALE=none", "LC_ALL=C", utf8}
+	for _, server := range locales {
+		t.Run("server "+server, func(t *testing.T) {
+			s := newSandbox(t)
+			s.work = filepath.Join(s.work, "한글")
+			if err := os.Mkdir(s.work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			base := s.env
+			s.env = append(base[:len(base):len(base)], server)
+			s.run("new") // starts the server
+			s.waitForAgents("claude []")
+			for _, client := range locales {
+				s.env = append(base[:len(base):len(base)], client)
+				if out := s.run("new"); !strings.Contains(out, "Attaching to existing session") {
+					t.Errorf("client %s: new printed\n%s", client, out)
+				}
+				if out := s.run("new", "--dry-run"); !strings.Contains(out, "/한글\n") {
+					t.Errorf("client %s: dry run printed\n%s", client, out)
+				}
+			}
+			if got := s.sessions(); len(got) != 1 {
+				t.Errorf("sessions = %v, want one", got)
+			}
+		})
+	}
+}
+
+func TestNew_everySpellingOfAPathGivesOneName(t *testing.T) {
+	s := newSandbox(t)
+	parent := filepath.Join(s.home, "code")
+	s.work = filepath.Join(parent, "app")
+	if err := os.MkdirAll(s.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("app", filepath.Join(parent, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// As a shell sets it: links above the directory stay.
+	s.env = append(s.env, "PWD="+s.work)
+	for path, want := range map[string]string{
+		s.work:                      "cd-code-app",
+		s.work + "/":                "cd-code-app",
+		parent + "/other/../app/./": "cd-code-app",
+		"~/code/app":                "cd-code-app",
+		"../../code/app":            "cd-code-app",
+		".":                         "cd-code-app",
+		parent + "/link":            "cd-code-link", // sessions keep the name of the link
+	} {
+		if out := s.run("new", "--dry-run", "--path", path); !strings.HasPrefix(out, "Name:    "+want+"\n") {
+			t.Errorf("--path %s: want %s, got\n%s", path, want, out)
+		}
+	}
+}

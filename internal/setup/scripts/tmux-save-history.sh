@@ -39,8 +39,9 @@ fi
 # Get file size for user feedback
 FILE_SIZE=$(du -h "$FILEPATH" | cut -f1)
 
-# Display success message with file size
-tmux display-message "✓ History saved (${FILE_SIZE}): ${FILEPATH}"
+# Display success message with file size. tmux expands formats in a message, and
+# the path holds the session name: "##" is a literal "#".
+tmux display-message "✓ History saved (${FILE_SIZE}): ${FILEPATH//\#/##}"
 
 # Optional: Open the file location in Finder (macOS only)
 if [[ "$OSTYPE" == "darwin"* ]]; then

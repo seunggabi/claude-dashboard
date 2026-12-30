@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -800,24 +801,28 @@ func attach(name string) error {
 	// Show the session name in its dashboard color. Session options only, so
 	// the global tmux config and other sessions are left alone.
 	left := fmt.Sprintf("#[bg=colour%s,fg=black,bold] #S #[default] ", styles.SessionColor(name))
+	// "=" forces an exact match: when the session has just ended, a bare name
+	// would reach another one that starts with it (k2 and k22). set-option
+	// takes a pane target, which needs the ":" for that.
+	exact := "=" + name
 	_ = exec.Command("tmux",
-		"set-option", "-t", name, "status-left", left, ";",
-		"set-option", "-t", name, "status-left-length", "40").Run()
+		"set-option", "-t", exact+":", "status-left", left, ";",
+		"set-option", "-t", exact+":", "status-left-length", "40").Run()
 
 	// Inside tmux (e.g. the Ctrl+B g popup) attach-session would nest, so move
 	// this client to the session instead.
 	// ponytail: switch-client picks tmux's current client; pass -c if several
 	// clients share one session and the wrong one moves.
 	if insideTmux() {
-		return exec.Command("tmux", "switch-client", "-t", name).Run()
+		return exec.Command("tmux", "switch-client", "-t", exact).Run()
 	}
 
 	// Drain stdin right before attach to consume any pending DA1 response.
 	DrainStdin()
 	// Background: detect and clean DA1 residue (?6c) from pane
-	go cleanDA1(name)
+	go cleanDA1(exact + ":")
 	// TERM=tmux-256color prevents the DA1 query.
-	cmd := exec.Command("tmux", "attach-session", "-t", name)
+	cmd := exec.Command("tmux", "attach-session", "-t", exact)
 	cmd.Env = append(os.Environ(), "TERM=tmux-256color")
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -949,27 +954,180 @@ func formatStatusSummary(sessions []session.Session) string {
 	return strings.Join(parts, " ") + " | "
 }
 
-// CreateSession creates a new session from CLI (non-TUI). An empty agent
-// means the configured one.
-func CreateSession(name, projectDir, agent, claudeArgs string) error {
-	asked := agent != ""
-	if !asked {
-		agent = config.Load().Agent
+// NewOptions is what the "new" command was asked to do.
+type NewOptions struct {
+	Name        string // "" means a name derived from DefaultName
+	DefaultName string
+	Path        string   // as typed, "" means the current directory
+	Agent       string   // "" means the configured one
+	Args        string   // agent arguments, put into the shell command as they are
+	Rest        []string // the words after "--", each passed on as one argument
+	DryRun      bool     // resolve only, change nothing
+}
+
+// SessionPlan is the session a NewOptions resolves to.
+type SessionPlan struct {
+	Name    string // without the prefix
+	Agent   string
+	Dir     string
+	Command string // "" when the session exists
+	Exists  bool   // attach to the running session instead of creating one
+	Taken   bool   // another session has the name: an error, nothing to do
+}
+
+// sessionSource tells planSession about the running tmux sessions.
+// *session.Manager is the real one.
+type sessionSource interface {
+	SessionPaths(context.Context) (map[string]string, error)
+	SessionAgent(ctx context.Context, name string) (string, error)
+}
+
+// planSession decides which session opts means and whether it exists. agent is
+// the configured one.
+//
+// Two directories can lead to one default name (app-codex: codex in app, or
+// claude in app-codex). So when the user gave no name, only a session of the
+// same directory is taken for theirs.
+func planSession(opts NewOptions, agent string, src sessionSource) (SessionPlan, error) {
+	ctx := context.Background()
+	if opts.Agent != "" {
+		agent = opts.Agent
 	}
-	client, err := tmux.NewClient()
+	plan := SessionPlan{Name: opts.Name, Agent: agent}
+	var err error
+	plan.Dir, plan.Command, err = session.Prepare(cmp.Or(opts.Path, "."), agent, opts.Args, opts.Rest...)
 	if err != nil {
-		return fmt.Errorf("tmux is required: %w", err)
+		return plan, err
 	}
-	mgr := session.NewManager(client)
-	err = mgr.Create(context.Background(), name, projectDir, agent, claudeArgs)
-	// --cli must not attach to a session that runs the other agent.
-	if asked && errors.Is(err, session.ErrSessionExists) {
-		sessions, _ := mgr.List(context.Background())
-		for _, s := range sessions {
-			if s.Name == session.SessionPrefix+name && s.Agent != agent {
-				return fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", s.Name, s.Agent, agent)
+	paths, err := src.SessionPaths(ctx)
+	if err != nil {
+		// Without the list a name in use, or the other agent, goes unnoticed.
+		return plan, fmt.Errorf("cannot list the existing sessions: %w", err)
+	}
+
+	// The first agent owns the plain default name, so that every agent can
+	// have an unnamed session in one directory.
+	suffixed := false
+	if opts.Name == "" {
+		plan.Name = opts.DefaultName
+		if agent != tmux.AgentNames[0] {
+			// Up to v0.24.0 every agent used the plain name: go on with such a
+			// session unless the agent already has one under its own name.
+			runsHere := func(name string) (bool, error) {
+				name = session.SessionPrefix + name
+				if !sameDir(paths[name], plan.Dir) {
+					return false, nil
+				}
+				running, err := src.SessionAgent(ctx, name)
+				return running == agent, err
+			}
+			own := opts.DefaultName + "-" + agent
+			ownRuns, err := runsHere(own)
+			if err != nil {
+				return plan, err
+			}
+			legacy := false
+			if !ownRuns {
+				if legacy, err = runsHere(opts.DefaultName); err != nil {
+					return plan, err
+				}
+			}
+			if !legacy {
+				plan.Name, suffixed = own, true
 			}
 		}
 	}
-	return err
+	if err := tmux.ValidateSessionName(plan.SessionName()); err != nil {
+		return plan, err
+	}
+
+	path, ok := paths[plan.SessionName()]
+	if !ok {
+		return plan, nil
+	}
+	elsewhere := opts.Name == "" && !sameDir(path, plan.Dir)
+	// --cli must not attach to a session that runs the other agent, nor may a
+	// suffixed name.
+	agentMatters := opts.Agent != "" || suffixed
+	other, err := src.SessionAgent(ctx, plan.SessionName())
+	if err != nil {
+		if agentMatters && !elsewhere {
+			return plan, err
+		}
+		other = "an unknown CLI"
+	}
+	if elsewhere || agentMatters && other != agent {
+		plan.Taken = true
+		return plan, fmt.Errorf("%w: %s runs %s in %s; to start %s under a free name:\n  %s",
+			session.ErrSessionExists, plan.SessionName(), other, path, agent, freeCommand(opts, plan, paths))
+	}
+	plan.Agent, plan.Dir, plan.Command, plan.Exists = other, path, "", true
+	return plan, nil
+}
+
+// sameDir reports whether two paths lead to one existing directory.
+func sameDir(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// freeCommand is the command that does what opts asks for under a name no
+// session has: k2-codex, then k2-codex-2 and so on.
+func freeCommand(opts NewOptions, plan SessionPlan, paths map[string]string) string {
+	base := strings.TrimSuffix(plan.Name, "-"+plan.Agent) + "-" + plan.Agent
+	name := base
+	for i := 2; ; i++ {
+		if _, used := paths[session.SessionPrefix+name]; !used {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, i)
+	}
+
+	command := "claude-dashboard new --name=" + name + " --cli " + plan.Agent
+	if opts.Path != "" {
+		command += " --path " + session.ShellQuote(opts.Path)
+	}
+	if opts.Args != "" {
+		command += " --args " + session.ShellQuote(opts.Args)
+	}
+	if len(opts.Rest) > 0 {
+		command += " --"
+	}
+	for _, word := range opts.Rest {
+		command += " " + session.ShellQuote(word)
+	}
+	return command
+}
+
+// SessionName is the tmux session name.
+func (p SessionPlan) SessionName() string { return session.SessionPrefix + p.Name }
+
+// String describes the plan for "new --dry-run".
+func (p SessionPlan) String() string {
+	action, command := "create a new session", p.Command
+	switch {
+	case p.Exists:
+		action, command = "attach to the existing session", "(already running)"
+	case p.Taken:
+		action = "conflict, the name is taken"
+	}
+	return fmt.Sprintf("Name:    %s\nPath:    %s\nCLI:     %s\nCommand: %s\nAction:  %s\n",
+		p.SessionName(), p.Dir, p.Agent, command, action)
+}
+
+// CreateSession creates a new session from CLI (non-TUI), unless the returned
+// plan says that it exists. On an error there is nothing to attach to. With
+// opts.DryRun it only returns the plan.
+func CreateSession(opts NewOptions) (SessionPlan, error) {
+	client, err := tmux.NewClient()
+	if err != nil {
+		return SessionPlan{}, fmt.Errorf("tmux is required: %w", err)
+	}
+	mgr := session.NewManager(client)
+	plan, err := planSession(opts, config.Load().Agent, mgr)
+	if err != nil || plan.Exists || opts.DryRun {
+		return plan, err
+	}
+	return plan, mgr.Create(context.Background(), plan.Name, plan.Dir, plan.Agent, opts.Args, opts.Rest...)
 }
