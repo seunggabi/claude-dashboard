@@ -221,6 +221,18 @@ func (s *State) Tasks() []Task {
 // Read reports whether the receiver has marked the record as read.
 func (s *State) Read(id string) bool { return s.read[id] }
 
+// Unread returns the records sent to this session that it has not marked as
+// read, in sequence order.
+func (s *State) Unread(instance string) []Record {
+	var out []Record
+	for _, r := range s.Records {
+		if instance != "" && r.To.ID == instance && !s.read[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // Thread returns the record and every reply below it, in sequence order,
 // without read marks.
 func (s *State) Thread(id string) ([]Record, error) {

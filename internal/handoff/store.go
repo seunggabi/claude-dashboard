@@ -20,7 +20,10 @@ type Store struct {
 	dir     string
 	project string
 
-	write func(*os.File, []byte) error // replaced in tests
+	// Replaced in tests.
+	write func(*os.File, []byte) error
+	sync  func(*os.File) error
+	read  func(path string) ([]byte, error)
 }
 
 // project is the content of project.json.
@@ -41,7 +44,8 @@ func Open(root, dir string) (*Store, error) {
 	if root, err = filepath.Abs(root); err != nil {
 		return nil, err
 	}
-	return &Store{root: root, dir: filepath.Join(root, projectID(path)), project: path, write: writeAll}, nil
+	return &Store{root: root, dir: filepath.Join(root, projectID(path)), project: path,
+		write: writeAll, sync: (*os.File).Sync, read: readPrivate}, nil
 }
 
 // ProjectID names the project; worktrees of a repository have the same one.
@@ -55,14 +59,17 @@ func (s *Store) path(parts ...string) string {
 	return filepath.Join(append([]string{s.dir}, parts...)...)
 }
 
-// checkDirs refuses a mailbox with a symbolic link in place of a directory.
-func (s *Store) checkDirs() error {
-	for _, dir := range []string{s.root, s.dir, s.path("tmp"), s.path("log")} {
-		if err := checkDir(dir); err != nil {
-			return err
+// exists reports whether the project has a mailbox, enabled or not. A symbolic
+// link in place of a directory is an error.
+func (s *Store) exists() (bool, error) {
+	for _, dir := range []string{s.root, s.dir} {
+		if err := checkDir(dir); errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Store) readProject() (project, error) {
@@ -86,12 +93,8 @@ func (s *Store) readProject() (project, error) {
 // Enabled reports whether the user turned handoff on for this project. It only
 // reads.
 func (s *Store) Enabled() (bool, error) {
-	for _, dir := range []string{s.root, s.dir} {
-		if err := checkDir(dir); errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		} else if err != nil {
-			return false, err
-		}
+	if ok, err := s.exists(); err != nil || !ok {
+		return false, err
 	}
 	p, err := s.readProject()
 	return p.Enabled, err
@@ -99,11 +102,20 @@ func (s *Store) Enabled() (bool, error) {
 
 // Enable turns handoff on and creates the mailbox if there is none.
 func (s *Store) Enable() error {
-	if err := os.MkdirAll(filepath.Dir(s.root), dirMode); err != nil {
+	home := filepath.Dir(s.root)
+	if err := os.MkdirAll(home, dirMode); err != nil {
+		return err
+	}
+	if err := s.syncDir(filepath.Dir(home)); err != nil {
 		return err
 	}
 	for _, dir := range []string{s.root, s.dir, s.path("tmp"), s.path("log")} {
-		if err := makeDir(dir); err != nil {
+		if dir == s.path("log") {
+			if err := s.checkLost(); err != nil {
+				return err
+			}
+		}
+		if err := s.makeDir(dir); err != nil {
 			return err
 		}
 	}
@@ -113,7 +125,7 @@ func (s *Store) Enable() error {
 // Disable turns handoff off and keeps the records. When it returns, no writer
 // can add a record any more.
 func (s *Store) Disable() error {
-	if on, err := s.Enabled(); err != nil || !on {
+	if ok, err := s.exists(); err != nil || !ok {
 		return err
 	}
 	return s.setEnabled(false)
@@ -121,8 +133,9 @@ func (s *Store) Disable() error {
 
 func (s *Store) setEnabled(on bool) error {
 	return s.exclusive(func(p project) error {
-		if p.V != 0 && p.Enabled == on {
-			return nil
+		if p.Enabled == on {
+			// The call that wrote it may have failed on exactly this sync.
+			return s.syncDir(s.dir)
 		}
 		data, err := encode(project{V: Version, Path: s.project, Enabled: on})
 		if err != nil {
@@ -135,7 +148,22 @@ func (s *Store) setEnabled(on bool) error {
 // exclusive runs fn as the only writer, after finishing what a killed writer
 // left undone.
 func (s *Store) exclusive(fn func(project) error) error {
-	if err := s.checkDirs(); err != nil {
+	for _, dir := range []string{s.root, s.dir} {
+		if err := checkDir(dir); err != nil {
+			return err
+		}
+	}
+	// A backup may have dropped tmp as an empty directory.
+	if err := checkDir(s.path("tmp")); errors.Is(err, fs.ErrNotExist) {
+		// No sync: if it is lost again, it is created again.
+		if err := os.Mkdir(s.path("tmp"), dirMode); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	// A missing log is for scan to report. Disable works without it.
+	if err := checkDir(s.path("log")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	unlock, err := s.lock(syscall.LOCK_EX)
@@ -156,84 +184,138 @@ func (s *Store) exclusive(fn func(project) error) error {
 	return fn(p)
 }
 
-// readLog returns the log records with a sequence above after, in order. The
+// scan calls fn for each file of the log with a sequence above after, in order,
+// until fn returns false. Exactly one of its arguments is set. Files with an
+// unknown name have no place in the order and come first, when after is 0. The
 // caller holds the lock.
-func (s *Store) readLog(after uint64) ([]Record, []Damaged, error) {
+func (s *Store) scan(after uint64, fn func(*Record, *Damaged) bool) error {
 	pruned, err := s.pendingPrune()
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	entries, err := os.ReadDir(s.path("log")) // sorted by name, so by sequence
+	if errors.Is(err, fs.ErrNotExist) {
+		return s.checkLost()
+	}
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	gone := map[string]bool{}
 	for _, name := range pruned {
 		gone[name] = true
 	}
-	var records []Record
-	var damaged []Damaged
+	if after == 0 {
+		for _, e := range entries {
+			d, ok := parseName(e.Name())
+			if ok || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			d.Reason, d.Blocking = "unexpected file name", true
+			if !fn(nil, &d) {
+				return nil
+			}
+		}
+	}
+	first := fmt.Sprintf("%012d", after+1)
 	var last uint64
 	for _, e := range entries {
 		name := e.Name()
+		if name < first || gone[name] {
+			continue
+		}
 		d, ok := parseName(name)
-		if strings.HasPrefix(name, ".") || gone[name] || d.Seq <= after && (ok || after > 0) {
+		if !ok {
 			continue
 		}
 		switch {
-		case !ok:
-			d.Reason = "unexpected file name"
 		case d.Seq == last:
 			d.Reason = "the sequence is used twice"
 		default:
 			last = d.Seq
-			data, err := readPrivate(s.path("log", name))
+			data, err := s.read(s.path("log", name))
 			switch {
 			case errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE):
-				return nil, nil, err // our problem, not the record's
+				return err // our problem, not the record's
 			case errors.Is(err, ErrUnsafePath):
 				d.Reason = "not a regular file"
+			case errors.Is(err, ErrTooLarge):
+				d.Reason, d.Blocking = "larger than any record of this version", true
 			case err != nil:
 				d.Reason = "cannot be read"
 			default:
 				r, bad := decode(name, data)
 				if bad == nil {
-					records = append(records, r)
+					if !fn(&r, nil) {
+						return nil
+					}
 					continue
 				}
 				d = *bad
 			}
 		}
-		damaged = append(damaged, d)
+		if !fn(nil, &d) {
+			return nil
+		}
 	}
-	return records, damaged, nil
+	return nil
 }
 
-// view reads the log under the shared lock. The lock is needed: a directory
-// that is listed while files are added may show a new file and miss an older
-// one, and a page cursor would then pass the older one for ever. Under the lock
-// no writer is between choosing a sequence and the rename, so every sequence up
-// to the highest one seen is final. It also keeps a prune from running halfway
-// through a read.
-func (s *Store) view(after uint64) ([]Record, []Damaged, error) {
-	err := s.checkDirs()
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil // never enabled
+// checkLost returns an error when the log directory of a finished mailbox is
+// missing. That is never taken for an empty log, and Enable does not make a new
+// one: its sequences would start again below the cursors of the readers. Someone
+// who knows that it was empty can create it.
+func (s *Store) checkLost() error {
+	if _, err := os.Lstat(s.path("log")); !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	if err != nil {
-		return nil, nil, err
+	if p, err := s.readProject(); err != nil || p.V == 0 {
+		return err // Enable has not finished yet
+	}
+	return fmt.Errorf("%w: the directory %s is missing", ErrDamaged, s.path("log"))
+}
+
+// readLog returns the whole log. The caller holds the lock.
+func (s *Store) readLog() (records []Record, damaged []Damaged, err error) {
+	err = s.scan(0, func(r *Record, d *Damaged) bool {
+		if r != nil {
+			records = append(records, *r)
+		} else {
+			damaged = append(damaged, *d)
+		}
+		return true
+	})
+	return records, damaged, err
+}
+
+// view runs fn under the shared lock, or not at all when there is no mailbox.
+// The lock is needed: a directory that is listed while files are added may show
+// a new file and miss an older one, and a page cursor would then pass the older
+// one for ever. Under the lock no writer is between choosing a sequence and the
+// rename, so every sequence up to the highest one seen is final. It also keeps a
+// prune from running halfway through a read.
+func (s *Store) view(fn func() error) error {
+	if ok, err := s.exists(); err != nil || !ok {
+		return err
+	}
+	if err := checkDir(s.path("log")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	unlock, err := s.lock(syscall.LOCK_SH)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer unlock()
-	return s.readLog(after)
+	return fn()
 }
 
 // State restores the current state from the log.
 func (s *Store) State() (*State, error) {
-	records, damaged, err := s.view(0)
+	var records []Record
+	var damaged []Damaged
+	err := s.view(func() (err error) {
+		records, damaged, err = s.readLog()
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -241,15 +323,15 @@ func (s *Store) State() (*State, error) {
 }
 
 // current folds the log for a writer, and refuses to go on when a newer program
-// has written to it.
+// may have written to it.
 func (s *Store) current() (*State, error) {
-	records, damaged, err := s.readLog(0)
+	records, damaged, err := s.readLog()
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range damaged {
-		if d.Newer {
-			return nil, fmt.Errorf("%w: record %s", ErrUnsupported, d.ID)
+		if d.Blocking {
+			return nil, fmt.Errorf("%w: %q in %s: %s", ErrUnsupported, d.File, s.path("log"), d.Reason)
 		}
 	}
 	return fold(records, damaged), nil
@@ -291,7 +373,7 @@ func (s *Store) Append(d Draft, check func(*State) error) (Record, error) {
 				}
 				out = r
 				// The first call may have failed on exactly this sync.
-				return syncDir(s.path("log"))
+				return s.syncDir(s.path("log"))
 			}
 		}
 		if err := st.admit(d); err != nil {

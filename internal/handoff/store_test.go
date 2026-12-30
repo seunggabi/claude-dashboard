@@ -600,6 +600,9 @@ func TestDamagedFilesAreIsolated(t *testing.T) {
 	if _, err := mustState(t, s).Thread(ids[1]); !errors.Is(err, ErrDamaged) {
 		t.Errorf("Thread: %v", err)
 	}
+	if err := os.Remove(s.path("log", "notes.json")); err != nil { // see TestUnknownFilesStopWrites
+		t.Fatal(err)
+	}
 	// The newest file is damaged; its sequence is still taken.
 	if r := mustAppend(t, s, message("next")); r.Seq != 6 {
 		t.Errorf("sequence %d, want 6", r.Seq)
@@ -623,7 +626,7 @@ func TestNewerVersionStopsWrites(t *testing.T) {
 			t.Errorf("Prune: %v", err)
 		}
 		page, err := s.List(Query{})
-		if err != nil || len(page.Records) != 1 || len(page.Damaged) != 1 || !page.Damaged[0].Newer || page.Damaged[0].ID != r.ID {
+		if err != nil || len(page.Records) != 1 || len(page.Damaged) != 1 || !page.Damaged[0].Blocking || page.Damaged[0].ID != r.ID {
 			t.Errorf("List: %+v, %v", page, err)
 		}
 	})
@@ -659,7 +662,8 @@ func TestSymbolicLinksAreRefused(t *testing.T) {
 			if _, err := s.Append(message("y"), nil); !errors.Is(err, ErrUnsafePath) {
 				t.Errorf("Append: %v", err)
 			}
-			if _, err := s.List(Query{}); !errors.Is(err, ErrUnsafePath) {
+			// A reader has no business in tmp.
+			if _, err := s.List(Query{}); !errors.Is(err, ErrUnsafePath) && name != "tmp" {
 				t.Errorf("List: %v", err)
 			}
 			if err := s.Enable(); !errors.Is(err, ErrUnsafePath) {
@@ -797,5 +801,99 @@ func TestProjectsDoNotMix(t *testing.T) {
 	data, err := os.ReadFile(one.path("project.json"))
 	if err != nil || !strings.Contains(string(data), one.ProjectPath()) {
 		t.Errorf("project.json = %s, %v", data, err)
+	}
+}
+
+func TestUnknownFilesStopWrites(t *testing.T) {
+	for name, data := range map[string]string{
+		"000000000002-abcdefghijklmnop---extra.json": `{"v":2}`,
+		"notes.json":                           "x",
+		"000000000002-abcdefghijklmnop--.json": `{"v":2,"body":"` + strings.Repeat("x", maxFile) + `"}`,
+	} {
+		s := newStore(t)
+		mustAppend(t, s, message("a"))
+		if err := os.WriteFile(s.path("log", name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(message("b"), nil); !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), name) {
+			t.Errorf("Append with %s: %v", name, err)
+		}
+		if err := s.Prune(Plan{}); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("Prune with %s: %v", name, err)
+		}
+		page, err := s.List(Query{})
+		if err != nil || !slices.Equal(bodies(page.Records), []string{"a"}) || len(page.Damaged) != 1 || page.Damaged[0].File != name {
+			t.Errorf("List with %s: %+v, %v", name, page, err)
+		}
+	}
+	// What the system leaves in directories does not count.
+	s := newStore(t)
+	if err := os.WriteFile(s.path("log", ".DS_Store"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, s, message("a"))
+}
+
+func TestMissingDirectories(t *testing.T) {
+	remove := func(t *testing.T, s *Store, name string) {
+		t.Helper()
+		if err := os.Rename(s.path(name), filepath.Join(t.TempDir(), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("tmp", func(t *testing.T) {
+		s := newStore(t)
+		mustAppend(t, s, message("a"))
+		remove(t, s, "tmp")
+		page, err := s.List(Query{})
+		if err != nil || len(page.Records) != 1 || len(mustState(t, s).Records) != 1 {
+			t.Errorf("List: %+v, %v", page, err)
+		}
+		if r := mustAppend(t, s, message("b")); r.Seq != 2 {
+			t.Errorf("sequence %d", r.Seq)
+		}
+		checkModes(t, s.root)
+	})
+	t.Run("log", func(t *testing.T) {
+		s := newStore(t)
+		mustAppend(t, s, message("a"))
+		remove(t, s, "log")
+		_, list := s.List(Query{})
+		_, state := s.State()
+		_, add := s.Append(message("b"), nil)
+		for what, err := range map[string]error{"List": list, "State": state, "Append": add, "Enable": s.Enable()} {
+			if !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), s.path("log")) {
+				t.Errorf("%s: err = %v, want ErrDamaged with the path", what, err)
+			}
+		}
+		if err := s.Disable(); err != nil {
+			t.Errorf("Disable must still work: %v", err)
+		}
+	})
+	t.Run("log of an unfinished Enable", func(t *testing.T) {
+		s := newStore(t)
+		remove(t, s, "log")
+		remove(t, s, "project.json")
+		if page, err := s.List(Query{}); err != nil || len(page.Records) != 0 {
+			t.Errorf("List: %+v, %v", page, err)
+		}
+		if err := s.Enable(); err != nil {
+			t.Fatal(err)
+		}
+		mustAppend(t, s, message("a"))
+	})
+}
+
+func TestTooManyOpenFilesIsNotDamage(t *testing.T) {
+	for _, limit := range []error{syscall.EMFILE, syscall.ENFILE} {
+		s := newStore(t)
+		mustAppend(t, s, message("a"))
+		s.read = func(path string) ([]byte, error) { return nil, &fs.PathError{Op: "open", Path: path, Err: limit} }
+		if _, err := s.List(Query{}); !errors.Is(err, limit) {
+			t.Errorf("List: err = %v, want %v", err, limit)
+		}
+		if _, err := s.Append(message("b"), nil); !errors.Is(err, limit) {
+			t.Errorf("Append: err = %v, want %v", err, limit)
+		}
 	}
 }

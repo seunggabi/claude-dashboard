@@ -15,6 +15,11 @@
 // and read marks are worked out here; other kinds of record (links, designs,
 // reviews) are folded by their own code from State.Records.
 //
+// The expected scale is a few thousand records in a project, kept there by
+// pruning. Append, Ack and State read the whole log each time: about 0.2 s at
+// 5,000 records of 2 KB. List reads only its page. For many questions about one
+// moment, call State once.
+//
 // Append runs check under the project lock against the state that the record
 // will be added to, so a rule tested there cannot be broken by another process
 // in between. check must be quick and must not call the Store: the lock is

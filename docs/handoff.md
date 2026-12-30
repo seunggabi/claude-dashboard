@@ -41,6 +41,13 @@ part of the code follows. It is off by default; see "Opt-in".
   `.git` directory is ignored. Git itself is not run for this.
 - Link and task in a file name may be empty. They are there so that a file with
   unreadable content still tells which task it belongs to.
+- This form of the file names is the same in every version, so that an older
+  program always sees which sequences are used. Names that start with a dot are
+  ignored. Any other name, and a file above the size limit, may come from a later
+  version: it is reported, and the project accepts no writes.
+- Only a missing root or project directory means "never enabled". A missing
+  `log/` in a project with a `project.json` is an error, also for `enable`: a new
+  log would use sequences again. A missing `tmp/` is created by the next writer.
 - Modes that let other users in are tightened on the next use; when that fails,
   the mailbox is refused.
 - The log is the only source of truth. Links, designs, tasks, questions, read

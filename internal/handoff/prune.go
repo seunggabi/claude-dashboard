@@ -46,8 +46,8 @@ func (s *Store) PrunePlan(before time.Time) (Plan, error) {
 // or a crash the steps not begun are simply still in the log; a new plan lists
 // them.
 func (s *Store) Prune(plan Plan) error {
-	if err := s.checkDirs(); errors.Is(err, fs.ErrNotExist) && len(plan.Records) == 0 {
-		return nil // never enabled
+	if ok, err := s.exists(); err != nil || !ok && len(plan.Records) == 0 {
+		return err
 	}
 	return s.exclusive(func(project) error {
 		st, err := s.current()
@@ -124,18 +124,23 @@ func (s *Store) finishPrune() error {
 	if err != nil || names == nil {
 		return err
 	}
+	// The list must be on disk before the first file goes. The process that
+	// wrote it may have died or failed before that.
+	if err := s.syncDir(s.dir); err != nil {
+		return err
+	}
 	for _, name := range names {
 		if err := syscall.Unlink(s.path("log", name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove record: %w", err)
 		}
 	}
-	if err := syncDir(s.path("log")); err != nil {
+	if err := s.syncDir(s.path("log")); err != nil {
 		return err
 	}
 	if err := os.Remove(s.path("pruning")); err != nil {
 		return err
 	}
-	return syncDir(s.dir)
+	return s.syncDir(s.dir)
 }
 
 func (s *State) prunePlan(before time.Time) Plan {

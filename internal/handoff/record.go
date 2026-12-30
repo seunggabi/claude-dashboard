@@ -42,7 +42,7 @@ var (
 	ErrConflict    = errors.New("conflict")
 	ErrDamaged     = errors.New("damaged record")
 	ErrUnsafePath  = errors.New("not a regular file or directory")
-	ErrUnsupported = errors.New("written by a newer version of claude-dashboard")
+	ErrUnsupported = errors.New("not supported by this version of claude-dashboard")
 	ErrBusy        = errors.New("the mailbox is locked by another process")
 )
 
@@ -114,9 +114,10 @@ type Damaged struct {
 	Link   string `json:"link,omitempty"`
 	Task   string `json:"task,omitempty"`
 	Reason string `json:"reason"`
-	// Newer is set for a record of a later format version. While there is one,
-	// this program writes nothing to the project.
-	Newer bool `json:"newer,omitempty"`
+	// Blocking is set for a file that a later version may have written: another
+	// format version, a file name of another form, or a file above the size
+	// limit. While there is one, this program writes nothing to the project.
+	Blocking bool `json:"blocking,omitempty"`
 }
 
 var (
@@ -283,6 +284,7 @@ func decode(name string, data []byte) (Record, *Damaged) {
 		return Record{}, &d
 	}
 	if !ok {
+		d.Blocking = true
 		return bad("unexpected file name")
 	}
 	var head struct {
@@ -292,7 +294,7 @@ func decode(name string, data []byte) (Record, *Damaged) {
 		return bad("not a complete record")
 	}
 	if head.V > Version {
-		d.Newer = true
+		d.Blocking = true
 		return bad(fmt.Sprintf("unsupported version %d", head.V))
 	}
 	var r Record

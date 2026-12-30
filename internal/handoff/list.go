@@ -7,13 +7,12 @@ const DefaultLimit = 50
 
 // Query selects records. Empty fields select everything.
 type Query struct {
-	After  uint64 // cursor: Page.Next of the page before, 0 to start
-	Limit  int    // DefaultLimit if not positive
-	To     string // instance ID of the receiver
-	Link   string
-	Task   string
-	Kind   string
-	Unread bool // only records that the receiver has not marked as read
+	After uint64 // cursor: Page.Next of the page before, 0 to start
+	Limit int    // DefaultLimit if not positive
+	To    string // instance ID of the receiver
+	Link  string
+	Task  string
+	Kind  string
 }
 
 // Page is one part of a listing.
@@ -28,7 +27,8 @@ type Page struct {
 
 // List returns the next records after a cursor, oldest first. It changes
 // nothing; in particular it does not mark anything as read. Records added
-// between two calls appear on a later page, and none is passed over.
+// between two calls appear on a later page, and none is passed over. It reads
+// only up to the end of the page. For unread records see State.Unread.
 func (s *Store) List(q Query) (Page, error) {
 	for _, f := range []struct{ what, id string }{{"receiver", q.To}, {"link", q.Link}, {"task", q.Task}} {
 		if f.id != "" {
@@ -40,37 +40,34 @@ func (s *Store) List(q Query) (Page, error) {
 	if q.Limit <= 0 {
 		q.Limit = DefaultLimit
 	}
-	records, damaged, err := s.view(q.After)
+	page := Page{Records: []Record{}, Next: q.After}
+	err := s.view(func() error {
+		return s.scan(q.After, func(r *Record, d *Damaged) bool {
+			if d != nil {
+				page.Next = max(page.Next, d.Seq)
+				if (q.Link == "" || d.Link == q.Link) && (q.Task == "" || d.Task == q.Task) {
+					page.Damaged = append(page.Damaged, *d)
+				}
+				return true
+			}
+			if q.To != "" && r.To.ID != q.To || q.Link != "" && r.Link != q.Link ||
+				q.Task != "" && r.Task != q.Task || q.Kind != "" && r.Kind != q.Kind {
+				page.Next = r.Seq
+				return true
+			}
+			// One more match than fits tells that there is another page. What
+			// was passed on the way to it need not be read again.
+			if len(page.Records) == q.Limit {
+				page.More = true
+				return false
+			}
+			page.Records = append(page.Records, *r)
+			page.Next = r.Seq
+			return true
+		})
+	})
 	if err != nil {
 		return Page{}, err
-	}
-	page := Page{Records: []Record{}, Next: q.After}
-	read := map[string]bool{}
-	for _, r := range records {
-		page.Next = r.Seq
-		if r.Kind == KindRead {
-			read[r.ReplyTo] = true // always after the record it marks
-		}
-	}
-	for _, d := range damaged {
-		page.Next = max(page.Next, d.Seq)
-	}
-	for _, r := range records {
-		if q.To != "" && r.To.ID != q.To || q.Link != "" && r.Link != q.Link ||
-			q.Task != "" && r.Task != q.Task || q.Kind != "" && r.Kind != q.Kind ||
-			q.Unread && (read[r.ID] || r.Kind == KindRead) {
-			continue
-		}
-		if len(page.Records) == q.Limit {
-			page.Next, page.More = page.Records[q.Limit-1].Seq, true
-			break
-		}
-		page.Records = append(page.Records, r)
-	}
-	for _, d := range damaged {
-		if d.Seq <= page.Next && (q.Link == "" || d.Link == q.Link) && (q.Task == "" || d.Task == q.Task) {
-			page.Damaged = append(page.Damaged, d)
-		}
 	}
 	return page, nil
 }
