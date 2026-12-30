@@ -14,7 +14,7 @@ func TestParseSessions_emptyInputReturnsNil(t *testing.T) {
 
 func TestParseSessions_singleValidLine(t *testing.T) {
 	// Unix timestamp 1700000000 = 2023-11-14 22:13:20 UTC
-	input := "my-session|1700000000|1|3|1700000100|/home/user/project"
+	input := "$0|my-session|1700000000|1|3|1700000100|/home/user/project"
 	sessions := ParseSessions(input)
 
 	if len(sessions) != 1 {
@@ -42,7 +42,7 @@ func TestParseSessions_singleValidLine(t *testing.T) {
 }
 
 func TestParseSessions_attachedZeroMeansFalse(t *testing.T) {
-	input := "detached|1700000000|0|1|1700000000|/tmp"
+	input := "$0|detached|1700000000|0|1|1700000000|/tmp"
 	sessions := ParseSessions(input)
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
@@ -53,7 +53,7 @@ func TestParseSessions_attachedZeroMeansFalse(t *testing.T) {
 }
 
 func TestParseSessions_multipleLines(t *testing.T) {
-	input := "session-a|1700000000|1|2|1700000000|/a\nsession-b|1700000001|0|1|1700000001|/b"
+	input := "$0|session-a|1700000000|1|2|1700000000|/a\n$0|session-b|1700000001|0|1|1700000001|/b"
 	sessions := ParseSessions(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d", len(sessions))
@@ -67,7 +67,7 @@ func TestParseSessions_multipleLines(t *testing.T) {
 }
 
 func TestParseSessions_skipsEmptyLines(t *testing.T) {
-	input := "\nsession-a|1700000000|1|1|1700000000|/a\n\nsession-b|1700000001|0|1|1700000001|/b\n"
+	input := "\n$0|session-a|1700000000|1|1|1700000000|/a\n\n$0|session-b|1700000001|0|1|1700000001|/b\n"
 	sessions := ParseSessions(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 sessions, got %d (empty lines should be skipped)", len(sessions))
@@ -83,7 +83,7 @@ func TestParseSessions_skipsLineWithFewerThanSixFields(t *testing.T) {
 }
 
 func TestParseSessions_windowsInvalidBecomesZero(t *testing.T) {
-	input := "s|1700000000|0|notanumber|1700000000|/path"
+	input := "$0|s|1700000000|0|notanumber|1700000000|/path"
 	sessions := ParseSessions(input)
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(sessions))
@@ -94,7 +94,7 @@ func TestParseSessions_windowsInvalidBecomesZero(t *testing.T) {
 }
 
 func TestParseSessions_mixedValidAndInvalidLines(t *testing.T) {
-	input := "good|1700000000|1|2|1700000000|/path\nbad-only-two\ngood2|1700000001|0|1|1700000001|/path2"
+	input := "$0|good|1700000000|1|2|1700000000|/path\nbad-only-two\n$0|good2|1700000001|0|1|1700000001|/path2"
 	sessions := ParseSessions(input)
 	if len(sessions) != 2 {
 		t.Fatalf("expected 2 valid sessions, got %d", len(sessions))
@@ -140,7 +140,7 @@ func TestParseUnixTimestamp_zeroTimestamp(t *testing.T) {
 }
 
 func TestParseSessions_claudeStateAndPipeInPath(t *testing.T) {
-	sessions := ParseSessions("cd-a|1700000000|0|1|1700000001|waiting:1700000002|/tmp/a|b")
+	sessions := ParseSessions("$0|cd-a|1700000000|0|1|1700000001|waiting:1700000002|/tmp/a|b")
 	if len(sessions) != 1 {
 		t.Fatalf("got %d sessions, want 1", len(sessions))
 	}

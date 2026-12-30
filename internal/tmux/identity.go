@@ -77,7 +77,7 @@ func (c *Client) Target(ctx context.Context, name string) (string, error) {
 			return ref.ID, nil
 		}
 	}
-	return "", fmt.Errorf("no such session: %q", name)
+	return "", fmt.Errorf("no session named %s", name)
 }
 
 // Sessions lists the live sessions, oldest first. No server means none.

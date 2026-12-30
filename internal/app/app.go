@@ -812,6 +812,10 @@ func attach(name string) error {
 	if err != nil {
 		return err
 	}
+	// switch-client fails with nothing but an exit status.
+	if exec.Command("tmux", "has-session", "-t", target).Run() != nil {
+		return fmt.Errorf("no session named %s", name)
+	}
 
 	// Show the session name in its dashboard color. Session options only, so
 	// the global tmux config and other sessions are left alone.

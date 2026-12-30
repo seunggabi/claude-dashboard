@@ -117,12 +117,17 @@ func (c *Client) KillSession(ctx context.Context, name string) error {
 
 // CapturePaneContent captures the visible pane content of a session.
 func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLines int) (string, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
 	target, err := c.Target(ctx, name)
 	if err != nil {
 		return "", fmt.Errorf("capture-pane failed: %w", err)
 	}
+	return c.CaptureTarget(ctx, target, historyLines)
+}
+
+// CaptureTarget is CapturePaneContent for a session ID or what Target returns.
+func (c *Client) CaptureTarget(ctx context.Context, target string, historyLines int) (string, error) {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
 	args := []string{"capture-pane", "-t", target, "-p"}
 	if historyLines > 0 {
 		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
@@ -135,26 +140,6 @@ func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLin
 	return string(out), nil
 }
 
-// GetSessionPID returns the PID of the first pane's process in a session.
-func (c *Client) GetSessionPID(ctx context.Context, name string) (string, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	target, err := c.Target(ctx, name)
-	if err != nil {
-		return "", err
-	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid}")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) > 0 {
-		return lines[0], nil
-	}
-	return "", fmt.Errorf("no pane found for session %s", name)
-}
-
 // ProcEntry holds a child process PID and its command args.
 type ProcEntry struct {
 	PID  string
@@ -164,21 +149,8 @@ type ProcEntry struct {
 // AgentNames are the agent CLIs whose sessions are tracked. The first is the default.
 var AgentNames = []string{"claude", "codex"}
 
-// SessionPanePIDs returns the PID of every pane process in a session, the
-// active window's panes first, so the first one is what GetSessionPID returns.
-func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	target, err := c.Target(ctx, name)
-	if err != nil {
-		return nil
-	}
-	pids, _ := c.PanePIDs(ctx, target)
-	return pids
-}
-
-// PanePIDs is SessionPanePIDs for a session ID or what Target returns, and
-// says why it found nothing.
+// PanePIDs returns the PID of every pane process in the session at target (a
+// session ID or what Target returns), the active window's panes first.
 func (c *Client) PanePIDs(ctx context.Context, target string) ([]string, error) {
 	out, err := c.query(ctx, "list-panes", "-s", "-t", target, "-F", "#{window_active} #{pane_pid}")
 	if err != nil {
@@ -204,33 +176,30 @@ func orderPanePIDs(out string) []string {
 	return append(active, rest...)
 }
 
-// HasClaudeProcess checks if a session has a claude process in its process tree.
+// HasClaudeProcess checks if the session at target (a session ID or what Target
+// returns) has a claude process in its active window's process trees.
 // procChildren maps each PID to its children ProcEntry values.
-func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren map[string][]ProcEntry) bool {
-	// Check pane current command first (fast path).
-	tctx, cancel := withTimeout(ctx)
+func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) bool {
+	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	target, err := c.Target(tctx, name)
+	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}").Output()
 	if err != nil {
 		return false
 	}
-	cmd := exec.CommandContext(tctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_current_command}")
-	out, err := cmd.Output()
-	if err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if strings.Contains(strings.ToLower(line), "claude") {
-				return true
-			}
+
+	// Check pane current command first (fast path), then the process tree of
+	// the first pane.
+	firstPID := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pid, command, _ := strings.Cut(line, " ")
+		if firstPID == "" {
+			firstPID = pid
+		}
+		if strings.Contains(strings.ToLower(command), "claude") {
+			return true
 		}
 	}
-
-	// Fall back to checking process tree of pane PID.
-	pid, err := c.GetSessionPID(ctx, name)
-	if err != nil {
-		return false
-	}
-
-	return hasClaudeDescendant(pid, procChildren)
+	return hasClaudeDescendant(firstPID, procChildren)
 }
 
 // BuildProcChildren converts a flat pid->ppid map into a children lookup.

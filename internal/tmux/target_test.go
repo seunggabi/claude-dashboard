@@ -71,14 +71,18 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	if out, err := c.CapturePaneContent(ctx, "cd-k2", 0); err == nil {
 		t.Errorf("capture of a missing session returned %q", out)
 	}
-	if got, err := c.GetSessionPID(ctx, "cd-k2"); err == nil {
-		t.Errorf("PID of a missing session = %q", got)
+	target := func(name string) string {
+		got, err := c.Target(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
-	if got := c.SessionPanePIDs(ctx, "cd-k2"); len(got) != 0 {
+	if got, err := c.PanePIDs(ctx, target("cd-k2")); err == nil || len(got) != 0 {
 		t.Errorf("pane PIDs of a missing session = %v", got)
 	}
 	children := map[string][]ProcEntry{pid: {{PID: "999999999", Args: "claude"}}}
-	if c.HasClaudeProcess(ctx, "cd-k2", children) || !c.HasClaudeProcess(ctx, "cd-k22", children) {
+	if c.HasClaudeProcess(ctx, target("cd-k2"), children) || !c.HasClaudeProcess(ctx, target("cd-k22"), children) {
 		t.Error("claude process found through the wrong name")
 	}
 	if err := c.KillSession(ctx, "cd-k2"); err == nil {
@@ -90,7 +94,7 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 
 	run("new-session", "-d", "-s", "cd-k2", "printf K2; sleep 600")
 	run("new-session", "-d", "-s", "cd-view", "-t", "=cd-k2")
-	if got := c.SessionPanePIDs(ctx, "cd-k2"); len(got) != 1 || got[0] == pid {
+	if got, err := c.PanePIDs(ctx, target("cd-k2")); err != nil || len(got) != 1 || got[0] == pid {
 		t.Errorf("pane PIDs of cd-k2 = %v", got)
 	}
 	// Killing one of two grouped sessions leaves the other.
@@ -135,7 +139,7 @@ func TestNamesTheUserMade(t *testing.T) {
 				t.Errorf("%q: %v reached %q, want %s", real, args, got, id)
 			}
 		}
-		if got := c.SessionPanePIDs(ctx, real); len(got) != 1 {
+		if got, err := c.PanePIDs(ctx, target); err != nil || len(got) != 1 {
 			t.Errorf("%q: pane PIDs = %v", real, got)
 		}
 		if _, err := c.CapturePaneContent(ctx, real, 0); err != nil {

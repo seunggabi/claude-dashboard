@@ -100,8 +100,12 @@ func TestExactAttach(t *testing.T) {
 	wait("the client to leave", func() bool { return clients() == "" })
 	attachFrom("colon", "cd-k22")
 	wait("a client on cd-k22", func() bool { return clients() == "cd-k22" })
-	if err := attach("cd-k2"); err == nil || clients() != "cd-k22" {
-		t.Errorf("switch to a missing cd-k2: %v, clients %q", err, clients())
+	// A missing session is named, whether tmux can be asked for it directly or
+	// its name has to be looked up.
+	for _, name := range []string{"cd-k2", "no such"} {
+		if err := attach(name); err == nil || err.Error() != "no session named "+name || clients() != "cd-k22" {
+			t.Errorf("switch to a missing %q: %v, clients %q", name, err, clients())
+		}
 	}
 	if err := attach("a:b"); err != nil || clients() != "a:b" {
 		t.Errorf("switch to a:b: %v, clients %q", err, clients())

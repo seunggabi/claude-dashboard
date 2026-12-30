@@ -8,6 +8,8 @@ import (
 
 // RawSession holds parsed tmux session data.
 type RawSession struct {
+	// ID ("$3") is an exact target for any name, so a refresh needs no lookup.
+	ID       string
 	Name     string
 	Created  time.Time
 	Attached bool
@@ -22,7 +24,7 @@ type RawSession struct {
 // SessionFormat is the tmux format string for listing sessions.
 // The activity field is window_activity: it follows pane output, whereas
 // session_activity only follows client input and stays still while detached.
-const SessionFormat = "#{session_name}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
+const SessionFormat = "#{session_id}|#{session_name}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
 
 // ParseSessions parses tmux list-sessions output.
 func ParseSessions(output string) []RawSession {
@@ -40,16 +42,18 @@ func ParseSessions(output string) []RawSession {
 		}
 
 		parts := strings.Split(line, "|")
-		if len(parts) < 6 {
+		if len(parts) < 7 {
 			continue
 		}
 
+		id, parts := parts[0], parts[1:]
 		created := parseUnixTimestamp(parts[1])
 		attached := parts[2] == "1"
 		windows, _ := strconv.Atoi(parts[3])
 		activity := parseUnixTimestamp(parts[4])
 
 		raw := RawSession{
+			ID:       id,
 			Name:     parts[0],
 			Created:  created,
 			Attached: attached,
