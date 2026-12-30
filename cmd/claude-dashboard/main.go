@@ -35,18 +35,24 @@ func main() {
 	session.SessionPrefix = config.Load().SessionPrefix
 	app.DrainStdin()
 
+	// A dry run changes nothing, so it skips the startup chores as well.
+	dryRun := false
+	if len(os.Args) > 1 && os.Args[1] == "new" {
+		opts, _ := parseNewArgs(os.Args[2:])
+		dryRun = opts.DryRun
+	}
+
 	// Always update version cache on startup (important for Homebrew upgrades)
 	// This is silent and fast, so it won't impact user experience
-	if version != "" && version != "dev" {
+	if version != "" && version != "dev" && !dryRun {
 		_ = setup.UpdateVersionCache(version)
 	}
 
 	// Offer tmux setup on first run (asks first; never changes anything without consent)
 	// Skip for --version, --help, and setup commands
-	skipAutoSetup := len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v" ||
+	skipAutoSetup := dryRun || len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v" ||
 		os.Args[1] == "--help" || os.Args[1] == "-h" || os.Args[1] == "setup" ||
-		os.Args[1] == "status" || // status output goes to the tmux status bar
-		os.Args[1] == "new" && slices.Contains(os.Args[2:], "--dry-run"))
+		os.Args[1] == "status") // status output goes to the tmux status bar
 	if !skipAutoSetup {
 		runAutoSetup()
 	}
@@ -324,7 +330,7 @@ Usage:
   claude-dashboard setup [--dry-run]                   Install helper scripts, configure tmux and Claude hooks
                                                        (--dry-run only shows what would change)
   claude-dashboard new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
-  claude-dashboard attach NAME                         Attach to a session directly
+  claude-dashboard attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook
   claude-dashboard --version                           Show version

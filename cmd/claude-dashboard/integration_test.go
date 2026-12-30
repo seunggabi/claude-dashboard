@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,9 @@ import (
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
 	case "claude-dashboard":
+		if v := os.Getenv("CDT_VERSION"); v != "" {
+			version = v
+		}
 		main()
 	case "claude", "codex":
 		fakeAgent()
@@ -143,6 +147,10 @@ func newSandbox(t *testing.T) *sandbox {
 	}
 	socketDir := filepath.Join(tmuxDir, fmt.Sprintf("tmux-%d", os.Getuid()))
 	s.socket = filepath.Join(socketDir, "default")
+	// tmux -S does not create it, unlike a tmux without -S.
+	if err := os.Mkdir(socketDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// Written out in full, so that TMUX is not passed on.
 	s.env = []string{
 		"HOME=" + s.home, "TMUX_TMPDIR=" + tmuxDir, "SHELL=/bin/sh", "TERM=xterm",
@@ -333,5 +341,99 @@ func TestNew_directoryNameIsTakenLiterally(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the command in the directory name ran")
+	}
+}
+
+func TestNew_doesNotEnterAnotherDirectory(t *testing.T) {
+	s := newSandbox(t)
+	s.run("new", "--cli", "codex")
+	s.waitForAgents("codex []")
+	before := s.sessions()
+
+	s.work += "-codex" // its default name is the one codex got in "app"
+	if err := os.Mkdir(s.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.run("new"); !strings.Contains(out, "session already exists") {
+		t.Errorf("new in app-codex printed\n%s", out)
+	}
+	if after := s.sessions(); len(before) != 1 || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("sessions changed from %v to %v", before, after)
+	}
+}
+
+// The command a conflict prints must ask for the same thing again.
+func TestNew_conflictCommandKeepsEveryOption(t *testing.T) {
+	s := newSandbox(t)
+	s.run("new", "k2")
+	s.waitForAgents("claude []")
+	dir := filepath.Join(s.work, "it's here")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"--cli", "codex", "k2", "--path", dir, "-c", "--args", "--model 'o 3'", "--", "fix it; $(now)", "", "--cli", "--"}
+	want, err := parseNewArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, command, ok := strings.Cut(s.run(append([]string{"new"}, args...)...), "claude-dashboard new ")
+	if !ok {
+		t.Fatal("no command printed")
+	}
+	out, err := exec.Command("sh", "-c", `printf '%s\001' `+command).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	got, err := parseNewArgs(strings.Split(strings.TrimSuffix(string(out), "\x01"), "\x01"))
+	want.Name = "k2-codex"
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%s\nparsed as %+v, %v\nwant      %+v", command, got, err, want)
+	}
+}
+
+func TestNew_worksWithoutPsWhenNoSessionIsInTheWay(t *testing.T) {
+	s := newSandbox(t)
+	if err := os.WriteFile(filepath.Join(s.bin, "ps"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.run("new", "k2")
+	s.waitForAgents("claude []")
+	if out := s.run("new", "--cli", "codex", "k2"); !strings.Contains(out, "ps failed") {
+		t.Errorf("codex k2 without ps printed\n%s", out)
+	}
+	s.run("new", "--cli", "codex", "k3")
+	s.waitForAgents("claude []", "codex []")
+}
+
+// A release build caches its version at every start and offers the tmux setup
+// on a terminal. A dry run does neither.
+func TestNew_dryRunSkipsTheStartupChores(t *testing.T) {
+	s := newSandbox(t)
+	s.env = append(s.env, "CDT_VERSION=v9.9.9", "CLAUDE_DASHBOARD_NO_SETUP=")
+	cache := filepath.Join(s.home, ".cache")
+
+	// A tmux pane is the terminal the setup prompt needs.
+	if out, err := s.tmux("new-session", "-d", "-s", "terminal", "-c", s.work, "claude-dashboard new --dry-run; sleep 60"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var screen string
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		screen, _ = s.tmux("capture-pane", "-p", "-t", "=terminal:")
+		if strings.Contains(screen, "Action:") || strings.Contains(screen, "[y/N]") {
+			break
+		}
+	}
+	if !strings.Contains(screen, "Action:") || strings.Contains(screen, "First run") {
+		t.Errorf("dry run on a terminal shows\n%s", screen)
+	}
+	if _, err := os.Stat(cache); err == nil {
+		t.Error("dry run wrote the version cache")
+	}
+	// After "--" it is a word for the agent, and the run a real one.
+	s.run("new", "k2", "--", "--dry-run")
+	s.waitForAgents(`claude ["--dry-run"]`)
+	if _, err := os.Stat(cache); err != nil {
+		t.Errorf("a real run wrote no version cache: %v", err)
 	}
 }
