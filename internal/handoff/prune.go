@@ -140,8 +140,9 @@ func (s *State) prunePlan(before time.Time) Plan {
 			join(r.ID, r.Task)
 		}
 		// A reply to a link or design record does not hold on to the reply; a
-		// reply from one keeps what it answers.
-		if target, ok := s.Record(r.ReplyTo); ok && threaded(target) {
+		// reply from one keeps what it answers. A read mark always stays with its
+		// target, or the target would be unread again.
+		if target, ok := s.Record(r.ReplyTo); ok && (threaded(target) || r.Kind == KindRead) {
 			join(r.ID, target.ID)
 		}
 	}

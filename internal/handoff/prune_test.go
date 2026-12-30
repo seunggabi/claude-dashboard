@@ -242,3 +242,14 @@ func TestPruneWhileReading(t *testing.T) {
 		t.Error(msg)
 	}
 }
+
+func TestPruneKeepsReadMarkOfKeptRecord(t *testing.T) {
+	s := newStore(t)
+	r := mustAppend(t, s, Draft{Kind: "design", Link: linkA, From: designer, To: implementer})
+	if err := s.Ack(r.ID, implementer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if plan := mustPlan(t, s, time.Now().Add(time.Hour)); len(plan.Records) != 0 {
+		t.Errorf("plan = %v, want nothing", planIDs(plan))
+	}
+}
