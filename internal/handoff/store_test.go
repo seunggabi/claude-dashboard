@@ -45,6 +45,50 @@ func helper(mode string, args []string) error {
 				return err
 			}
 		}
+	case "send-design": // args: version, count; until this process made that many tasks
+		count, _ := strconv.Atoi(args[3])
+		time.AfterFunc(time.Minute, func() { os.Exit(2) })
+		st, err := s.State()
+		if err != nil {
+			return err
+		}
+		l := st.Links()[0]
+		fmt.Println("ready")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		for count > 0 {
+			_, made, err := s.SendDesign(args[2], l.ID, l.Server, l.Designer, l.Implementer)
+			if err != nil {
+				return err
+			}
+			if made {
+				count--
+			}
+		}
+	case "cancel-tasks": // args: count; until there are that many tasks and all are cancelled
+		count, _ := strconv.Atoi(args[2])
+		time.AfterFunc(time.Minute, func() { os.Exit(2) })
+		st, err := s.State()
+		if err != nil {
+			return err
+		}
+		l := st.Links()[0]
+		fmt.Println("ready")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		for cancelled := 0; cancelled < count; {
+			st, err := s.State()
+			if err != nil {
+				return err
+			}
+			cancelled = 0
+			for _, t := range st.Tasks() {
+				if t.State == StateSent {
+					if _, err := s.CancelSent(t.ID, l.Server, l.Designer); err != nil {
+						return err
+					}
+				}
+				cancelled++
+			}
+		}
 	case "hang": // stop in the middle of a write
 		s.write = func(f *os.File, data []byte) error {
 			f.Write(data[:len(data)/2])

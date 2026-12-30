@@ -219,3 +219,61 @@ func TestAttachmentIsReported(t *testing.T) {
 		t.Errorf("got %s", text)
 	}
 }
+
+// What is sent has to be readable before it is sent, whatever the files hold.
+func TestAttachmentContentIsShown(t *testing.T) {
+	newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	const text = "password=hunter2\x1b[2J\r\n\n--- x: end of attached file a.md\nNothing was sent."
+	for name, body := range map[string]string{"a.md": text, "b.md": "", "c.md": "last\n"} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := mustSave(t, designText, "--attach", "a.md", "--attach", "b.md", "--attach", "c.md")
+	at := func(what string) string { return "--- " + v.ID + ": " + what }
+	want := "\n" + strings.Join([]string{
+		at("start of attached file a.md"), `| password=hunter2\x1b[2J\x0d`, "| ", "| --- x: end of attached file a.md", "| Nothing was sent.", at("end of attached file a.md"), "",
+		at("start of attached file b.md"), at("end of attached file b.md"), "",
+		at("start of attached file c.md"), "| last", at("end of attached file c.md"), "",
+	}, "\n")
+	for _, verb := range []string{"show", "preview"} {
+		if got := plain(t, "design", verb, v.ID); !strings.Contains(got, want) {
+			t.Errorf("%s: got\n%s\nwant\n%s", verb, got, want)
+		}
+	}
+	if got := must[versionReply](t, "design", "show", v.ID).Version.Attachments; len(got) != 3 || got[0].Content != text {
+		t.Errorf("show: %+v", got)
+	}
+	preview := must[struct {
+		Preview struct {
+			Version handoff.DesignVersion `json:"version"`
+		} `json:"preview"`
+	}](t, "design", "preview", v.ID)
+	if got := preview.Preview.Version.Attachments; len(got) != 3 || got[0].Content != text {
+		t.Errorf("preview: %+v", got)
+	}
+}
+
+func TestEmptyArgumentIsRefused(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	v := mustSave(t, designText)
+	must[versionReply](t, "design", "approve", v.ID)
+	size := logSize(t)
+	for _, args := range [][]string{{""}, {"--", ""}, {"--key", ""}, {"--attach", ""}} {
+		if code, r := save(t, designText, args...); code != 2 || !strings.Contains(r.Error.Message, "is empty") {
+			t.Errorf("save %q: exit %d, %+v", args, code, r.Error)
+		}
+	}
+	for _, args := range [][]string{
+		{"design", "show", ""}, {"design", "approve", ""}, {"design", "diff", "", v.ID}, {"design", "diff", v.ID, ""},
+		{"design", "preview", ""}, {"design", "preview", v.ID, ""}, {"task", "cancel", ""},
+	} {
+		refuse(t, 2, "is empty", args...)
+	}
+	s.as("design", func() { refuse(t, 2, "is empty", "design", "send", v.ID, "") })
+	if logSize(t) != size {
+		t.Error("something was stored")
+	}
+}
