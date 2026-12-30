@@ -51,8 +51,10 @@ func Open(root, dir string) (*Store, error) {
 // ProjectID names the project; worktrees of a repository have the same one.
 func (s *Store) ProjectID() string { return filepath.Base(s.dir) }
 
-// ProjectPath is the resolved git common directory, or the directory itself
-// outside git.
+// ProjectPath is the directory the mailbox belongs to: the resolved git common
+// directory, the top of a checkout that its git directory does not confirm, or
+// the directory itself outside git. It is known before Enable. Show it to the
+// user there: in some layouts a checkout and its worktrees have different ones.
 func (s *Store) ProjectPath() string { return s.project }
 
 func (s *Store) path(parts ...string) string {
@@ -210,7 +212,7 @@ func (s *Store) scan(after uint64, fn func(*Record, *Damaged) bool) error {
 			if ok || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
-			d.Reason, d.Blocking = "unexpected file name", true
+			d.Reason = "unexpected file name"
 			if !fn(nil, &d) {
 				return nil
 			}

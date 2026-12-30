@@ -114,9 +114,9 @@ type Damaged struct {
 	Link   string `json:"link,omitempty"`
 	Task   string `json:"task,omitempty"`
 	Reason string `json:"reason"`
-	// Blocking is set for a file that a later version may have written: another
-	// format version, a file name of another form, or a file above the size
-	// limit. While there is one, this program writes nothing to the project.
+	// Blocking is set for a record that a later version may have written: one
+	// with another format version or above the size limit. While there is one,
+	// this program writes nothing to the project.
 	Blocking bool `json:"blocking,omitempty"`
 }
 
@@ -284,7 +284,6 @@ func decode(name string, data []byte) (Record, *Damaged) {
 		return Record{}, &d
 	}
 	if !ok {
-		d.Blocking = true
 		return bad("unexpected file name")
 	}
 	var head struct {

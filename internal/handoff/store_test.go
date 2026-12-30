@@ -600,9 +600,6 @@ func TestDamagedFilesAreIsolated(t *testing.T) {
 	if _, err := mustState(t, s).Thread(ids[1]); !errors.Is(err, ErrDamaged) {
 		t.Errorf("Thread: %v", err)
 	}
-	if err := os.Remove(s.path("log", "notes.json")); err != nil { // see TestUnknownFilesStopWrites
-		t.Fatal(err)
-	}
 	// The newest file is damaged; its sequence is still taken.
 	if r := mustAppend(t, s, message("next")); r.Seq != 6 {
 		t.Errorf("sequence %d, want 6", r.Seq)
@@ -804,11 +801,12 @@ func TestProjectsDoNotMix(t *testing.T) {
 	}
 }
 
-func TestUnknownFilesStopWrites(t *testing.T) {
-	for name, data := range map[string]string{
-		"000000000002-abcdefghijklmnop---extra.json": `{"v":2}`,
-		"notes.json":                           "x",
-		"000000000002-abcdefghijklmnop--.json": `{"v":2,"body":"` + strings.Repeat("x", maxFile) + `"}`,
+func TestFilesOfALaterVersionStopWrites(t *testing.T) {
+	const name = "000000000002-abcdefghijklmnop--.json"
+	for what, data := range map[string]string{
+		"version":            `{"v":2}`,
+		"size":               `{"v":1,"body":"` + strings.Repeat("x", maxFile) + `"}`,
+		"version and fields": `{"v":3,"seq":"2"}`,
 	} {
 		s := newStore(t)
 		mustAppend(t, s, message("a"))
@@ -816,22 +814,52 @@ func TestUnknownFilesStopWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := s.Append(message("b"), nil); !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), name) {
-			t.Errorf("Append with %s: %v", name, err)
+			t.Errorf("Append with another %s: %v", what, err)
 		}
 		if err := s.Prune(Plan{}); !errors.Is(err, ErrUnsupported) {
-			t.Errorf("Prune with %s: %v", name, err)
+			t.Errorf("Prune with another %s: %v", what, err)
 		}
 		page, err := s.List(Query{})
 		if err != nil || !slices.Equal(bodies(page.Records), []string{"a"}) || len(page.Damaged) != 1 || page.Damaged[0].File != name {
-			t.Errorf("List with %s: %+v, %v", name, page, err)
+			t.Errorf("List with another %s: %+v, %v", what, page, err)
 		}
 	}
-	// What the system leaves in directories does not count.
+}
+
+// Editors, file managers and sync tools leave files behind. They are reported,
+// but the mailbox goes on.
+func TestLeftoverFilesDoNotStopWrites(t *testing.T) {
 	s := newStore(t)
-	if err := os.WriteFile(s.path("log", ".DS_Store"), nil, 0o600); err != nil {
+	record := filepath.Base(logFile(t, s, mustAppend(t, s, message("a")).ID))
+	base := strings.TrimSuffix(record, ".json")
+	names := []string{
+		record + "~", base + " 2.json", base + ".sync-conflict-20260101-120000-ABCDEFG.json", record + ".icloud",
+		"Icon\r", "4913", "notes.json",
+	}
+	data, err := os.ReadFile(s.path("log", record))
+	if err != nil {
 		t.Fatal(err)
 	}
-	mustAppend(t, s, message("a"))
+	for _, name := range append(names, ".DS_Store") {
+		if err := os.WriteFile(s.path("log", name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := mustAppend(t, s, message("b")); r.Seq != 2 {
+		t.Errorf("sequence %d, want 2", r.Seq)
+	}
+	st := mustState(t, s)
+	var got []string
+	for _, d := range st.Damaged {
+		got = append(got, d.File)
+		if d.Blocking {
+			t.Errorf("%q blocks", d.File)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(got, names) || !slices.Equal(bodies(st.Records), []string{"a", "b"}) {
+		t.Errorf("reported %q, want %q; records %q", got, names, bodies(st.Records))
+	}
 }
 
 func TestMissingDirectories(t *testing.T) {
