@@ -90,10 +90,8 @@ func main() {
 			if opts.Path == "" {
 				opts.Path, _ = os.Getwd()
 			}
-			if opts.Name == "" {
-				homeDir, _ := os.UserHomeDir()
-				opts.Name = defaultSessionName(opts.Path, homeDir)
-			}
+			homeDir, _ := os.UserHomeDir()
+			opts.DefaultName = defaultSessionName(opts.Path, homeDir)
 
 			plan, err := app.CreateSession(opts)
 			switch {
@@ -101,12 +99,12 @@ func main() {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			case plan.Exists:
-				fmt.Printf("Attaching to existing session '%s'...\n", plan.Name)
+				fmt.Printf("Attaching to existing session '%s'...\n", plan.SessionName())
 			default:
-				fmt.Printf("Session '%s' created in %s\n", plan.Name, opts.Path)
+				fmt.Printf("Session '%s' created in %s\n", plan.SessionName(), opts.Path)
 			}
 
-			if err := app.ExecAttach(plan.Name); err != nil {
+			if err := app.ExecAttach(plan.SessionName()); err != nil {
 				fmt.Fprintf(os.Stderr, "Error attaching: %v\n", err)
 				os.Exit(1)
 			}
@@ -316,7 +314,7 @@ Usage:
   claude-dashboard                                     Start the TUI dashboard
   claude-dashboard setup [--dry-run]                   Install helper scripts, configure tmux and Claude hooks
                                                        (--dry-run only shows what would change)
-  claude-dashboard new [NAME] [options]                Create a new session (name defaults to path)
+  claude-dashboard new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
   claude-dashboard attach NAME                         Attach to a session directly
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook

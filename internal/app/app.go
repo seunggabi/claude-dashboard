@@ -951,16 +951,17 @@ func formatStatusSummary(sessions []session.Session) string {
 
 // NewOptions is what the "new" command was asked to do.
 type NewOptions struct {
-	Name  string
-	Path  string
-	Agent string   // "" means the configured one
-	Args  string   // agent arguments, put into the shell command as they are
-	Rest  []string // the words after "--", each passed on as one argument
+	Name        string // "" means a name derived from DefaultName
+	DefaultName string
+	Path        string
+	Agent       string   // "" means the configured one
+	Args        string   // agent arguments, put into the shell command as they are
+	Rest        []string // the words after "--", each passed on as one argument
 }
 
 // SessionPlan is the session a NewOptions resolves to.
 type SessionPlan struct {
-	Name   string // tmux session name, with the prefix
+	Name   string // without the prefix
 	Agent  string
 	Exists bool // attach to the running session instead of creating one
 }
@@ -981,16 +982,30 @@ func planSession(opts NewOptions, agent string, list func(context.Context) ([]se
 		running[s.Name] = s.Agent
 	}
 
-	plan := SessionPlan{Name: session.SessionPrefix + opts.Name, Agent: agent}
-	if other := running[plan.Name]; other != "" {
-		// --cli must not attach to a session that runs the other agent.
-		if opts.Agent != "" && other != agent {
-			return plan, fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", plan.Name, other, agent)
+	// The first agent owns the plain default name, so that every agent can
+	// have an unnamed session in one directory.
+	name, suffixed := opts.Name, false
+	if name == "" {
+		name = opts.DefaultName
+		if suffixed = agent != tmux.AgentNames[0]; suffixed {
+			name += "-" + agent
+		}
+	}
+
+	plan := SessionPlan{Name: name, Agent: agent}
+	if other := running[plan.SessionName()]; other != "" {
+		// --cli must not attach to a session that runs the other agent, nor
+		// may a suffixed name, which another directory can own.
+		if (opts.Agent != "" || suffixed) && other != agent {
+			return plan, fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", plan.SessionName(), other, agent)
 		}
 		plan.Agent, plan.Exists = other, true
 	}
 	return plan, nil
 }
+
+// SessionName is the tmux session name.
+func (p SessionPlan) SessionName() string { return session.SessionPrefix + p.Name }
 
 // CreateSession creates a new session from CLI (non-TUI), unless the returned
 // plan says that it exists. On an error there is nothing to attach to.
@@ -1004,5 +1019,5 @@ func CreateSession(opts NewOptions) (SessionPlan, error) {
 	if err != nil || plan.Exists {
 		return plan, err
 	}
-	return plan, mgr.Create(context.Background(), opts.Name, opts.Path, plan.Agent, opts.Args, opts.Rest...)
+	return plan, mgr.Create(context.Background(), plan.Name, opts.Path, plan.Agent, opts.Args, opts.Rest...)
 }

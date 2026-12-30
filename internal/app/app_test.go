@@ -145,11 +145,11 @@ func TestPlanSession_namedSession(t *testing.T) {
 		want       SessionPlan
 		conflict   bool
 	}{
-		{"new", "codex", SessionPlan{Name: "cd-new", Agent: "codex"}, false},
-		{"k", "", SessionPlan{Name: "cd-k", Agent: "claude"}, false},
-		{"x", "codex", SessionPlan{Name: "cd-x", Agent: "codex", Exists: true}, false},
+		{"new", "codex", SessionPlan{Name: "new", Agent: "codex"}, false},
+		{"k", "", SessionPlan{Name: "k", Agent: "claude"}, false},
+		{"x", "codex", SessionPlan{Name: "x", Agent: "codex", Exists: true}, false},
 		// Without --cli the name alone picks the session.
-		{"x", "", SessionPlan{Name: "cd-x", Agent: "codex", Exists: true}, false},
+		{"x", "", SessionPlan{Name: "x", Agent: "codex", Exists: true}, false},
 		{"k2", "codex", SessionPlan{}, true},
 	}
 	for _, tt := range tests {
@@ -162,6 +162,29 @@ func TestPlanSession_namedSession(t *testing.T) {
 		}
 		if err != nil || got != tt.want {
 			t.Errorf("%s --cli %q: got %+v, %v; want %+v", tt.name, tt.flag, got, err, tt.want)
+		}
+	}
+}
+
+func TestPlanSession_unnamed(t *testing.T) {
+	tests := []struct {
+		desc, flag, configured string
+		list                   []string
+		want                   SessionPlan
+		conflict               bool
+	}{
+		{"claude keeps the plain name", "claude", "claude", nil, SessionPlan{Name: "app", Agent: "claude"}, false},
+		{"codex gets its own name", "codex", "claude", []string{"cd-app", "claude"}, SessionPlan{Name: "app-codex", Agent: "codex"}, false},
+		{"codex from the config", "", "codex", []string{"cd-app", "claude"}, SessionPlan{Name: "app-codex", Agent: "codex"}, false},
+		{"the flag beats the config", "claude", "codex", nil, SessionPlan{Name: "app", Agent: "claude"}, false},
+		{"codex comes back to its session", "codex", "claude", []string{"cd-app", "claude", "cd-app-codex", "codex"}, SessionPlan{Name: "app-codex", Agent: "codex", Exists: true}, false},
+		{"the suffixed name belongs to a claude session", "", "codex", []string{"cd-app-codex", "claude"}, SessionPlan{}, true},
+		{"no --cli attaches to the plain name as before", "", "claude", []string{"cd-app", "codex"}, SessionPlan{Name: "app", Agent: "codex", Exists: true}, false},
+	}
+	for _, tt := range tests {
+		got, err := planSession(NewOptions{DefaultName: "app", Agent: tt.flag}, tt.configured, lister(tt.list...))
+		if (err != nil) != tt.conflict || !tt.conflict && got != tt.want {
+			t.Errorf("%s: got %+v, %v; want %+v, conflict %v", tt.desc, got, err, tt.want, tt.conflict)
 		}
 	}
 }
