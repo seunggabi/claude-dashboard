@@ -43,20 +43,21 @@ func NewClient() (*Client, error) {
 	return &Client{tmuxPath: path}, nil
 }
 
-// ListSessions returns raw tmux session list with format.
+// ListSessions returns raw tmux session list with format. A server that is not
+// running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-sessions", "-F", format)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		combined := string(out)
+		combined := strings.TrimSpace(string(out))
 		if strings.Contains(combined, "no server running") ||
-			strings.Contains(combined, "no current client") ||
-			strings.Contains(err.Error(), "exit status") {
+			strings.Contains(combined, "No such file or directory") || // no socket yet
+			strings.Contains(combined, "no current client") {
 			return "", nil
 		}
-		return "", err
+		return "", fmt.Errorf("tmux list-sessions: %w: %s", err, combined)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

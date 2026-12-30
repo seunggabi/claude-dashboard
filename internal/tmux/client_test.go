@@ -1,6 +1,9 @@
 package tmux
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -287,5 +290,33 @@ func TestHasClaudeDescendant_cycleInTreeDoesNotInfiniteLoop(t *testing.T) {
 	result := hasClaudeDescendant("1", children)
 	if result {
 		t.Error("expected false when no claude in cyclic tree")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// ListSessions
+// ---------------------------------------------------------------------------
+
+func TestListSessions_onlyAMissingServerMeansNoSessions(t *testing.T) {
+	tests := []struct {
+		output  string
+		wantErr bool
+	}{
+		{"no server running on /tmp/tmux-501/default", false},
+		{"error connecting to /tmp/tmux-501/default (No such file or directory)", false},
+		{"error connecting to /tmp/tmux-501/default (Permission denied)", true},
+	}
+	for _, tt := range tests {
+		fake := filepath.Join(t.TempDir(), "tmux")
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\necho '"+tt.output+"' >&2\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (&Client{tmuxPath: fake}).ListSessions(context.Background(), "")
+		if out != "" || (err != nil) != tt.wantErr {
+			t.Errorf("%s: got %q, %v; want error %v", tt.output, out, err, tt.wantErr)
+		}
+		if tt.wantErr && !strings.Contains(err.Error(), tt.output) {
+			t.Errorf("error %q does not name the cause", err)
+		}
 	}
 }

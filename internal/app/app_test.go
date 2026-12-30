@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,5 +116,52 @@ func TestCachedStatusReusesFreshValue(t *testing.T) {
 	}
 	if got := cachedStatus(file, time.Minute, compute); got != "v2" {
 		t.Fatalf("stale cache = %q, want v2", got)
+	}
+}
+
+// lister lists sessions given as name, agent pairs.
+func lister(pairs ...string) func(context.Context) ([]session.Session, error) {
+	var sessions []session.Session
+	for i := 0; i < len(pairs); i += 2 {
+		sessions = append(sessions, session.Session{Name: pairs[i], Agent: pairs[i+1], Managed: true})
+	}
+	return func(context.Context) ([]session.Session, error) { return sessions, nil }
+}
+
+func TestPlanSession_listFailureIsAnError(t *testing.T) {
+	broken := errors.New("tmux broke")
+	plan, err := planSession(NewOptions{Name: "k2", Agent: "codex"}, "claude", func(context.Context) ([]session.Session, error) {
+		return nil, broken
+	})
+	if !errors.Is(err, broken) || plan.Exists {
+		t.Errorf("got %+v, %v; want an error that carries the cause", plan, err)
+	}
+}
+
+func TestPlanSession_namedSession(t *testing.T) {
+	list := lister("cd-k2", "claude", "cd-x", "codex")
+	tests := []struct {
+		name, flag string
+		want       SessionPlan
+		conflict   bool
+	}{
+		{"new", "codex", SessionPlan{Name: "cd-new", Agent: "codex"}, false},
+		{"k", "", SessionPlan{Name: "cd-k", Agent: "claude"}, false},
+		{"x", "codex", SessionPlan{Name: "cd-x", Agent: "codex", Exists: true}, false},
+		// Without --cli the name alone picks the session.
+		{"x", "", SessionPlan{Name: "cd-x", Agent: "codex", Exists: true}, false},
+		{"k2", "codex", SessionPlan{}, true},
+	}
+	for _, tt := range tests {
+		got, err := planSession(NewOptions{Name: tt.name, Agent: tt.flag}, "claude", list)
+		if tt.conflict {
+			if err == nil || !strings.Contains(err.Error(), "already runs claude") {
+				t.Errorf("%s --cli %q: got %+v, %v; want a conflict", tt.name, tt.flag, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("%s --cli %q: got %+v, %v; want %+v", tt.name, tt.flag, got, err, tt.want)
+		}
 	}
 }

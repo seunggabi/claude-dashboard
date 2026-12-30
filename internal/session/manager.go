@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/conversation"
+	"github.com/seunggabi/claude-dashboard/internal/monitor"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
@@ -77,6 +78,17 @@ func NewManager(client *tmux.Client) *Manager {
 // List returns all Claude sessions.
 func (m *Manager) List(ctx context.Context) ([]Session, error) {
 	return m.detector.Detect(ctx)
+}
+
+// ListTmux returns the tmux sessions only, without CPU, memory and branch.
+// Unlike List it fails when tmux or ps does: an empty list must mean that no
+// session exists.
+func (m *Manager) ListTmux(ctx context.Context) ([]Session, error) {
+	procTable := monitor.GetProcessTable()
+	if len(procTable) == 0 {
+		return nil, errors.New("cannot read the process table with ps")
+	}
+	return m.detector.tmuxSessions(ctx, procTable)
 }
 
 // Create creates a new session running agent ("" is the default agent) with

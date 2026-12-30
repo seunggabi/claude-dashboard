@@ -958,27 +958,51 @@ type NewOptions struct {
 	Rest  []string // the words after "--", each passed on as one argument
 }
 
-// CreateSession creates a new session from CLI (non-TUI).
-func CreateSession(opts NewOptions) error {
-	name, agent := opts.Name, opts.Agent
-	asked := agent != ""
-	if !asked {
-		agent = config.Load().Agent
+// SessionPlan is the session a NewOptions resolves to.
+type SessionPlan struct {
+	Name   string // tmux session name, with the prefix
+	Agent  string
+	Exists bool // attach to the running session instead of creating one
+}
+
+// planSession decides which session opts means and whether it exists. agent is
+// the configured one, list returns the tmux sessions.
+func planSession(opts NewOptions, agent string, list func(context.Context) ([]session.Session, error)) (SessionPlan, error) {
+	if opts.Agent != "" {
+		agent = opts.Agent
 	}
+	sessions, err := list(context.Background())
+	if err != nil {
+		// Without the list a name in use, or the other agent, goes unnoticed.
+		return SessionPlan{}, fmt.Errorf("cannot list the existing sessions: %w", err)
+	}
+	running := map[string]string{} // session name -> agent
+	for _, s := range sessions {
+		running[s.Name] = s.Agent
+	}
+
+	plan := SessionPlan{Name: session.SessionPrefix + opts.Name, Agent: agent}
+	if other := running[plan.Name]; other != "" {
+		// --cli must not attach to a session that runs the other agent.
+		if opts.Agent != "" && other != agent {
+			return plan, fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", plan.Name, other, agent)
+		}
+		plan.Agent, plan.Exists = other, true
+	}
+	return plan, nil
+}
+
+// CreateSession creates a new session from CLI (non-TUI), unless the returned
+// plan says that it exists. On an error there is nothing to attach to.
+func CreateSession(opts NewOptions) (SessionPlan, error) {
 	client, err := tmux.NewClient()
 	if err != nil {
-		return fmt.Errorf("tmux is required: %w", err)
+		return SessionPlan{}, fmt.Errorf("tmux is required: %w", err)
 	}
 	mgr := session.NewManager(client)
-	err = mgr.Create(context.Background(), name, opts.Path, agent, opts.Args, opts.Rest...)
-	// --cli must not attach to a session that runs the other agent.
-	if asked && errors.Is(err, session.ErrSessionExists) {
-		sessions, _ := mgr.List(context.Background())
-		for _, s := range sessions {
-			if s.Name == session.SessionPrefix+name && s.Agent != agent {
-				return fmt.Errorf("session %s already runs %s; name the new one: claude-dashboard new NAME --cli %s", s.Name, s.Agent, agent)
-			}
-		}
+	plan, err := planSession(opts, config.Load().Agent, mgr.ListTmux)
+	if err != nil || plan.Exists {
+		return plan, err
 	}
-	return err
+	return plan, mgr.Create(context.Background(), opts.Name, opts.Path, plan.Agent, opts.Args, opts.Rest...)
 }
