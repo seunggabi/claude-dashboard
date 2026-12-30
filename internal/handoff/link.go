@@ -109,10 +109,11 @@ func (l Link) Sides(session string) (self, peer Party, ok bool) {
 	return Party{}, Party{}, false
 }
 
-// admits reports whether by is the user or one of the two ends.
+// admits reports whether by is the user, who has no session ID, or one of the
+// two ends.
 func (e LinkEnds) admits(by Party) bool {
 	if by.Role == RoleUser {
-		return true
+		return by.ID == ""
 	}
 	return by.ID != "" && (by.ID == e.Designer.ID && by.Role == RoleDesigner ||
 		by.ID == e.Implementer.ID && by.Role == RoleImplementer)

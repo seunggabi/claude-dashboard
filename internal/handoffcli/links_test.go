@@ -588,6 +588,34 @@ func TestAgentWithoutTmuxIsNotTheUser(t *testing.T) {
 	}
 }
 
+// A mailbox that cannot be used is a storage failure that names the file.
+func TestUnusableMailbox(t *testing.T) {
+	newProject(t)
+	store := projectStore(t)
+	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", store.ProjectID(), "log")
+	name := "000000000001-aaaaaaaaaaaaaaaa--.json"
+	if err := os.WriteFile(filepath.Join(log, name), []byte(`{"v":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refuse(t, 7, name, "link", "create", "design", "impl")
+	if err := os.Rename(log, log+".away"); err != nil {
+		t.Fatal(err)
+	}
+	refuse(t, 7, log, "link", "status")
+	refuse(t, 7, log, "enable")
+}
+
+func TestEnableNamesTheProject(t *testing.T) {
+	newServer(t)
+	repo := newRepo(t, "repo")
+	t.Chdir(repo)
+	var out bytes.Buffer
+	want := filepath.Join(repo, ".git")
+	if code := Run([]string{"enable"}, nil, &out, &out); code != 0 || !strings.Contains(out.String(), want) {
+		t.Errorf("exit %d, %q; want the path %s", code, out.String(), want)
+	}
+}
+
 func TestStoreErrorsHaveTheirExitCodes(t *testing.T) {
 	for err, exit := range map[error]int{
 		handoff.ErrNotEnabled:  4,

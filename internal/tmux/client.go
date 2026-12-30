@@ -59,15 +59,20 @@ func (c *Client) ListSessions(ctx context.Context, format string, more ...string
 	// Only stdout is the list: tmux may warn on stderr and still succeed.
 	out, err := c.query(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
 	if err != nil {
-		msg := err.Error() // holds what tmux wrote to stderr
-		if strings.Contains(msg, "no server running") ||
-			strings.Contains(msg, "No such file or directory") || // no socket yet
-			strings.Contains(msg, "no current client") {
+		if noServer(err) {
 			return "", nil
 		}
 		return "", err
 	}
 	return out, nil
+}
+
+// noServer reports whether a query failed only because no server is running.
+func noServer(err error) bool {
+	msg := err.Error() // holds what tmux wrote to stderr
+	return strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "No such file or directory") || // no socket yet
+		strings.Contains(msg, "no current client")
 }
 
 // serverArgs are the arguments every query starts with.

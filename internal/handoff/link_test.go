@@ -319,6 +319,17 @@ func TestForgedLinkRecordsAreIgnored(t *testing.T) {
 	mustAppend(t, s, Draft{Kind: KindLinkConfirm, Link: l.ID, From: designer, Data: data})
 	mustAppend(t, s, Draft{Kind: KindLinkConfirm, Link: l.ID, From: user, Data: []byte(`{}`)})
 	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: Party{ID: NewID(), Role: RoleDesigner}})
+	claimed := Party{ID: designer.ID, Role: RoleUser} // a session is never the user
+	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: claimed})
+	mustAppend(t, s, Draft{Kind: KindLinkConfirm, Link: l.ID, From: claimed, Data: data})
+	for _, change := range []func(string, Party) (Link, error){s.PauseLink, s.ResumeLink, s.CloseLink} {
+		if _, err := change(l.ID, claimed); !errors.Is(err, ErrRefused) {
+			t.Errorf("a session that claims to be the user: %v", err)
+		}
+	}
+	if _, _, err := s.CreateLink(claimed, testEnds()); !errors.Is(err, ErrRefused) {
+		t.Errorf("link by a session that claims to be the user: %v", err)
+	}
 	mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: []byte(`[]`)})
 	st := mustState(t, s)
 	if links := st.Links(); len(links) != 1 || links[0].State(testServerID) != LinkActive {
