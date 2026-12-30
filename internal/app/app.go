@@ -987,8 +987,12 @@ func planSession(opts NewOptions, agent string, list func(context.Context) ([]se
 	name, suffixed := opts.Name, false
 	if name == "" {
 		name = opts.DefaultName
-		if suffixed = agent != tmux.AgentNames[0]; suffixed {
-			name += "-" + agent
+		own := name + "-" + agent
+		// Up to v0.24.0 every agent used the plain name: go on with such a
+		// session unless the agent already has one under its own name.
+		legacy := running[session.SessionPrefix+name] == agent && running[session.SessionPrefix+own] != agent
+		if agent != tmux.AgentNames[0] && !legacy {
+			name, suffixed = own, true
 		}
 	}
 

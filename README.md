@@ -223,7 +223,7 @@ The name goes first, or right after `--path` and `--cli`. Put it before any opti
 
 Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
 
-An unnamed `codex` session gets `-codex` at the end (`code-my-app-codex`), whether codex comes from `--cli` or from `cli:` in the configuration, so `claude` and `codex` can each have an unnamed session in one directory. Run the same command again to come back to it.
+An unnamed `codex` session gets `-codex` at the end (`code-my-app-codex`), whether codex comes from `--cli` or from `cli:` in the configuration, so `claude` and `codex` can each have an unnamed session in one directory. Run the same command again to come back to it. An unnamed `codex` session that a version up to v0.24.0 created without the ending is reused while it runs.
 
 If a session with the same name already exists, `new` attaches to it instead.
 

@@ -179,6 +179,8 @@ func TestPlanSession_unnamed(t *testing.T) {
 		{"the flag beats the config", "claude", "codex", nil, SessionPlan{Name: "app", Agent: "claude"}, false},
 		{"codex comes back to its session", "codex", "claude", []string{"cd-app", "claude", "cd-app-codex", "codex"}, SessionPlan{Name: "app-codex", Agent: "codex", Exists: true}, false},
 		{"the suffixed name belongs to a claude session", "", "codex", []string{"cd-app-codex", "claude"}, SessionPlan{}, true},
+		{"codex reuses its session from an older version", "codex", "claude", []string{"cd-app", "codex"}, SessionPlan{Name: "app", Agent: "codex", Exists: true}, false},
+		{"its own name comes first", "codex", "claude", []string{"cd-app", "codex", "cd-app-codex", "codex"}, SessionPlan{Name: "app-codex", Agent: "codex", Exists: true}, false},
 		{"no --cli attaches to the plain name as before", "", "claude", []string{"cd-app", "codex"}, SessionPlan{Name: "app", Agent: "codex", Exists: true}, false},
 	}
 	for _, tt := range tests {
