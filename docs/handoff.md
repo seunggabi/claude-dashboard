@@ -20,16 +20,22 @@ part of the code follows. It is off by default; see "Opt-in".
 
     ~/.claude-dashboard/handoff/            0700
       <project>/                            0700
-        project.json                        0600  path, enabled
-        lock                                0600  flock, held while writing
-        seq                                 0600  highest sequence ever used
+        project.json                        0600  v, path, enabled
+        lock                                0600  flock: exclusive to write, shared to read
+        seq                                 0600  highest sequence at the last prune
+        pruning                             0600  files of a prune that has not finished
         tmp/                                0700
-        log/<seq, 12 digits>-<id>.json      0600  one record, never modified
+        log/<seq, 12 digits>-<id>-<link>-<task>.json
+                                            0600  one record, never modified
 
 - `<project>` is the first 16 hex digits of the SHA-256 of the resolved git
   common directory, so all worktrees of a repository share one mailbox and two
   repositories with the same name do not. Outside git it is the resolved
-  directory.
+  directory. A broken `.git` is an error, never another mailbox.
+- Link and task in a file name may be empty. They are there so that a file with
+  unreadable content still tells which task it belongs to.
+- Modes that let other users in are tightened on the next use; when that fails,
+  the mailbox is refused.
 - The log is the only source of truth. Links, designs, tasks, questions, read
   marks and reviews are all records; current state is a fold over the log in
   sequence order. Nothing else is cached on disk.
@@ -37,22 +43,38 @@ part of the code follows. It is off by default; see "Opt-in".
   write to `tmp/`, fsync, rename into `log/`, fsync the directory. Success is
   reported only after that. Any error removes the temp file and is returned, so
   the same request can be retried after a full disk.
+- **Read:** take the shared lock. Listing a directory while files are added may
+  show a new file and miss an older one, and a cursor would pass that one for
+  ever. Under the lock no sequence is assigned but not yet in the log. Waiting
+  for the lock ends with an error after 30 seconds.
 - **Sequence:** assigned under the lock: max(`seq`, highest file) + 1. It is
   never reused, also after a prune. Page cursors are sequence numbers.
-- **Request key:** the same key with the same content returns the original
-  record; with other content it is a conflict.
+- **Request key:** one name space per project. The same key with the same content
+  returns the original record; with other content it is a conflict. Session names
+  are not part of the content. A key is forgotten when its record is pruned.
+- **Read mark:** a record of kind `read` from the receiver, with the message in
+  `reply_to`. Listing never writes one.
+- **Prune:** removes finished tasks with all their records, and plain messages
+  that were read or had no receiver, each task or thread as a whole and only when
+  its newest record is old enough. Tasks in progress, unread messages, damaged
+  files and other kinds (links, designs) stay. The list of files is stored in
+  `pruning` first; from then on readers skip them, and the next writer finishes
+  the work if the process died.
 - **IDs** are random and match `^[a-z0-9]{16}$`. An ID is checked before it is
   used in a path. Every directory and file below the root must be a real
   directory or a regular file: a symbolic link is refused for reads and writes.
 - **Size:** a body is at most 256 KiB, counted in bytes, and valid UTF-8. A
-  larger body is refused, never cut.
+  larger body is refused, never cut. `data` has the same limit.
 - **Damaged record:** reported by ID and skipped; other records are still read.
   A task with a damaged record is shown as damaged and accepts no transition.
 - **Version:** records carry `v: 1`. A record with an unknown version is refused
   and reported, and the project accepts no writes from this older program.
 
-Record fields: `v, id, seq, key, kind, time, link, task, from, to, reply_to,
-body, data`. `from` and `to` hold a session instance ID, its name and its role.
+Record fields: `v, id, seq, key, kind, time, link, task, state, from, to,
+reply_to, body, data`. `from` and `to` hold a session instance ID, its name and
+its role (`designer`, `implementer` or `user`). `state` is the state that the
+task enters with this record, so a question or a result and its state change are
+one write. The ID of a link or task is the ID of the record that started it.
 
 ## Sessions and links
 
