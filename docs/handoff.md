@@ -151,13 +151,21 @@ new one has to be made.
 | Command | User | Its two sessions | Other sessions |
 |---|---|---|---|
 | `enable`, `disable` | yes | no | no |
-| `link create` | yes | yes, unless a suspended link has the same two names | no |
+| `link create` | yes | yes, for itself, unless a held link joins the same two | no |
 | `link pause` | yes | yes | no |
 | `link resume` | yes, ends every pause | only its own pause | no |
-| `link close` | yes | yes | no |
+| `link close` | yes | yes, unless the link is held | no |
 | `link confirm` | yes | no | no |
 | `link status` | yes | yes | yes |
 
+- **Held** means, for a session: suspended, or paused by anyone but itself. A
+  session could otherwise end such a hold by closing the link and making it again.
+  A close record of a session that breaks this has no effect, except that the log
+  does not tell which server was running. For `link create`, a held link joins the
+  same two when each end has the instance ID or the name of one of its ends, in
+  either role. This also refuses a session that was ended and started again, until
+  the user acts. The held link itself is returned as it is. A session with
+  another name is another session.
 - **The user** is a caller with neither `$TMUX` nor `$TMUX_PANE`, with no agent
   CLI and no tmux server among the processes that started it. A caller in any tmux
   pane is that session, also in a pane with only a shell. Everything else is
