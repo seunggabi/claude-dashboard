@@ -30,6 +30,8 @@ func TestWhoMayMakeEachTransition(t *testing.T) {
 		"designer as implementer": {ID: designer.ID, Role: RoleImplementer},
 		"implementer as designer": {ID: implementer.ID, Role: RoleDesigner},
 		"nobody":                  {Role: RoleDesigner},
+		"session as user":         {ID: NewID(), Role: RoleUser},
+		"implementer as user":     {ID: implementer.ID, Role: RoleUser},
 	}
 	for from, nexts := range whoMay {
 		for to, allowed := range nexts {
@@ -120,6 +122,9 @@ func TestReassignAfterInterruption(t *testing.T) {
 		d.From = from
 		refuse("assigned by the "+string(from.Role), d, ErrRefused)
 	}
+	bySession := assign(task, linkB, second)
+	bySession.From.ID = second.ID
+	refuse("assigned by a session as the user", bySession, ErrRefused)
 	refuse("assigned to the user", assign(task, linkB, Party{ID: NewID(), Role: RoleUser}), ErrRefused)
 	refuse("assigned to nobody", assign(task, linkB, Party{Role: RoleImplementer}), ErrInvalid)
 	mustAppend(t, s, assign(task, linkB, second))
@@ -199,5 +204,37 @@ func TestUserClosesCancelWithoutImplementer(t *testing.T) {
 	}
 	if _, err := s.Append(move(task, StateCancelled), nil); !errors.Is(err, ErrConflict) {
 		t.Errorf("late report: err = %v, want ErrConflict", err)
+	}
+}
+
+// A reply is part of the task of the record it answers, so it cannot get around
+// the rules of that task by leaving the task out or naming another one.
+func TestReplyStaysInTheTask(t *testing.T) {
+	s := newStore(t)
+	task, other := newTask(t, s, StateAccepted), newTask(t, s, StateAccepted)
+	question := mustAppend(t, s, Draft{Kind: "question", Link: linkA, Task: task, State: StateWaitingAnswer, From: implementer, To: designer})
+	reply := Draft{Kind: "answer", Link: linkA, Task: task, From: designer, To: implementer, ReplyTo: question.ID}
+	for name, from := range map[string]Party{
+		"designer": designer, "stranger": {ID: NewID(), Role: RoleDesigner}, "user": user,
+	} {
+		for _, in := range []string{"", other} {
+			d := reply
+			d.From, d.Task = from, in
+			if _, err := s.Append(d, nil); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s, task %q: err = %v, want ErrRefused", name, in, err)
+			}
+		}
+	}
+	follow := Draft{Kind: "task", Link: linkA, Task: Self, State: StateSent, From: designer, To: implementer, ReplyTo: question.ID}
+	if _, err := s.Append(follow, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("new task as a reply: err = %v, want ErrRefused", err)
+	}
+	mustAppend(t, s, reply)
+	if err := s.Ack(question.ID, designer.ID); err != nil { // a mark has no task
+		t.Error(err)
+	}
+	thread, err := mustState(t, s).Thread(question.ID)
+	if err != nil || len(thread) != 2 {
+		t.Errorf("thread has %d records, %v; want 2", len(thread), err)
 	}
 }
