@@ -38,7 +38,7 @@ func parseReply(t *testing.T, out string) reply {
 }
 
 func failing(err error) map[string]command {
-	return map[string]command{"thing do": {run: func(invocation) (result, error) { return result{}, err }}}
+	return map[string]command{"thing do": {withoutEnable: true, run: func(invocation) (result, error) { return result{}, err }}}
 }
 
 func TestExitCodes(t *testing.T) {
@@ -92,8 +92,8 @@ func TestInterruptWinsOverTheFailureItCaused(t *testing.T) {
 func TestDispatch(t *testing.T) {
 	var seen []string
 	table := map[string]command{
-		"note":     {run: func(in invocation) (result, error) { seen = append([]string{"note"}, in.args...); return result{}, nil }},
-		"note add": {run: func(in invocation) (result, error) { seen = append([]string{"add"}, in.args...); return result{}, nil }},
+		"note":     {withoutEnable: true, run: func(in invocation) (result, error) { seen = append([]string{"note"}, in.args...); return result{}, nil }},
+		"note add": {withoutEnable: true, run: func(in invocation) (result, error) { seen = append([]string{"add"}, in.args...); return result{}, nil }},
 	}
 	for args, want := range map[string]string{
 		"note add x":         "add x",

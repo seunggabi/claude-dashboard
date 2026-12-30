@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
 
 // Exit codes, as fixed in docs/handoff.md.
@@ -72,6 +76,29 @@ func asError(err error) *Error {
 		return &Error{Exit: e.Exit, Code: e.Code, Message: err.Error()}
 	case errors.Is(err, context.Canceled):
 		return &Error{Exit: exitInterrupted, Code: "interrupted", Message: "interrupted"}
+	}
+	for _, m := range []struct {
+		to   func(string, ...any) *Error
+		from []error
+	}{
+		{Refused, []error{handoff.ErrNotEnabled, handoff.ErrRefused}},
+		{NotFound, []error{handoff.ErrNotFound}},
+		{Conflict, []error{handoff.ErrConflict}},
+		{Storage, []error{handoff.ErrDamaged, handoff.ErrUnsafePath, handoff.ErrUnsupported, handoff.ErrBusy}},
+		{Invalid, []error{handoff.ErrInvalid}},
+	} {
+		for _, target := range m.from {
+			if errors.Is(err, target) {
+				return m.to("%v", err)
+			}
+		}
+	}
+	// What the system says about a file, such as a full disk, comes from the
+	// store: the other work of a command is running tmux and ps.
+	var file *fs.PathError
+	var link *os.LinkError
+	if errors.As(err, &file) && file.Op != "fork/exec" || errors.As(err, &link) {
+		return Storage("%v", err)
 	}
 	return &Error{Exit: exitFailure, Code: "error", Message: err.Error()}
 }

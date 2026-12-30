@@ -159,10 +159,13 @@ func (c *Client) ServerPID(ctx context.Context) (string, error) {
 }
 
 // ServerID identifies the running tmux server by its pid and start time, so a
-// restarted server differs from the one before it.
+// restarted server differs from the one before it. It is "" when none runs.
 func (c *Client) ServerID(ctx context.Context) (string, error) {
 	out, err := c.query(ctx, "display-message", "-p", "#{pid}-#{start_time}")
 	if err != nil {
+		if noServer(err) {
+			return "", nil
+		}
 		return "", err
 	}
 	return out, nil

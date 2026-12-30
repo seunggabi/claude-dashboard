@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/seunggabi/claude-dashboard/internal/monitor"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
@@ -30,16 +31,15 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 	if env == "" || pane == "" {
 		return Caller{External: true}, nil
 	}
-	socket, pid, err := parseTmuxEnv(env)
+	_, pid, err := parseTmuxEnv(env)
 	if err != nil {
 		return Caller{}, err
 	}
 
-	client, err := tmux.NewClient()
+	client, err := CallerClient()
 	if err != nil {
 		return Caller{}, err
 	}
-	client = client.At(socket)
 	// A restarted server gives out the same pane IDs again: a process that
 	// outlived the old one must not be taken for a session of the new one.
 	running, err := client.ServerPID(ctx)
@@ -72,6 +72,32 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 		caller.Agents = linkable[i].Agents
 	}
 	return caller, nil
+}
+
+// CallerClient returns a client for the server that CurrentCaller asks: the one
+// in $TMUX, or the default one for a caller outside tmux.
+func CallerClient() (*tmux.Client, error) {
+	client, err := tmux.NewClient()
+	env := os.Getenv("TMUX")
+	if err != nil || env == "" || os.Getenv("TMUX_PANE") == "" {
+		return client, err
+	}
+	socket, _, err := parseTmuxEnv(env)
+	if err != nil {
+		return nil, err
+	}
+	return client.At(socket), nil
+}
+
+// UnderAgent reports whether an agent CLI started this process, directly or
+// not. It also finds an agent that runs outside tmux or has cleared $TMUX, but
+// not a process that was detached from its agent.
+func UnderAgent() (bool, error) {
+	table, err := monitor.ReadProcessTable()
+	if err != nil {
+		return false, err
+	}
+	return hasAgentAncestor(strconv.Itoa(os.Getpid()), table), nil
 }
 
 // parseTmuxEnv splits $TMUX, "socket,pid,session". The socket path may itself

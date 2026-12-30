@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
 
 // invocation is what a command receives.
@@ -18,13 +20,17 @@ type invocation struct {
 	ctx   context.Context
 	args  []string // what follows the noun and verb
 	stdin io.Reader
+	store *handoff.Store // the project's mailbox; nil with withoutEnable
 }
 
 // command is one entry of the noun/verb table.
 type command struct {
 	args    string // arguments, as shown in the usage text
 	summary string
-	run     func(invocation) (result, error)
+	// withoutEnable lets the command run where handoff is not enabled. All
+	// others are refused there before they start, so they write nothing.
+	withoutEnable bool
+	run           func(invocation) (result, error)
 }
 
 // Run runs "claude-dashboard handoff" with the arguments that follow
@@ -72,7 +78,15 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 		return code
 	}
 
-	res, err := cmd.run(invocation{ctx: ctx, args: cmdArgs, stdin: stdin})
+	in := invocation{ctx: ctx, args: cmdArgs, stdin: stdin}
+	var res result
+	var err error
+	if !cmd.withoutEnable {
+		in.store, err = openEnabled()
+	}
+	if err == nil {
+		res, err = cmd.run(in)
+	}
 	// A command that failed because of Ctrl-C reports the interrupt.
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
@@ -114,7 +128,7 @@ func usage(table map[string]command) string {
 	b.WriteString("Usage: claude-dashboard handoff <noun> [verb] [args] [--json]\n\nCommands:\n")
 	for _, name := range names {
 		c := table[name]
-		fmt.Fprintf(&b, "  %-28s %s\n", strings.TrimSpace(name+" "+c.args), c.summary)
+		fmt.Fprintf(&b, "  %-36s %s\n", strings.TrimSpace(name+" "+c.args), c.summary)
 	}
 	b.WriteString("\nExit codes: 0 success, 1 failure, 2 invalid input, 3 wait timed out, 4 refused,\n" +
 		"5 not found, 6 conflict, 7 storage failure, 130 interrupted.\n")
