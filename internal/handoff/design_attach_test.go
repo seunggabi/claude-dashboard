@@ -19,12 +19,14 @@ func TestSecretNames(t *testing.T) {
 		".pgpass", ".docker/config.json", "x/.docker/config.json", ".kube/config", "kubeconfig", "prod.kubeconfig", ".htpasswd", ".vault-token",
 		"prod.tfvars", "prod.auto.tfvars.json", "terraform.tfstate", "terraform.tfstate.backup", "env.local", "env.prod.local", "env.production",
 		".pypirc", ".git-credentials", "a.keystore", "a.kdbx", "credentials.json.bak", "server.key.old~", ".yarnrc.yml",
+		".secrets", ".secret", ".credentials", ".secrets.bak", ".SECRETS", ".token", "api.token", ".secrets.yml", ".id_rsa", ".kubeconfig", ".pgpass.conf",
+		".terraform.rc", ".key", ".pem", ".tfvars", ".credentials.json.swp",
 	} {
 		if !secretName(name) {
 			t.Errorf("%s may be attached", name)
 		}
 	}
-	for _, name := range []string{"env.go", "environment.md", "docs/env/a.md", "id_rsa.pub", "key.go", "keys.md", "pem.txt", "secrets.go", "credentials.md", "docker/config.json", ".docker/Dockerfile", "env.d.ts", "main.tf", "config.json"} {
+	for _, name := range []string{"env.go", "environment.md", "docs/env/a.md", "id_rsa.pub", "key.go", "keys.md", "pem.txt", "secrets.go", "credentials.md", "docker/config.json", ".docker/Dockerfile", "env.d.ts", "main.tf", "config.json", ".secrets.go", ".gitignore", ".id_rsa.pub", "token.go"} {
 		if secretName(name) {
 			t.Errorf("%s is excluded", name)
 		}

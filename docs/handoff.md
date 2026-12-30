@@ -172,7 +172,8 @@ task, whose ID both sides use.
   not attached; only their paths are stored and shown. The rules are a safety net
   and no guarantee: a password in a file with a harmless name is not found, so the
   preview has to be read. Names count in any letter case, without a backup ending
-  (`~ .bak .old .orig .save .swp`), and also for the target of a symbolic link.
+  (`~ .bak .old .orig .save .swp`), also with a dot in front (`.id_rsa`), and also
+  for the target of a symbolic link.
   - Environment: `.env*`, `*.env`, `*.env.*` (also examples), `env`, `env.local`,
     `env.*.local`, `env.dev*`, `env.prod*`, `env.stag*`, `env.test`.
   - Keys: `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` (not `id_*.pub`),
@@ -181,7 +182,7 @@ task, whose ID both sides use.
   - Logins: `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`,
     `.git-credentials`, `.pgpass`, `pgpass.conf`, `.my.cnf`, `.mylogin.cnf`,
     `.htpasswd`, `.vault-token`, `.dockercfg`, `.dockerconfigjson`, `.s3cfg`,
-    `.boto`, `kubeconfig*`, `*.kubeconfig`, `.docker/config.json`,
+    `.boto`, `*.token`, `kubeconfig*`, `*.kubeconfig`, `.docker/config.json`,
     `.config/gh/hosts.yml`.
   - Terraform: `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.*`,
     `.terraformrc`, `terraform.rc`.

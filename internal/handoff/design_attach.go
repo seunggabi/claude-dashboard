@@ -41,7 +41,7 @@ var (
 		"*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.ppk", "*.jks", "*.keystore", "*.kdbx",
 		// logins of tools
 		".netrc", "_netrc", ".npmrc", ".yarnrc.yml", ".pypirc", ".git-credentials", ".pgpass", "pgpass.conf", ".my.cnf",
-		".mylogin.cnf", ".htpasswd", ".vault-token", ".dockercfg", ".dockerconfigjson", ".s3cfg", ".boto",
+		".mylogin.cnf", ".htpasswd", ".vault-token", ".dockercfg", ".dockerconfigjson", ".s3cfg", ".boto", "*.token",
 		"kubeconfig*", "*.kubeconfig",
 		// Terraform keeps secrets in clear text
 		"*.tfvars", "*.tfvars.json", "*.tfstate", "*.tfstate.*", ".terraformrc", "terraform.rc",
@@ -78,15 +78,18 @@ func secretName(p string) bool {
 		slices.ContainsFunc(secretPaths, func(end string) bool { return strings.HasSuffix("/"+p, "/"+end) }) {
 		return true
 	}
-	if slices.Contains(dataFiles, path.Ext(base)) &&
+	// ".secrets" is a name and not an ending, and ".id_rsa" is still a key.
+	plain := strings.TrimPrefix(base, ".")
+	if slices.Contains(dataFiles, path.Ext(plain)) &&
 		slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(base, word) }) {
 		return true
 	}
 	// The public half of a key pair may be attached.
 	return slices.ContainsFunc(secretFiles, func(pattern string) bool {
 		ok, _ := path.Match(pattern, base)
-		return ok
-	}) && !(strings.HasPrefix(base, "id_") && strings.HasSuffix(base, ".pub"))
+		hidden, _ := path.Match(pattern, plain)
+		return ok || hidden
+	}) && !(strings.HasPrefix(plain, "id_") && strings.HasSuffix(base, ".pub"))
 }
 
 // readInside reads the file at real, which resolveInside returned. The file is
