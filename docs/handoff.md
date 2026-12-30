@@ -160,8 +160,12 @@ new one has to be made.
 
 - **Held** means, for a session: suspended, or paused by anyone but itself. A
   session could otherwise end such a hold by closing the link and making it again.
-  A close record of a session that breaks this has no effect, except that the log
-  does not tell which server was running. For `link create`, a held link joins the
+  A close record of a session on a link that someone else paused has no effect. On
+  a link with a damaged record it counts: only the command refuses to write one
+  there, so damage that is found later never opens a closed link. The same goes for
+  a link of an earlier server, since the log does not tell which one was running. A
+  `link` record is accepted without a look at other links, because no command can
+  write one that breaks this. For `link create`, a held link joins the
   same two when each end has the instance ID or the name of one of its ends, in
   either role. This also refuses a session that was ended and started again, until
   the user acts. The held link itself is returned as it is. A session with

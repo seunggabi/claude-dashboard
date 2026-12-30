@@ -374,7 +374,7 @@ func TestHeldLinkIsClosedByTheUserOnly(t *testing.T) {
 			if n := len(mustState(t, s).Records); n != before {
 				t.Errorf("%d new records", n-before)
 			}
-			if tc.server == testServerID {
+			if name != "damaged" && tc.server == testServerID {
 				// A close record that is in the log all the same has no effect.
 				mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: tc.by})
 				if got := linkNow(t, s, l.ID); got.State(tc.server) != tc.state {
@@ -448,5 +448,80 @@ func TestNoSecondLinkBesideAHeldOne(t *testing.T) {
 	other.Implementer = named(again(first.Implementer), "other")
 	if _, made, err := s.CreateLink(first.Designer, other); err != nil || !made {
 		t.Errorf("link to another session: made %v, %v", made, err)
+	}
+}
+
+// Damage that is found later must not open a link that was closed.
+func TestDamageDoesNotOpenAClosedLink(t *testing.T) {
+	type step = func(*testing.T, *Store, Link) string // returns the record to damage
+	note := func(t *testing.T, s *Store, l Link) string {
+		return mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, From: designer, To: implementer, Body: "x"}).ID
+	}
+	resumed := func(t *testing.T, s *Store, l Link) string {
+		pausedBy(user)(t, s, l)
+		if _, err := s.ResumeLink(l.ID, user); err != nil {
+			t.Fatal(err)
+		}
+		records := mustState(t, s).Records
+		return records[len(records)-1].ID
+	}
+	for name, before := range map[string]step{
+		"message":      note,
+		"resume":       resumed,
+		"both resumed": func(t *testing.T, s *Store, l Link) string { pausedBy(implementer)(t, s, l); return resumed(t, s, l) },
+		"resume before a confirmation": func(t *testing.T, s *Store, l Link) string {
+			id := resumed(t, s, l)
+			corrupt(t, s, note(t, s, l))
+			if _, err := s.ConfirmLink(l.ID, user, testEnds()); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			first := mustLink(t, s)
+			bad := before(t, s, first)
+			if _, err := s.CloseLink(first.ID, testServerID, designer); err != nil {
+				t.Fatal(err)
+			}
+			second := mustLink(t, s)
+			corrupt(t, s, bad)
+			if got := linkNow(t, s, first.ID); got.State(testServerID) != LinkClosed {
+				t.Errorf("the closed link is %s", got.State(testServerID))
+			}
+			if got, made, err := s.CreateLink(designer, testEnds()); err != nil || made || got.ID != second.ID {
+				t.Errorf("create returned %s, made %v, %v; want %s", got.ID, made, err, second.ID)
+			}
+			if _, err := s.ConfirmLink(first.ID, user, testEnds()); !errors.Is(err, ErrConflict) {
+				t.Errorf("confirm of the closed link: %v", err)
+			}
+		})
+	}
+}
+
+// Confirming the first of two links must see the second one.
+func TestConfirmSeesEveryOtherLink(t *testing.T) {
+	s := newStore(t)
+	first, second := mustLink(t, s), Link{}
+	data, err := encode(testEnds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No command makes a second one, but the fold accepts it.
+	second.ID = mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: data}).ID
+	for _, l := range []Link{first, second} {
+		corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, From: designer, To: implementer, Body: "x"}).ID)
+	}
+	for _, l := range []Link{first, second} {
+		if _, err := s.ConfirmLink(l.ID, user, testEnds()); !errors.Is(err, ErrConflict) {
+			t.Errorf("confirmed beside another open link: %v", err)
+		}
+	}
+	if _, err := s.CloseLink(second.ID, testServerID, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConfirmLink(first.ID, user, testEnds()); err != nil || got.State(testServerID) != LinkActive {
+		t.Errorf("confirm of the only one: %+v, %v", got, err)
 	}
 }
