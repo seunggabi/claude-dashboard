@@ -21,37 +21,44 @@ type RawSession struct {
 	ClaudeState string
 }
 
-// SessionFormat and NameFormat are the tmux format strings for listing
-// sessions. A name and a path may both hold "|", which no line with both could
-// be split on, so names are listed on their own.
+// NameFormat and SessionFormat are the tmux format strings for listing
+// sessions, one after the other. A name and a path may both hold "|", which no
+// line with both could be split on, so names have lines of their own.
 // The activity field is window_activity: it follows pane output, whereas
 // session_activity only follows client input and stays still while detached.
 const (
-	SessionFormat = "#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
-	NameFormat    = "#{session_id}|#{session_name}"
+	NameFormat    = "N|#{session_id}|#{session_name}"
+	SessionFormat = "S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
 )
 
-// ParseSessions joins the list-sessions output in NameFormat and in
-// SessionFormat. A session that is only in one of them was made or ended
-// between the two calls and is left out.
-func ParseSessions(names, output string) []RawSession {
+// ParseSessions parses the output of listing NameFormat and then
+// SessionFormat. A session that is only in one of the two is left out.
+func ParseSessions(output string) []RawSession {
 	if output == "" {
 		return nil
 	}
 
+	lines := strings.Split(output, "\n")
 	nameOf := make(map[string]string)
-	for _, line := range strings.Split(names, "\n") {
-		if id, name, ok := strings.Cut(line, "|"); ok {
+	// Names hold no newline and come first. A path may hold one, so what
+	// follows the first other line is never read as a name.
+	for len(lines) > 0 {
+		rest, ok := strings.CutPrefix(lines[0], "N|")
+		if !ok {
+			break
+		}
+		if id, name, ok := strings.Cut(rest, "|"); ok {
 			nameOf[id] = name
 		}
+		lines = lines[1:]
 	}
 
-	lines := strings.Split(output, "\n")
 	sessions := make([]RawSession, 0, len(lines))
 
 	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		// Not trimmed: a path may end in a space.
+		line, ok := strings.CutPrefix(line, "S|")
+		if !ok {
 			continue
 		}
 

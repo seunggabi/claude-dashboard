@@ -7,17 +7,17 @@ import (
 	"time"
 )
 
-// parse splits "name|rest" lines into the two listings ParseSessions joins.
+// parse turns "name|rest" lines into the listing ParseSessions reads.
 func parse(input string) []RawSession {
 	var names, rows []string
 	for i, line := range strings.Split(input, "\n") {
 		if name, rest, ok := strings.Cut(line, "|"); ok {
 			id := "$" + strconv.Itoa(i)
-			names = append(names, id+"|"+name)
-			rows = append(rows, id+"|"+rest)
+			names = append(names, "N|"+id+"|"+name)
+			rows = append(rows, "S|"+id+"|"+rest)
 		}
 	}
-	return ParseSessions(strings.Join(names, "\n"), strings.Join(rows, "\n"))
+	return ParseSessions(strings.Join(append(names, rows...), "\n"))
 }
 
 func TestParseSessions_emptyInputReturnsNil(t *testing.T) {
