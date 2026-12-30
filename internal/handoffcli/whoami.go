@@ -4,15 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
 type callerInfo struct {
-	External bool   `json:"external"`
-	Name     string `json:"name,omitempty"`
-	Path     string `json:"path,omitempty"`
+	External bool     `json:"external"`
+	Name     string   `json:"name,omitempty"`
+	CLIs     []string `json:"clis,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	// Instance is left out until the session has been given an ID.
 	Instance string `json:"instance,omitempty"`
 	Server   string `json:"server,omitempty"`
 }
@@ -30,7 +33,7 @@ func runWhoami(in invocation) (result, error) {
 		return result{}, err
 	}
 
-	info := callerInfo{External: caller.External, Name: caller.Name, Path: caller.Path,
+	info := callerInfo{External: caller.External, Name: caller.Name, CLIs: caller.Agents, Path: caller.Path,
 		Instance: caller.Instance, Server: caller.Server}
 	return result{
 		data: info,
@@ -39,8 +42,8 @@ func runWhoami(in invocation) (result, error) {
 				fmt.Fprintln(w, "external")
 				return
 			}
-			fmt.Fprintf(w, "session:  %s\npath:     %s\ninstance: %s\nserver:   %s\n",
-				cell(info.Name), cell(info.Path), info.Instance, cell(info.Server))
+			fmt.Fprintf(w, "session:  %s\ncli:      %s\npath:     %s\ninstance: %s\nserver:   %s\n",
+				cell(info.Name), cell(strings.Join(info.CLIs, ",")), cell(info.Path), info.Instance, cell(info.Server))
 		},
 	}, nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,13 +19,27 @@ func TestHandoffDispatch(t *testing.T) {
 		t.Fatalf("build: %v: %s", err, out)
 	}
 	home := t.TempDir()
+	// A file shares its offset with the child, so it shows whether any of stdin
+	// was read. No command reads it yet.
+	design := filepath.Join(t.TempDir(), "design.md")
+	if err := os.WriteFile(design, []byte("a design\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	run := func(args ...string) (string, int) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TMUX_TMPDIR=" + home}
-		cmd.Stdin = strings.NewReader("a design\n")
+		stdin, err := os.Open(design)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		cmd.Stdin = stdin
 		out, err := cmd.Output()
 		if _, ok := err.(*exec.ExitError); err != nil && !ok {
 			t.Fatal(err)
+		}
+		if read, err := stdin.Seek(0, io.SeekCurrent); err != nil || read != 0 {
+			t.Errorf("%v read %d bytes of stdin, %v", args, read, err)
 		}
 		return string(out), cmd.ProcessState.ExitCode()
 	}

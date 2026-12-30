@@ -58,11 +58,16 @@ body, data`. `from` and `to` hold a session instance ID, its name and its role.
 
 - **Instance ID:** a random ID in the tmux session option `@cd_instance`, set
   with `set-option -o` and read back. A session made again under the same name
-  has no option and so gets a new ID.
+  has no option and so gets a new ID. Only a command that needs the ID, such as
+  linking, creates it; `sessions` and `whoami` show it when it exists.
 - **Server ID:** the tmux server's pid and start time. A link stores the server
   it was made on. On another server it is *suspended* until the user confirms.
-- **Caller:** the session that owns `$TMUX_PANE`. Outside tmux the caller is
-  "external": it may read, and act only where a command allows the user to.
+- **Caller:** the session that owns `$TMUX_PANE` on the server named in
+  `$TMUX`. Outside tmux the caller is "external": it may read, and act only
+  where a command allows the user to. A `$TMUX` from an earlier server, or a
+  pane that cannot be resolved, is an error, not "external".
+- **CLIs:** a session is listed once, with every agent CLI running in any of its
+  panes. Grouped sessions count as the oldest of them.
 - A link joins one codex designer and one claude implementer of the same
   project. Making the same link again returns the existing one. When a target is
   not given and more than one is possible, the candidates are listed and nothing
@@ -109,7 +114,9 @@ setup and before stdin is drained, because designs may arrive on stdin.
 ## Opt-in
 
 `handoff enable` in a project turns it on, `handoff disable` turns it off and
-keeps the records. All other handoff commands fail with exit code 4 until then.
+keeps the records. `handoff sessions` and `handoff whoami` work without it and
+never write anything. All other handoff commands fail with exit code 4 until
+then.
 
 ## Packages
 

@@ -3,6 +3,7 @@ package handoffcli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -10,9 +11,9 @@ import (
 )
 
 type sessionInfo struct {
-	Name string `json:"name"`
-	CLI  string `json:"cli"`
-	Path string `json:"path"`
+	Name string   `json:"name"`
+	CLIs []string `json:"clis"`
+	Path string   `json:"path"`
 	// Instance is left out until the session has been given an ID.
 	Instance string `json:"instance,omitempty"`
 }
@@ -39,7 +40,7 @@ func runSessions(in invocation) (result, error) {
 		if err != nil {
 			return result{}, fmt.Errorf("session %s: %w", s.Name, err)
 		}
-		list = append(list, sessionInfo{Name: s.Name, CLI: s.Agent, Path: s.Path, Instance: id})
+		list = append(list, sessionInfo{Name: s.Name, CLIs: s.Agents, Path: s.Path, Instance: id})
 	}
 
 	return result{
@@ -52,7 +53,7 @@ func runSessions(in invocation) (result, error) {
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tCLI\tPROJECT PATH")
 			for _, s := range list {
-				fmt.Fprintf(tw, "%s\t%s\t%s\n", cell(s.Name), cell(s.CLI), cell(s.Path))
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", cell(s.Name), cell(strings.Join(s.CLIs, ",")), cell(s.Path))
 			}
 			_ = tw.Flush()
 		},

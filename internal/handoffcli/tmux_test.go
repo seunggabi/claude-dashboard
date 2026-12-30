@@ -22,6 +22,17 @@ import "time"
 func main() { time.Sleep(10 * time.Minute) }
 `
 
+// TestMain removes what buildAgents left behind.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if agentDir != "" {
+		_ = os.RemoveAll(agentDir)
+	}
+	os.Exit(code)
+}
+
+var agentDir string
+
 // buildAgents compiles the fake agent once per test run. It has to happen
 // before HOME is replaced, which would hide the Go build cache.
 var buildAgents = sync.OnceValues(func() (string, error) {
@@ -29,6 +40,7 @@ var buildAgents = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	agentDir = dir
 	src := filepath.Join(dir, "main.go")
 	if err := os.WriteFile(src, []byte(fakeAgent), 0o600); err != nil {
 		return "", err
@@ -66,6 +78,8 @@ func newServer(t *testing.T) *testServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered first, so it runs after the server is killed.
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("HOME", dir)
 	t.Setenv("TMUX_TMPDIR", dir)
 	t.Setenv("SHELL", "/bin/sh")

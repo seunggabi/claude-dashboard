@@ -3,6 +3,10 @@ package handoffcli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -34,7 +38,7 @@ func TestWhoami(t *testing.T) {
 	}
 
 	// Outside tmux, even with a stray TMUX_PANE left in the environment.
-	if got := whoami(t); got != (callerInfo{External: true}) {
+	if got := whoami(t); !reflect.DeepEqual(got, callerInfo{External: true}) {
 		t.Fatalf("outside tmux: %+v", got)
 	}
 	t.Setenv("TMUX_PANE", panes[0])
@@ -50,16 +54,21 @@ func TestWhoami(t *testing.T) {
 		if i == 0 {
 			first = got
 		}
-		if got.External || got.Name != "k2" || len(got.Instance) != 16 || got.Server == "" || got != first {
+		if got.External || got.Name != "k2" || got.Instance != "" || got.Server == "" ||
+			!reflect.DeepEqual(got.CLIs, []string{"codex"}) || !reflect.DeepEqual(got, first) {
 			t.Errorf("pane %s: %+v, first %+v", pane, got, first)
 		}
 	}
-	if first.Instance != s.instanceOption("k2") || s.instanceOption("k22") != "" {
-		t.Errorf("ID set on the wrong session: %+v", first)
+	if id := s.instanceOption("k2") + s.instanceOption("k22"); id != "" {
+		t.Errorf("whoami wrote the ID %q", id)
+	}
+	s.tmux("set-option", "-t", "=k2:", "@cd_instance", "abcdefgh12345678")
+	if got := whoami(t); got.Instance != "abcdefgh12345678" {
+		t.Errorf("existing ID not shown: %+v", got)
 	}
 
 	var out bytes.Buffer
-	if code := Run([]string{"whoami"}, nil, &out, &out); code != 0 || !strings.Contains(out.String(), first.Instance) {
+	if code := Run([]string{"whoami"}, nil, &out, &out); code != 0 || !strings.Contains(out.String(), "abcdefgh12345678") {
 		t.Errorf("text: exit %d, %q", code, out.String())
 	}
 
@@ -69,5 +78,48 @@ func TestWhoami(t *testing.T) {
 		if code, r := runJSON(t, "whoami"); code != 5 || r.OK || r.Error.Code != "not_found" {
 			t.Errorf("pane %q: exit %d, %+v", pane, code, r)
 		}
+	}
+}
+
+// A pane ID and $TMUX outlive their server, and a new server numbers its panes
+// from the start again.
+func TestWhoamiStaleServer(t *testing.T) {
+	s := newServer(t)
+	s.tmux("new-session", "-d", "-s", "old", s.agent("claude"))
+	env := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
+	t.Setenv("TMUX_PANE", s.tmux("list-panes", "-t", "=old:", "-F", "#{pane_id}"))
+	s.tmux("kill-server")
+	s.tmux("new-session", "-d", "-s", "new", s.agent("claude"))
+
+	socket := s.tmux("display-message", "-p", "#{socket_path}")
+	for name, value := range map[string]string{
+		"earlier server": env,
+		"no commas":      socket,
+		"bad pid":        socket + ",x,0",
+		"no such socket": socket + ".gone,1,0",
+	} {
+		t.Setenv("TMUX", value)
+		if code, r := runJSON(t, "whoami"); code == 0 || r.OK {
+			t.Errorf("%s: exit %d, %s", name, code, r.Data)
+		}
+	}
+	if id := s.instanceOption("new"); id != "" {
+		t.Errorf("new session was given the ID %q", id)
+	}
+}
+
+// The pane is looked up on the server of $TMUX, not on the default one. tmux by
+// itself cuts the socket path in $TMUX at the first ",".
+func TestWhoamiAsksTheServerInTMUX(t *testing.T) {
+	s := newServer(t)
+	s.tmux("new-session", "-d", "-s", "default", s.agent("claude"))
+	other := filepath.Join(os.Getenv("HOME"), "a,b")
+	s.tmux("-S", other, "new-session", "-d", "-s", "theirs", s.agent("codex"))
+	t.Cleanup(func() { _ = exec.Command("tmux", "-S", other, "kill-server").Run() })
+	t.Setenv("TMUX", s.tmux("-S", other, "display-message", "-p", "#{socket_path},#{pid},0"))
+	t.Setenv("TMUX_PANE", s.tmux("-S", other, "list-panes", "-t", "=theirs:", "-F", "#{pane_id}"))
+	got := whoami(t)
+	if got.Name != "theirs" || !reflect.DeepEqual(got.CLIs, []string{"codex"}) {
+		t.Errorf("got %+v", got)
 	}
 }

@@ -2,7 +2,11 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
@@ -11,30 +15,46 @@ import (
 type Caller struct {
 	External bool
 	tmux.SessionRef
-	Instance string
+	Agents   []string // as in Linkable
+	Instance string   // "" when the session has not been given an ID
 	Server   string
 }
 
-// CurrentCaller returns the session that owns $TMUX_PANE, giving it an
-// instance ID if it has none. Without $TMUX and $TMUX_PANE the caller is
-// external. A pane that cannot be resolved is an error and never external,
-// which may be allowed to act as the user.
+// CurrentCaller returns the session that owns $TMUX_PANE on the server named in
+// $TMUX. Without both the caller is external. A pane that cannot be resolved is
+// an error and never external, which may be allowed to act as the user. It
+// changes nothing.
 func CurrentCaller(ctx context.Context) (Caller, error) {
 	// Without $TMUX a pane ID would be looked up on whatever server is default.
-	pane := os.Getenv("TMUX_PANE")
-	if os.Getenv("TMUX") == "" || pane == "" {
+	env, pane := os.Getenv("TMUX"), os.Getenv("TMUX_PANE")
+	if env == "" || pane == "" {
 		return Caller{External: true}, nil
+	}
+	socket, pid, err := parseTmuxEnv(env)
+	if err != nil {
+		return Caller{}, err
 	}
 
 	client, err := tmux.NewClient()
 	if err != nil {
 		return Caller{}, err
 	}
+	client = client.At(socket)
+	// A restarted server gives out the same pane IDs again: a process that
+	// outlived the old one must not be taken for a session of the new one.
+	running, err := client.ServerPID(ctx)
+	if err != nil {
+		return Caller{}, err
+	}
+	if running != pid {
+		return Caller{}, fmt.Errorf("$TMUX is from tmux server %s, but server %s is running now", pid, running)
+	}
+
 	ref, err := client.PaneSession(ctx, pane)
 	if err != nil {
 		return Caller{}, err
 	}
-	instance, err := client.InstanceID(ctx, ref.ID)
+	instance, err := client.ReadInstanceID(ctx, ref.ID)
 	if err != nil {
 		return Caller{}, err
 	}
@@ -42,5 +62,29 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 	if err != nil {
 		return Caller{}, err
 	}
-	return Caller{SessionRef: ref, Instance: instance, Server: server}, nil
+	caller := Caller{SessionRef: ref, Instance: instance, Server: server}
+
+	linkable, err := ListLinkable(ctx, client)
+	if err != nil {
+		return Caller{}, err
+	}
+	if i := slices.IndexFunc(linkable, func(l Linkable) bool { return l.ID == ref.ID }); i >= 0 {
+		caller.Agents = linkable[i].Agents
+	}
+	return caller, nil
+}
+
+// parseTmuxEnv splits $TMUX, "socket,pid,session". The socket path may itself
+// hold ",".
+func parseTmuxEnv(env string) (socket, pid string, err error) {
+	parts := strings.Split(env, ",")
+	if n := len(parts); n >= 3 {
+		socket, pid = strings.Join(parts[:n-2], ","), parts[n-2]
+		_, pidErr := strconv.Atoi(pid)
+		_, sessionErr := strconv.Atoi(parts[n-1])
+		if socket != "" && pidErr == nil && sessionErr == nil {
+			return socket, pid, nil
+		}
+	}
+	return "", "", fmt.Errorf("malformed $TMUX: %q", env)
 }

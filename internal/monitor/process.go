@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -26,12 +27,23 @@ type ProcessTableEntry struct {
 // ProcessTable is a map from PID to ProcessTableEntry.
 type ProcessTable map[string]ProcessTableEntry
 
-// GetProcessTable runs ps once and returns a full process table.
+// GetProcessTable runs ps once and returns a full process table, empty when ps
+// fails.
 func GetProcessTable() ProcessTable {
+	table, err := ReadProcessTable()
+	if err != nil {
+		return ProcessTable{}
+	}
+	return table
+}
+
+// ReadProcessTable is GetProcessTable for callers that must not take a failed
+// ps for a machine without processes.
+func ReadProcessTable() (ProcessTable, error) {
 	cmd := exec.Command("ps", "-eo", "pid,ppid,tty,%cpu,%mem,args")
 	out, err := cmd.Output()
 	if err != nil {
-		return ProcessTable{}
+		return nil, fmt.Errorf("ps: %w", err)
 	}
 
 	table := make(ProcessTable)
@@ -53,7 +65,7 @@ func GetProcessTable() ProcessTable {
 		}
 		table[entry.PID] = entry
 	}
-	return table
+	return table, nil
 }
 
 // GetChildProcessInfo returns aggregated CPU/memory for a PID and all children

@@ -33,6 +33,8 @@ func TestExactAttach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered first, so it runs after the server is killed.
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("HOME", dir)
 	t.Setenv("TMUX_TMPDIR", dir)
 	t.Setenv("SHELL", "/bin/sh")

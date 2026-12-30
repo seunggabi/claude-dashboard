@@ -32,6 +32,12 @@ func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 // Client wraps tmux commands.
 type Client struct {
 	tmuxPath string
+	socket   string // server socket for queries, "" for tmux's own choice
+}
+
+// At returns a client whose queries go to the server listening on socket.
+func (c *Client) At(socket string) *Client {
+	return &Client{tmuxPath: c.tmuxPath, socket: socket}
 }
 
 // NewClient creates a new tmux client.
@@ -167,11 +173,18 @@ func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
 	if err != nil {
 		return nil
 	}
-	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", target, "-F", "#{window_active} #{pane_pid}").Output()
+	pids, _ := c.PanePIDs(ctx, target)
+	return pids
+}
+
+// PanePIDs is SessionPanePIDs for a session ID or what Target returns, and
+// says why it found nothing.
+func (c *Client) PanePIDs(ctx context.Context, target string) ([]string, error) {
+	out, err := c.query(ctx, "list-panes", "-s", "-t", target, "-F", "#{window_active} #{pane_pid}")
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return orderPanePIDs(string(out))
+	return orderPanePIDs(out), nil
 }
 
 // orderPanePIDs parses "WINDOW_ACTIVE PID" lines, active window first.

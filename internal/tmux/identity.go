@@ -37,7 +37,11 @@ type SessionRef struct {
 func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, append([]string{"-u"}, args...)...)
+	full := []string{"-u"}
+	if c.socket != "" {
+		full = append(full, "-S", c.socket)
+	}
+	cmd := exec.CommandContext(ctx, c.tmuxPath, append(full, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -89,6 +93,10 @@ func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
 	}
 	paths, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_path}")
 	if err != nil {
+		// The last session may have ended between the two.
+		if noServer(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 
@@ -142,6 +150,11 @@ func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, er
 		}
 	}
 	return SessionRef{}, fmt.Errorf("%w: %s", ErrNoPane, paneID)
+}
+
+// ServerPID returns the pid of the running server.
+func (c *Client) ServerPID(ctx context.Context) (string, error) {
+	return c.query(ctx, "display-message", "-p", "#{pid}")
 }
 
 // ServerID identifies the running tmux server by its pid and start time, so a

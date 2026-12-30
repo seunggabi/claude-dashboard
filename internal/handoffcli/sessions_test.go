@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -69,10 +70,10 @@ func TestSessions(t *testing.T) {
 
 	got := listSessions(t)
 	want := []sessionInfo{
-		{Name: "impl", CLI: "claude", Path: project},
-		{Name: "design", CLI: "codex", Path: project},
+		{Name: "impl", CLIs: []string{"claude"}, Path: project},
+		{Name: "design", CLIs: []string{"codex"}, Path: project},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	for _, name := range []string{"impl", "design"} {
