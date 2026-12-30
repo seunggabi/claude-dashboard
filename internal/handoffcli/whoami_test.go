@@ -103,6 +103,8 @@ func TestWhoamiStaleServer(t *testing.T) {
 			t.Errorf("%s: exit %d, %s", name, code, r.Data)
 		}
 	}
+	// The test's own tmux calls must go back to the private default server.
+	os.Unsetenv("TMUX")
 	if id := s.instanceOption("new"); id != "" {
 		t.Errorf("new session was given the ID %q", id)
 	}
