@@ -717,22 +717,22 @@ func (m Model) fetchConversation(path string, seq int) tea.Cmd {
 
 // cleanDA1 detects and removes DA1 residue (?6c) from a tmux pane.
 // It polls every 100ms for up to 2 seconds, cleaning immediately when found.
-func cleanDA1(name string) {
+func cleanDA1(target string) {
 	for i := 0; i < 20; i++ {
 		time.Sleep(100 * time.Millisecond)
-		out, err := exec.Command("tmux", "capture-pane", "-t", name, "-p").Output()
+		out, err := exec.Command("tmux", "capture-pane", "-t", target, "-p").Output()
 		if err != nil {
 			continue
 		}
 		content := string(out)
 		if strings.Contains(content, "[?6c") {
-			_ = exec.Command("tmux", "send-keys", "-t", name,
+			_ = exec.Command("tmux", "send-keys", "-t", target,
 				"BSpace", "BSpace", "BSpace", "BSpace").Run()
 			_ = exec.Command("tmux", "refresh-client").Run()
 			return
 		}
 		if strings.Contains(content, "?6c") {
-			_ = exec.Command("tmux", "send-keys", "-t", name,
+			_ = exec.Command("tmux", "send-keys", "-t", target,
 				"BSpace", "BSpace", "BSpace").Run()
 			_ = exec.Command("tmux", "refresh-client").Run()
 			return
@@ -780,7 +780,9 @@ func Run() error {
 		// Bubble Tea has fully exited alt screen. Enable mouse scroll, attach,
 		// and loop back to the dashboard once the user detaches.
 		name := model.attachTarget
-		_ = exec.Command("tmux", "set-option", "-t", name, "mouse", "on").Run()
+		if target, err := sessionTarget(name); err == nil {
+			_ = exec.Command("tmux", "set-option", "-t", target, "mouse", "on").Run()
+		}
 		_ = attach(name)
 
 		// Inside tmux the client has moved to the session; there is no detach to
@@ -796,33 +798,61 @@ func insideTmux() bool {
 	return os.Getenv("TMUX") != ""
 }
 
+// sessionTarget is the "-t" value that reaches only the session called name.
+func sessionTarget(name string) (string, error) {
+	client, err := tmux.NewClient()
+	if err != nil {
+		return "", err
+	}
+	return client.Target(context.Background(), name)
+}
+
+// tmuxError is what a failed tmux command said, or err when it said nothing.
+func tmuxError(out []byte, err error) error {
+	if msg := strings.TrimSpace(string(out)); msg != "" {
+		return fmt.Errorf("tmux: %s", msg)
+	}
+	return err
+}
+
 // attach hands the terminal to tmux until the user detaches.
 func attach(name string) error {
+	target, err := sessionTarget(name)
+	if err != nil {
+		return err
+	}
+	// attach and switch-client below would only report an exit status.
+	if out, err := exec.Command("tmux", "has-session", "-t", target).CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "can't find session") {
+			return fmt.Errorf("no session named %s", name)
+		}
+		return tmuxError(out, err)
+	}
+
 	// Show the session name in its dashboard color. Session options only, so
 	// the global tmux config and other sessions are left alone.
 	left := fmt.Sprintf("#[bg=colour%s,fg=black,bold] #S #[default] ", styles.SessionColor(name))
-	// "=" forces an exact match: when the session has just ended, a bare name
-	// would reach another one that starts with it (k2 and k22). set-option
-	// takes a pane target, which needs the ":" for that.
-	exact := "=" + name
 	_ = exec.Command("tmux",
-		"set-option", "-t", exact+":", "status-left", left, ";",
-		"set-option", "-t", exact+":", "status-left-length", "40").Run()
+		"set-option", "-t", target, "status-left", left, ";",
+		"set-option", "-t", target, "status-left-length", "40").Run()
 
 	// Inside tmux (e.g. the Ctrl+B g popup) attach-session would nest, so move
 	// this client to the session instead.
 	// ponytail: switch-client picks tmux's current client; pass -c if several
 	// clients share one session and the wrong one moves.
 	if insideTmux() {
-		return exec.Command("tmux", "switch-client", "-t", exact).Run()
+		if out, err := exec.Command("tmux", "switch-client", "-t", target).CombinedOutput(); err != nil {
+			return tmuxError(out, err)
+		}
+		return nil
 	}
 
 	// Drain stdin right before attach to consume any pending DA1 response.
 	DrainStdin()
 	// Background: detect and clean DA1 residue (?6c) from pane
-	go cleanDA1(exact + ":")
+	go cleanDA1(target)
 	// TERM=tmux-256color prevents the DA1 query.
-	cmd := exec.Command("tmux", "attach-session", "-t", exact)
+	cmd := exec.Command("tmux", "attach-session", "-t", target)
 	cmd.Env = append(os.Environ(), "TERM=tmux-256color")
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

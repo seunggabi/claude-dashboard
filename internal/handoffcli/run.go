@@ -1,0 +1,122 @@
+// Package handoffcli implements "claude-dashboard handoff": parsing, output
+// and exit codes. See docs/handoff.md.
+package handoffcli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// invocation is what a command receives.
+type invocation struct {
+	ctx   context.Context
+	args  []string // what follows the noun and verb
+	stdin io.Reader
+}
+
+// command is one entry of the noun/verb table.
+type command struct {
+	args    string // arguments, as shown in the usage text
+	summary string
+	run     func(invocation) (result, error)
+}
+
+// Run runs "claude-dashboard handoff" with the arguments that follow
+// "handoff" and returns the exit code.
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return dispatch(ctx, commands, args, stdin, stdout, stderr)
+}
+
+func dispatch(ctx context.Context, table map[string]command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// --json is accepted anywhere before "--".
+	asJSON := false
+	rest := make([]string, 0, len(args))
+	for i, a := range args {
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if a == "--json" {
+			asJSON = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+
+	if len(rest) > 0 && slices.Contains([]string{"help", "--help", "-h"}, rest[0]) {
+		text := usage(table)
+		return emit(stdout, stderr, asJSON, result{
+			data: map[string]string{"usage": text},
+			text: func(w io.Writer) { fmt.Fprint(w, text) },
+		}, nil)
+	}
+
+	cmd, cmdArgs, ok := lookup(table, rest)
+	if !ok {
+		err := Invalid("unknown handoff command %q", strings.Join(rest, " "))
+		if len(rest) == 0 {
+			err = Invalid("no handoff command given")
+		}
+		code := emit(stdout, stderr, asJSON, result{}, err)
+		if !asJSON {
+			fmt.Fprint(stderr, "\n"+usage(table))
+		}
+		return code
+	}
+
+	res, err := cmd.run(invocation{ctx: ctx, args: cmdArgs, stdin: stdin})
+	// A command that failed because of Ctrl-C reports the interrupt.
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return emit(stdout, stderr, asJSON, res, err)
+}
+
+// lookup finds "noun verb" first, then "noun".
+func lookup(table map[string]command, args []string) (command, []string, bool) {
+	if len(args) >= 2 {
+		if cmd, ok := table[args[0]+" "+args[1]]; ok {
+			return cmd, args[2:], true
+		}
+	}
+	if len(args) >= 1 {
+		if cmd, ok := table[args[0]]; ok {
+			return cmd, args[1:], true
+		}
+	}
+	return command{}, nil, false
+}
+
+// noArgs rejects arguments given to a command that takes none.
+func noArgs(in invocation) error {
+	if len(in.args) > 0 {
+		return Invalid("unexpected argument %q", in.args[0])
+	}
+	return nil
+}
+
+func usage(table map[string]command) string {
+	names := make([]string, 0, len(table))
+	for name := range table {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var b strings.Builder
+	b.WriteString("Usage: claude-dashboard handoff <noun> [verb] [args] [--json]\n\nCommands:\n")
+	for _, name := range names {
+		c := table[name]
+		fmt.Fprintf(&b, "  %-28s %s\n", strings.TrimSpace(name+" "+c.args), c.summary)
+	}
+	b.WriteString("\nExit codes: 0 success, 1 failure, 2 invalid input, 3 wait timed out, 4 refused,\n" +
+		"5 not found, 6 conflict, 7 storage failure, 130 interrupted.\n")
+	return b.String()
+}

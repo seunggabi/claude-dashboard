@@ -303,7 +303,7 @@ func TestNew_endedSessionIsNotMistakenForAnother(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	out := s.run("attach", "cd-k2")
-	if !strings.Contains(out, "can't find session") {
+	if !strings.Contains(out, "no session named cd-k2") {
 		t.Errorf("attach to the ended cd-k2 printed\n%s", out)
 	}
 	if after, _ := s.tmux("show-options", "-t", "=cd-k22:"); after != before || before == "" {

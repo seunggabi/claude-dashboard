@@ -46,17 +46,18 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
-	if output, err := d.client.ListSessions(ctx, tmux.SessionFormat); err == nil && output != "" {
+	if raws, err := d.client.RawSessions(ctx); err == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
 
-		for _, raw := range tmux.ParseSessions(output) {
-			panePIDs := d.client.SessionPanePIDs(ctx, raw.Name)
+		for _, raw := range raws {
+			// A session that ended meanwhile has no panes.
+			panePIDs, _ := d.client.PanePIDs(ctx, raw.ID)
 			agent := panesAgent(panePIDs, procTable, procChildren)
 			if agent == "" {
 				// No agent executable found: keep the looser match claude has
 				// always had (managed prefix, "claude" in the name or in a command).
 				isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
-				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.Name, procChildren) {
+				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.ID, procChildren) {
 					continue
 				}
 				agent = tmux.AgentNames[0]
@@ -65,7 +66,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 			s := Session{
 				Name:      raw.Name,
 				Project:   extractProject(raw.Name, raw.Path),
-				Status:    d.detectStatus(ctx, raw.Name, raw.Activity, raw.ClaudeState),
+				Status:    d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState),
 				StartedAt: raw.Created,
 				Activity:  raw.Activity,
 				Attached:  raw.Attached,
@@ -268,7 +269,7 @@ func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[stri
 // state (see "claude-dashboard hook"), that state wins. Otherwise it guesses
 // from the activity timestamp and pane content: recent output is active, a
 // visible question is waiting, anything else is idle.
-func (d *Detector) detectStatus(ctx context.Context, name string, lastActivity time.Time, hookState string) Status {
+func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string) Status {
 	if s, ok := statusFromHook(hookState, lastActivity); ok {
 		return s
 	}
@@ -281,7 +282,7 @@ func (d *Detector) detectStatus(ctx context.Context, name string, lastActivity t
 	}
 
 	// If no recent activity, check pane content to distinguish idle vs waiting
-	content, err := d.client.CapturePaneContent(ctx, name, 20)
+	content, err := d.client.CaptureTarget(ctx, id, 20)
 	if err != nil {
 		return StatusIdle
 	}

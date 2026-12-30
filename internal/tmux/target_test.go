@@ -1,0 +1,156 @@
+package tmux
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// newServer points tmux at a private server that is killed after the test and
+// returns a function that runs tmux on it.
+func newServer(t *testing.T) func(args ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("tmux is required in CI")
+		}
+		t.Skip("tmux not installed")
+	}
+	// Short paths: a socket path has a small limit.
+	dir, err := os.MkdirTemp("/tmp", "cd-tm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Registered first, so it runs after the server is killed.
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", dir)
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	// TMUX wins over TMUX_TMPDIR: left set, these tests would use a live server.
+	for _, name := range []string{"TMUX", "TMUX_PANE"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	return func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSuffix(string(out), "\n")
+	}
+}
+
+func names(run func(...string) string) []string {
+	got := strings.Split(run("list-sessions", "-F", "#{session_name}"), "\n")
+	slices.Sort(got)
+	return got
+}
+
+func testClient(t *testing.T) *Client {
+	t.Helper()
+	c, err := NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// cd-k2 is a prefix of cd-k22: nothing aimed at the first may reach the second.
+func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
+	run := newServer(t)
+	c := testClient(t)
+	ctx := context.Background()
+	run("new-session", "-d", "-s", "cd-k22", "printf K22; sleep 600")
+	pid := run("list-panes", "-t", "=cd-k22:", "-F", "#{pane_pid}")
+
+	if out, err := c.CapturePaneContent(ctx, "cd-k2", 0); err == nil {
+		t.Errorf("capture of a missing session returned %q", out)
+	}
+	target := func(name string) string {
+		got, err := c.Target(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got, err := c.PanePIDs(ctx, target("cd-k2")); err == nil || len(got) != 0 {
+		t.Errorf("pane PIDs of a missing session = %v", got)
+	}
+	children := map[string][]ProcEntry{pid: {{PID: "999999999", Args: "claude"}}}
+	if c.HasClaudeProcess(ctx, target("cd-k2"), children) || !c.HasClaudeProcess(ctx, target("cd-k22"), children) {
+		t.Error("claude process found through the wrong name")
+	}
+	if err := c.KillSession(ctx, "cd-k2"); err == nil {
+		t.Error("killing a missing session succeeded")
+	}
+	if got := names(run); !slices.Equal(got, []string{"cd-k22"}) {
+		t.Fatalf("sessions = %q", got)
+	}
+
+	run("new-session", "-d", "-s", "cd-k2", "printf K2; sleep 600")
+	run("new-session", "-d", "-s", "cd-view", "-t", "=cd-k2")
+	if got, err := c.PanePIDs(ctx, target("cd-k2")); err != nil || len(got) != 1 || got[0] == pid {
+		t.Errorf("pane PIDs of cd-k2 = %v", got)
+	}
+	// Killing one of two grouped sessions leaves the other.
+	if err := c.KillSession(ctx, "cd-k2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(run); !slices.Equal(got, []string{"cd-k22", "cd-view"}) {
+		t.Fatalf("sessions = %q", got)
+	}
+}
+
+// Sessions the user made may have names that tmux would read as a pattern, an
+// ID or a session:window pair.
+func TestNamesTheUserMade(t *testing.T) {
+	run := newServer(t)
+	c := testClient(t)
+	ctx := context.Background()
+	run("new-session", "-d", "-s", "other", "sleep 600")
+	for _, name := range []string{"a b", "x.y", "p:q", "$0", "@1", "%0", "=eq", "-dash", "st*r", "q?[1]", "a|b", "한글"} {
+		run("new-session", "-d", "-s", name, "sleep 600")
+		ids := run("list-sessions", "-F", "#{session_id} #{session_name}")
+		// What tmux made of the name, as a list would show it.
+		lines := strings.Split(ids, "\n")
+		slices.SortFunc(lines, func(a, b string) int {
+			x, _, _ := strings.Cut(a, " ")
+			y, _, _ := strings.Cut(b, " ")
+			return sessionNumber(x) - sessionNumber(y)
+		})
+		id, real, _ := strings.Cut(lines[len(lines)-1], " ")
+
+		target, err := c.Target(ctx, real)
+		if err != nil {
+			t.Errorf("%q: %v", real, err)
+			continue
+		}
+		for _, args := range [][]string{
+			{"display-message", "-p", "-t", target, "#{session_id}"},
+			{"list-panes", "-t", target, "-F", "#{session_id}"},
+			{"list-panes", "-s", "-t", target, "-F", "#{session_id}"},
+		} {
+			if got := run(args...); got != id {
+				t.Errorf("%q: %v reached %q, want %s", real, args, got, id)
+			}
+		}
+		if got, err := c.PanePIDs(ctx, target); err != nil || len(got) != 1 {
+			t.Errorf("%q: pane PIDs = %v", real, got)
+		}
+		if _, err := c.CapturePaneContent(ctx, real, 0); err != nil {
+			t.Errorf("%q: %v", real, err)
+		}
+		run("kill-session", "-t", target)
+		if got := names(run); !slices.Equal(got, []string{"other"}) {
+			t.Fatalf("%q: after kill, sessions = %q", real, got)
+		}
+	}
+	if got, err := c.Target(ctx, "no such"); err == nil {
+		t.Errorf("missing session got target %q", got)
+	}
+}

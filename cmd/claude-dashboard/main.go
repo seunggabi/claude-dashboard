@@ -16,6 +16,7 @@ import (
 
 	"github.com/seunggabi/claude-dashboard/internal/app"
 	"github.com/seunggabi/claude-dashboard/internal/config"
+	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/setup"
 )
@@ -33,6 +34,10 @@ func main() {
 
 	app.Version = version
 	session.SessionPrefix = config.Load().SessionPrefix
+	// Before the drain and first-run setup: handoff may read text on stdin.
+	if len(os.Args) > 1 && os.Args[1] == "handoff" {
+		os.Exit(handoffcli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	app.DrainStdin()
 
 	// A dry run changes nothing, so it skips the startup chores as well.
@@ -149,7 +154,7 @@ func runHook(state string) {
 
 	if state == "waiting" && config.Load().Notify {
 		out, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
-		name := strings.TrimSpace(string(out))
+		name := strings.TrimSuffix(string(out), "\n")
 		if cmd := notifyCommand(runtime.GOOS, name); cmd != nil && name != "" {
 			// Not waited for: the hook must return at once.
 			_ = exec.Command(cmd[0], cmd[1:]...).Start()

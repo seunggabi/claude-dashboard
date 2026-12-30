@@ -1,0 +1,218 @@
+package handoffcli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/tmux"
+)
+
+// fakeAgent is an executable that only waits. Sessions are told apart by the
+// name of the process, so it is copied to each agent name.
+const fakeAgent = `package main
+
+import (
+	"os"
+	"strconv"
+	"time"
+)
+
+func main() {
+	// Tells the test that this process has replaced the shell that started it.
+	_ = os.WriteFile(os.Getenv("HOME")+"/ready."+strconv.Itoa(os.Getpid()), nil, 0o600)
+	time.Sleep(10 * time.Minute)
+}
+`
+
+// TestMain removes what buildAgents left behind.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if agentDir != "" {
+		_ = os.RemoveAll(agentDir)
+	}
+	os.Exit(code)
+}
+
+var agentDir string
+
+// buildAgents compiles the fake agent once per test run. It has to happen
+// before HOME is replaced, which would hide the Go build cache.
+var buildAgents = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("/tmp", "cd-agents-")
+	if err != nil {
+		return "", err
+	}
+	agentDir = dir
+	src := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(src, []byte(fakeAgent), 0o600); err != nil {
+		return "", err
+	}
+	for _, name := range tmux.AgentNames {
+		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), src)
+		cmd.Env = append(os.Environ(), "GO111MODULE=off", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("%w: %s", err, out)
+		}
+	}
+	return dir, nil
+})
+
+type testServer struct {
+	t      *testing.T
+	agents string
+}
+
+// newServer points tmux at a private server that is killed after the test.
+func newServer(t *testing.T) *testServer {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("tmux is required in CI")
+		}
+		t.Skip("tmux not installed")
+	}
+	agents, err := buildAgents()
+	if err != nil {
+		t.Fatalf("build fake agents: %v", err)
+	}
+	// Short paths: a socket path has a small limit.
+	dir, err := os.MkdirTemp("/tmp", "cd-ho-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Registered first, so it runs after the server is killed.
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", dir)
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	// TMUX wins over TMUX_TMPDIR: left set, these tests would use a live server.
+	for _, name := range []string{"TMUX", "TMUX_PANE"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	s := &testServer{t: t, agents: agents}
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	return s
+}
+
+func (s *testServer) tmux(args ...string) string {
+	s.t.Helper()
+	ready := func() int {
+		files, _ := filepath.Glob(os.Getenv("HOME") + "/ready.*")
+		return len(files)
+	}
+	before := ready()
+	out, err := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null"}, args...)...).CombinedOutput()
+	if err != nil {
+		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
+	}
+	// An agent is only seen once it runs under its own name.
+	if strings.HasPrefix(args[len(args)-1], s.agents) {
+		for deadline := time.Now().Add(10 * time.Second); ready() == before; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				s.t.Fatalf("tmux %v: the agent did not start", args)
+			}
+		}
+	}
+	return strings.TrimSuffix(string(out), "\n")
+}
+
+func (s *testServer) agent(name string) string { return filepath.Join(s.agents, name) }
+
+func client(t *testing.T) *tmux.Client {
+	t.Helper()
+	c, err := tmux.NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (s *testServer) instanceOption(session string) string {
+	return s.tmux("show-options", "-qv", "-t", "="+session+":", "@cd_instance")
+}
+
+func TestInstanceID(t *testing.T) {
+	s := newServer(t)
+	ctx := context.Background()
+	c := client(t)
+	s.tmux("new-session", "-d", "-s", "k22", s.agent("claude"))
+
+	target := func(name string) string {
+		got, err := c.Target(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// k2 is a prefix of k22 and must not reach it.
+	if id, err := c.InstanceID(ctx, target("k2")); err == nil {
+		t.Fatalf("missing session got ID %q", id)
+	}
+	if got := s.instanceOption("k22"); got != "" {
+		t.Fatalf("k22 was given %q through k2", got)
+	}
+	if id, err := c.ReadInstanceID(ctx, target("k22")); err != nil || id != "" {
+		t.Fatalf("read before set = %q, %v", id, err)
+	}
+
+	ids := make([]string, 8)
+	k22 := target("k22")
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			if ids[i], err = c.InstanceID(ctx, k22); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		// internal/handoff refuses any other form.
+		if !regexp.MustCompile(`^[a-z0-9]{16}$`).MatchString(id) || id != ids[0] {
+			t.Fatalf("racing callers got %q", ids)
+		}
+	}
+
+	s.tmux("new-session", "-d", "-s", "keep", s.agent("claude"))
+	s.tmux("kill-session", "-t", "=k22")
+	s.tmux("new-session", "-d", "-s", "k22", s.agent("claude"))
+	again, err := c.InstanceID(ctx, target("k22"))
+	if err != nil || again == ids[0] || len(again) != 16 {
+		t.Fatalf("re-created session: ID %q (was %q), %v", again, ids[0], err)
+	}
+
+	s.tmux("set-option", "-t", "=keep:", "@cd_instance", "../../etc")
+	if id, err := c.InstanceID(ctx, target("keep")); err == nil {
+		t.Fatalf("invalid stored ID accepted: %q", id)
+	}
+}
+
+func TestServerID(t *testing.T) {
+	s := newServer(t)
+	ctx := context.Background()
+	c := client(t)
+	s.tmux("new-session", "-d", "-s", "a", s.agent("claude"))
+	first, err := c.ServerID(ctx)
+	want := s.tmux("display-message", "-p", "#{pid}-#{start_time}")
+	if err != nil || first != want || !strings.Contains(first, "-") {
+		t.Fatalf("ServerID = %q, %v; want %q", first, err, want)
+	}
+	s.tmux("kill-server")
+	s.tmux("new-session", "-d", "-s", "a", s.agent("claude"))
+	if second, err := c.ServerID(ctx); err != nil || second == first {
+		t.Fatalf("restarted server = %q, %v; first was %q", second, err, first)
+	}
+}

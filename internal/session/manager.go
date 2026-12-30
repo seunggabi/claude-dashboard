@@ -84,12 +84,12 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 // SessionPaths returns the directory of every tmux session, by session name.
 // Unlike List it fails when tmux does: an empty result means no session exists.
 func (m *Manager) SessionPaths(ctx context.Context) (map[string]string, error) {
-	output, err := m.client.ListSessions(ctx, tmux.SessionFormat)
+	raws, err := m.client.RawSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
 	paths := map[string]string{}
-	for _, raw := range tmux.ParseSessions(output) {
+	for _, raw := range raws {
 		paths[raw.Name] = raw.Path
 	}
 	return paths, nil
@@ -98,8 +98,12 @@ func (m *Manager) SessionPaths(ctx context.Context) (map[string]string, error) {
 // SessionAgent names the agent a managed tmux session runs. Like in List, one
 // without a known process counts as the default agent.
 func (m *Manager) SessionAgent(ctx context.Context, name string) (string, error) {
-	panePIDs := m.client.SessionPanePIDs(ctx, name)
-	if len(panePIDs) == 0 {
+	var panePIDs []string
+	target, err := m.client.Target(ctx, name)
+	if err == nil {
+		panePIDs, err = m.client.PanePIDs(ctx, target)
+	}
+	if err != nil || len(panePIDs) == 0 {
 		return "", fmt.Errorf("cannot read the panes of session %s", name)
 	}
 	procTable := monitor.GetProcessTable()

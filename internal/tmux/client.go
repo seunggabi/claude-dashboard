@@ -35,6 +35,12 @@ func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 // Client wraps tmux commands.
 type Client struct {
 	tmuxPath string
+	socket   string // server socket for queries, "" for tmux's own choice
+}
+
+// At returns a client whose queries go to the server listening on socket.
+func (c *Client) At(socket string) *Client {
+	return &Client{tmuxPath: c.tmuxPath, socket: socket}
 }
 
 // NewClient creates a new tmux client.
@@ -46,13 +52,15 @@ func NewClient() (*Client, error) {
 	return &Client{tmuxPath: path}, nil
 }
 
-// ListSessions returns raw tmux session list with format. A server that is not
-// running has no sessions; any other failure is an error.
-func (c *Client) ListSessions(ctx context.Context, format string) (string, error) {
+// ListSessions returns raw tmux session list with format. more is added to the
+// command line, so that further commands run in the same invocation. A server
+// that is not running has no sessions; any other failure is an error.
+func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	// "-u": without a UTF-8 locale tmux prints every other character as "_".
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "-u", "list-sessions", "-F", format)
+	args := append(c.serverArgs(), append([]string{"list-sessions", "-F", format}, more...)...)
+	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		combined := strings.TrimSpace(string(out))
@@ -63,7 +71,27 @@ func (c *Client) ListSessions(ctx context.Context, format string) (string, error
 		}
 		return "", fmt.Errorf("tmux list-sessions: %w: %s", err, combined)
 	}
-	return strings.TrimSpace(string(out)), nil
+	// Only the final newline: a name or a path may end in a space.
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// serverArgs are the arguments every query starts with.
+func (c *Client) serverArgs() []string {
+	if c.socket != "" {
+		return []string{"-u", "-S", c.socket}
+	}
+	return []string{"-u"}
+}
+
+// RawSessions lists the sessions with their names and directories.
+func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
+	// One invocation: the server runs both commands with nothing in between,
+	// so it cannot restart and give an ID to another session in the middle.
+	output, err := c.ListSessions(ctx, NameFormat, ";", "list-sessions", "-F", SessionFormat)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSessions(output), nil
 }
 
 // NewSession creates a new tmux session.
@@ -89,8 +117,11 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 func (c *Client) HasSession(ctx context.Context, name string) bool {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	// "=" forces an exact match; a bare name also matches by prefix.
-	return exec.CommandContext(ctx, c.tmuxPath, "has-session", "-t", "="+name).Run() == nil
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return false
+	}
+	return exec.CommandContext(ctx, c.tmuxPath, "has-session", "-t", target).Run() == nil
 }
 
 // SetStatusInterval sets the global status-interval, in seconds.
@@ -107,15 +138,28 @@ func (c *Client) KillSession(ctx context.Context, name string) error {
 	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", name)
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", target)
 	return cmd.Run()
 }
 
 // CapturePaneContent captures the visible pane content of a session.
 func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLines int) (string, error) {
+	target, err := c.Target(ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("capture-pane failed: %w", err)
+	}
+	return c.CaptureTarget(ctx, target, historyLines)
+}
+
+// CaptureTarget is CapturePaneContent for a session ID or what Target returns.
+func (c *Client) CaptureTarget(ctx context.Context, target string, historyLines int) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	args := []string{"capture-pane", "-t", name, "-p"}
+	args := []string{"capture-pane", "-t", target, "-p"}
 	if historyLines > 0 {
 		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
 	}
@@ -127,22 +171,6 @@ func (c *Client) CapturePaneContent(ctx context.Context, name string, historyLin
 	return string(out), nil
 }
 
-// GetSessionPID returns the PID of the first pane's process in a session.
-func (c *Client) GetSessionPID(ctx context.Context, name string) (string, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", name, "-F", "#{pane_pid}")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) > 0 {
-		return lines[0], nil
-	}
-	return "", fmt.Errorf("no pane found for session %s", name)
-}
-
 // ProcEntry holds a child process PID and its command args.
 type ProcEntry struct {
 	PID  string
@@ -152,16 +180,14 @@ type ProcEntry struct {
 // AgentNames are the agent CLIs whose sessions are tracked. The first is the default.
 var AgentNames = []string{"claude", "codex"}
 
-// SessionPanePIDs returns the PID of every pane process in a session, the
-// active window's panes first, so the first one is what GetSessionPID returns.
-func (c *Client) SessionPanePIDs(ctx context.Context, name string) []string {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-s", "-t", name, "-F", "#{window_active} #{pane_pid}").Output()
+// PanePIDs returns the PID of every pane process in the session at target (a
+// session ID or what Target returns), the active window's panes first.
+func (c *Client) PanePIDs(ctx context.Context, target string) ([]string, error) {
+	out, err := c.query(ctx, "list-panes", "-s", "-t", target, "-F", "#{window_active} #{pane_pid}")
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return orderPanePIDs(string(out))
+	return orderPanePIDs(out), nil
 }
 
 // orderPanePIDs parses "WINDOW_ACTIVE PID" lines, active window first.
@@ -181,29 +207,30 @@ func orderPanePIDs(out string) []string {
 	return append(active, rest...)
 }
 
-// HasClaudeProcess checks if a session has a claude process in its process tree.
+// HasClaudeProcess checks if the session at target (a session ID or what Target
+// returns) has a claude process in its active window's process trees.
 // procChildren maps each PID to its children ProcEntry values.
-func (c *Client) HasClaudeProcess(ctx context.Context, name string, procChildren map[string][]ProcEntry) bool {
-	// Check pane current command first (fast path).
-	tctx, cancel := withTimeout(ctx)
+func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) bool {
+	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(tctx, c.tmuxPath, "list-panes", "-t", name, "-F", "#{pane_current_command}")
-	out, err := cmd.Output()
-	if err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if strings.Contains(strings.ToLower(line), "claude") {
-				return true
-			}
-		}
-	}
-
-	// Fall back to checking process tree of pane PID.
-	pid, err := c.GetSessionPID(ctx, name)
+	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}").Output()
 	if err != nil {
 		return false
 	}
 
-	return hasClaudeDescendant(pid, procChildren)
+	// Check pane current command first (fast path), then the process tree of
+	// the first pane.
+	firstPID := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pid, command, _ := strings.Cut(line, " ")
+		if firstPID == "" {
+			firstPID = pid
+		}
+		if strings.Contains(strings.ToLower(command), "claude") {
+			return true
+		}
+	}
+	return hasClaudeDescendant(firstPID, procChildren)
 }
 
 // BuildProcChildren converts a flat pid->ppid map into a children lookup.
