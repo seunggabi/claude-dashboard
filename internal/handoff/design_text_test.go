@@ -1,0 +1,202 @@
+package handoff
+
+import (
+	"errors"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// designBody returns a complete design with these paths and conditions.
+func designBody(goal string, paths, conditions []string) string {
+	return "# 제목\n\n## Goal\n\n" + goal + "\n\n## Out of scope\n\nNone\n\n## Files to change\n\n- `" + strings.Join(paths, "`\n- `") +
+		"`\n\n## Done conditions\n\n- " + strings.Join(conditions, "\n- ") + "\n\n## Verification commands\n\n```sh\ngo test ./...\n```\n"
+}
+
+func problemsOf(t *testing.T, err error) []Problem {
+	t.Helper()
+	var de *DesignError
+	if !errors.As(err, &de) || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("got %v, want a DesignError", err)
+	}
+	return de.Problems
+}
+
+func TestTemplateReportsEverySectionUntilFilledIn(t *testing.T) {
+	var empty []string
+	for _, p := range problemsOf(t, CheckDesign(DesignTemplate)) {
+		if p.Reason != "empty" || p.Line == 0 {
+			t.Errorf("got %v", p)
+		}
+		empty = append(empty, p.Section)
+	}
+	if !reflect.DeepEqual(empty, designSections) {
+		t.Errorf("empty: %v, want %v", empty, designSections)
+	}
+
+	filled := DesignTemplate
+	for old, new := range map[string]string{
+		"## Goal\n":                   "## Goal\n\nFaster start.\n",
+		"## Out of scope\n":           "## Out of scope\n\nNone\n",
+		"directories. -->\n\n-":       "directories. -->\n\n- `internal/x/` - all of it",
+		"possible to check. -->\n\n-": "possible to check. -->\n\n- [ ] starts in 1 s",
+		"```sh\n\n":                   "```sh\ngo test ./...\n",
+	} {
+		if !strings.Contains(filled, old) {
+			t.Fatalf("the template has no %q", old)
+		}
+		filled = strings.Replace(filled, old, new, 1)
+	}
+	if err := CheckDesign(filled); err != nil {
+		t.Error(err)
+	}
+	d, _ := parseDesign(filled)
+	want := designText{title: "Title", goal: "Faster start.", outOfScope: "None", commands: "```sh\ngo test ./...\n```",
+		conditions: []string{"starts in 1 s"}, paths: []string{"internal/x"}, pathLines: d.pathLines}
+	if !reflect.DeepEqual(d, want) {
+		t.Errorf("got  %+v\nwant %+v", d, want)
+	}
+}
+
+func TestAllProblemsAtOnce(t *testing.T) {
+	body := "## goal\n\n  \n## Files to change\n- `../SECRET`\n- SECRET and more\n- `a`, `b`\n- `a\n" +
+		"## Done conditions\nonly SECRET prose\n## Goal:\n"
+	var got []string
+	err := CheckDesign(body)
+	for _, p := range problemsOf(t, err) {
+		got = append(got, p.String())
+	}
+	want := []string{
+		"line 11: Goal: the heading is used twice",
+		"line 1: Goal: empty",
+		`Out of scope: missing, add the heading "## Out of scope"`,
+		"line 5: Files to change: the path leaves the repository",
+		"line 6: Files to change: start the item with the path in backticks",
+		"line 7: Files to change: one path for each item; put a dash before a note",
+		"line 8: Files to change: the backtick is not closed",
+		"line 9: Done conditions: write each condition as a list item",
+		`Verification commands: missing, add the heading "## Verification commands"`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("the error quotes the design: %v", err)
+	}
+}
+
+func TestHeadingsInsideCodeDoNotCount(t *testing.T) {
+	for name, block := range map[string]string{
+		"backticks":      "```\n## Goal\n```",
+		"tildes":         "~~~ md\n## Goal\n```\n## Goal\n~~~",
+		"longer fence":   "````md\n```\n## Goal\n```\n## Goal\n````",
+		"in a list":      "- a:\n  ```\n## Goal\n  ```",
+		"on a list item": "1. ```\n## Goal\n   ```",
+		"comment":        "<!-- a\n## Goal\n-->",
+		"indented":       "    ## Goal",
+		"inline comment": "Remove `<!--` from it.",
+		"not a fence":    "``` a ` b",
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, eol := range []string{"\n", "\r\n"} {
+				body := strings.ReplaceAll(designBody(block+"\n\ntext", []string{"a"}, []string{"x", "y"}), "\n", eol)
+				if err := CheckDesign(body); err != nil {
+					t.Error(err)
+				}
+				if d, _ := parseDesign(body); !strings.HasSuffix(d.goal, "text") || len(d.conditions) != 2 {
+					t.Errorf("got %+v", d)
+				}
+			}
+		})
+	}
+	body := designBody("```\ncode", []string{"a"}, []string{"x"})
+	body = strings.TrimSuffix(body, "```\n")
+	if p := problemsOf(t, CheckDesign(body)); p[0].Line != 5 || !strings.Contains(p[0].Reason, "not closed") {
+		t.Errorf("open code block: %v", p)
+	}
+}
+
+func TestListItems(t *testing.T) {
+	lines, _ := scanLines(`These must hold:
+- [x] one
+  goes   on
+lazy
+  - nested
+
+  still one
+* ` + "`code`:" + `
+  ~~~
+  - in code
+  ~~~
+
+10) ten
+-
+
+-no item
+
+not part of ten
+    - code by indentation
+- last`)
+	var got []string
+	for _, it := range listItems(lines) {
+		got = append(got, it.text)
+	}
+	want := []string{"one goes on lazy - nested still one", "`code`: ~~~ - in code ~~~", "ten", "last"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestDuplicateConditionAndLimits(t *testing.T) {
+	body := designBody("g", []string{"a"}, []string{"same  text", "other", "same text"})
+	if p := problemsOf(t, CheckDesign(body)); len(p) != 1 || !strings.Contains(p[0].Reason, "twice") || p[0].Line != 19 {
+		t.Errorf("got %v", p)
+	}
+	var many []string
+	for i := range maxPaths + 1 {
+		many = append(many, strings.Repeat("x", i+1))
+	}
+	if p := problemsOf(t, CheckDesign(designBody("g", many, many[:maxConditions+1]))); len(p) != 2 {
+		t.Errorf("got %v", p)
+	}
+	if err := CheckDesign(designBody("g", many[:maxPaths], many[:maxConditions])); err != nil {
+		t.Error(err)
+	}
+}
+
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	e.read += len(p)
+	return len(p), nil
+}
+
+func TestReadDesign(t *testing.T) {
+	in := &endless{}
+	if _, err := ReadDesign(in); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("endless input: %v", err)
+	}
+	if in.read > 4*MaxBody {
+		t.Errorf("read %d bytes of an endless input", in.read)
+	}
+	for size, want := range map[int]error{MaxBody: nil, MaxBody + 1: ErrTooLarge} {
+		if got, err := ReadDesign(strings.NewReader(strings.Repeat("x", size))); !errors.Is(err, want) || err == nil && len(got) != size {
+			t.Errorf("%d bytes: %d, %v", size, len(got), err)
+		}
+	}
+	if _, err := ReadDesign(strings.NewReader("a\xff")); !errors.Is(err, ErrInvalid) {
+		t.Errorf("not UTF-8: %v", err)
+	}
+	if _, err := ReadDesign(io.MultiReader(strings.NewReader("a"), failing{})); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("a read error is lost: %v", err)
+	}
+}
+
+type failing struct{}
+
+func (failing) Read([]byte) (int, error) { return 0, os.ErrClosed }
