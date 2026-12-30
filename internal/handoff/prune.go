@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,10 @@ import (
 	"syscall"
 	"time"
 )
+
+// maxBatch is the number of files removed in one step, so that their list stays
+// far below maxFile. It is lowered in tests.
+var maxBatch = 10000
 
 // Plan is what a prune removes.
 type Plan struct {
@@ -23,7 +28,8 @@ type Plan struct {
 //
 // Removed are finished tasks with all their records, and plain messages that
 // were read or had no receiver. A task or thread goes as a whole, once its
-// newest record is old enough. Kept are tasks in progress, unread messages,
+// newest record is old enough, except one of more than 10000 records, which
+// could not be removed in one step. Kept are tasks in progress, unread messages,
 // damaged files, and every other kind of record (links, designs).
 func (s *Store) PrunePlan(before time.Time) (Plan, error) {
 	st, err := s.State()
@@ -35,6 +41,10 @@ func (s *Store) PrunePlan(before time.Time) (Plan, error) {
 
 // Prune removes exactly the records of plan. If the log has changed so that the
 // plan is no longer right, it removes nothing and returns ErrConflict.
+//
+// A large plan is worked off in steps of whole tasks and threads. After an error
+// or a crash the steps not begun are simply still in the log; a new plan lists
+// them.
 func (s *Store) Prune(plan Plan) error {
 	if err := s.checkDirs(); errors.Is(err, fs.ErrNotExist) && len(plan.Records) == 0 {
 		return nil // never enabled
@@ -60,20 +70,30 @@ func (s *Store) Prune(plan Plan) error {
 		if err := s.writeFile(s.path("seq"), []byte(strconv.FormatUint(last, 10)+"\n")); err != nil {
 			return err
 		}
-		names := make([]string, len(now.Records))
-		for i, r := range now.Records {
-			names[i] = r.logName()
+		var names []string
+		groups := st.pruneGroups(plan.Before)
+		for i, group := range groups {
+			for _, r := range group {
+				names = append(names, r.logName())
+			}
+			if i+1 < len(groups) && len(names)+len(groups[i+1]) <= maxBatch {
+				continue
+			}
+			data, err := encode(names)
+			if err != nil {
+				return err
+			}
+			// From here on these records are gone for every reader, also if
+			// this process dies before the last file is removed.
+			if err := s.writeFile(s.path("pruning"), data); err != nil {
+				return err
+			}
+			if err := s.finishPrune(); err != nil {
+				return err
+			}
+			names = nil
 		}
-		data, err := encode(names)
-		if err != nil {
-			return err
-		}
-		// From here on the records are gone for every reader, also if this
-		// process dies before the last file is removed.
-		if err := s.writeFile(s.path("pruning"), data); err != nil {
-			return err
-		}
-		return s.finishPrune()
+		return nil
 	})
 }
 
@@ -119,6 +139,17 @@ func (s *Store) finishPrune() error {
 }
 
 func (s *State) prunePlan(before time.Time) Plan {
+	plan := Plan{Before: before, Records: slices.Concat(s.pruneGroups(before)...)}
+	slices.SortFunc(plan.Records, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
+	if plan.Records == nil {
+		plan.Records = []Record{}
+	}
+	return plan
+}
+
+// pruneGroups returns the records to remove, grouped by what must go in one
+// step.
+func (s *State) pruneGroups(before time.Time) [][]Record {
 	// Records that must go together form a group, named by one of its IDs.
 	parent := map[string]string{}
 	root := func(id string) string {
@@ -162,11 +193,23 @@ func (s *State) prunePlan(before time.Time) Plan {
 			keep[root(r.ID)] = true
 		}
 	}
-	plan := Plan{Before: before, Records: []Record{}}
+	groups := map[string][]Record{}
+	var order []string
 	for _, r := range s.Records {
-		if !keep[root(r.ID)] {
-			plan.Records = append(plan.Records, r)
+		id := root(r.ID)
+		if keep[id] {
+			continue
+		}
+		if groups[id] == nil {
+			order = append(order, id)
+		}
+		groups[id] = append(groups[id], r)
+	}
+	var out [][]Record
+	for _, id := range order {
+		if len(groups[id]) <= maxBatch {
+			out = append(out, groups[id])
 		}
 	}
-	return plan
+	return out
 }

@@ -26,10 +26,12 @@ const (
 	maxKey = 200
 	// maxName is the longest session name, in bytes.
 	maxName = 1024
-	// maxFile bounds a read. JSON can write one body byte as six ("\u0001"),
-	// so the largest legal record is well above MaxBody.
-	maxFile = 6*(MaxBody+MaxData) + 64*1024
 )
+
+// maxFile bounds every file, for reading and for writing. JSON can write one
+// body byte as six ("\u0001"), so the largest legal record is well above
+// MaxBody. It is lowered in tests.
+var maxFile = 6*(MaxBody+MaxData) + 64*1024
 
 var (
 	ErrInvalid     = errors.New("invalid input")

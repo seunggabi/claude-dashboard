@@ -1,8 +1,11 @@
 package handoff
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -251,5 +254,148 @@ func TestPruneKeepsReadMarkOfKeptRecord(t *testing.T) {
 	}
 	if plan := mustPlan(t, s, time.Now().Add(time.Hour)); len(plan.Records) != 0 {
 		t.Errorf("plan = %v, want nothing", planIDs(plan))
+	}
+}
+
+// Every point at which a prune in several steps can die: before each write,
+// after it, and after each file it removes.
+func TestPruneCanDieAtAnyStep(t *testing.T) {
+	defer func(n int) { maxBatch = n }(maxBatch)
+	maxBatch = 5
+	s := newStore(t)
+	groups := map[string]int{} // task ID to number of records
+	for range 3 {
+		groups[newTask(t, s, StateAccepted, StateSubmitted, StateDone)] = 4
+		groups[newTask(t, s, StateRejected)] = 2
+	}
+	open := newTask(t, s, StateAccepted)
+	big := newTask(t, s, StateAccepted, StateSubmitted, StateChangesRequested, StateSubmitted, StateDone) // more than one step can take
+	last := mustState(t, s).Records[len(mustState(t, s).Records)-1].Seq
+	future := time.Now().Add(time.Hour)
+	plan := mustPlan(t, s, future)
+	if len(plan.Records) != 18 || slices.ContainsFunc(plan.Records, func(r Record) bool { return r.Task == big || r.Task == open }) {
+		t.Fatalf("plan has %d records", len(plan.Records))
+	}
+
+	type crash struct {
+		what string
+		dir  string
+	}
+	var crashes []crash
+	snapshot := func(what string) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "project")
+		if err := os.CopyFS(dir, os.DirFS(s.dir)); err != nil {
+			t.Fatal(err)
+		}
+		crashes = append(crashes, crash{what, dir})
+		return dir
+	}
+	steps := 0
+	s.write = func(f *os.File, data []byte) error {
+		snapshot("before a write")
+		var names []string
+		if json.Unmarshal(data, &names) == nil {
+			steps++
+			for n := range len(names) + 1 {
+				dir := snapshot(fmt.Sprintf("step %d, %d files removed", steps, n))
+				if err := os.WriteFile(filepath.Join(dir, "pruning"), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range names[:n] {
+					if err := os.Remove(filepath.Join(dir, "log", name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		return writeAll(f, data)
+	}
+	if err := s.Prune(plan); err != nil {
+		t.Fatal(err)
+	}
+	if steps < 3 {
+		t.Fatalf("%d steps, want several", steps)
+	}
+	snapshot("at the end")
+
+	for _, c := range crashes {
+		after := *s
+		after.root, after.dir, after.write = filepath.Dir(c.dir), c.dir, writeAll
+		st := mustState(t, &after)
+		for _, task := range st.Tasks() {
+			want := map[string]int{open: 2, big: 6}[task.ID] + groups[task.ID]
+			if task.Damaged || len(task.Events) != want {
+				t.Errorf("%s: a task has %d of %d records", c.what, len(task.Events), want)
+			}
+		}
+		rest := mustPlan(t, &after, future)
+		if len(rest.Records) != len(st.Records)-8 {
+			t.Errorf("%s: the new plan has %d records of %d", c.what, len(rest.Records), len(st.Records))
+		}
+		if err := after.Prune(rest); err != nil {
+			t.Errorf("%s: %v", c.what, err)
+		}
+		if n := len(dirNames(t, after.path("log"))); n != 8 {
+			t.Errorf("%s: %d files left, want 8", c.what, n)
+		}
+		if r := mustAppend(t, &after, message("next")); r.Seq != last+1 {
+			t.Errorf("%s: sequence %d, want %d", c.what, r.Seq, last+1)
+		}
+	}
+}
+
+// The names of all removed files together are larger than any file the package
+// reads, so they cannot be stored as one list.
+func TestPruneOfAHugeLog(t *testing.T) {
+	defer func(file, batch int) { maxFile, maxBatch = file, batch }(maxFile, maxBatch)
+	maxFile, maxBatch = maxFile/100, maxBatch/100
+	s := newStore(t)
+	now := time.Now().UTC()
+	size, total := 0, 0
+	for seq := uint64(1); size <= maxFile; seq += 2 {
+		id := NewID()
+		a := Record{V: Version, ID: id, Seq: seq, Time: now, Draft: Draft{Kind: "task", Link: linkA, Task: id, State: StateSent, From: designer, To: implementer}}
+		b := Record{V: Version, ID: NewID(), Seq: seq + 1, Time: now, Draft: move(id, StateRejected)}
+		for _, r := range []Record{a, b} {
+			data, err := encode(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(s.path("log", r.logName()), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			size += len(r.logName()) + 3
+			total++
+		}
+	}
+	plan := mustPlan(t, s, now.Add(time.Hour))
+	if len(plan.Records) != total {
+		t.Fatalf("plan has %d records, want %d", len(plan.Records), total)
+	}
+	if err := s.Prune(plan); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(dirNames(t, s.path("log"))); n != 0 {
+		t.Errorf("%d files left", n)
+	}
+	if r := mustAppend(t, s, message("next")); r.Seq != uint64(total)+1 {
+		t.Errorf("sequence %d, want %d", r.Seq, total+1)
+	}
+}
+
+func TestNothingIsWrittenThatCannotBeRead(t *testing.T) {
+	s := newStore(t)
+	if longest := maxBatch * (len(`"",`) + len("000000000000-0123456789abcdef-0123456789abcdef-0123456789abcdef.json")); longest > maxFile {
+		t.Errorf("a list of %d files can have %d bytes, the limit is %d", maxBatch, longest, maxFile)
+	}
+	if err := s.writeFile(s.path("seq"), make([]byte, maxFile+1)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v, want ErrTooLarge", err)
+	}
+	if err := s.writeFile(s.path("seq"), make([]byte, maxFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPrivate(s.path("seq")); err != nil {
+		t.Errorf("a file of the largest size: %v", err)
 	}
 }

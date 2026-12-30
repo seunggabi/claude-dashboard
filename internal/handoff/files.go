@@ -89,7 +89,7 @@ func readPrivate(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxFile)+1))
 	if err == nil && len(data) > maxFile {
 		err = fmt.Errorf("%w: %s", ErrTooLarge, path)
 	}
@@ -105,6 +105,9 @@ func writeAll(f *os.File, data []byte) error {
 // whole new file. It returns only after the data and the name are on disk. The
 // caller holds the lock.
 func (s *Store) writeFile(path string, data []byte) error {
+	if len(data) > maxFile { // readPrivate would refuse it
+		return fmt.Errorf("%w: %s", ErrTooLarge, path)
+	}
 	tmp := s.path("tmp", NewID())
 	f, err := openPrivate(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, false)
 	if err != nil {

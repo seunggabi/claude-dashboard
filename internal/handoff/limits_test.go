@@ -33,6 +33,8 @@ func TestBodyLimitCountsBytes(t *testing.T) {
 	}
 	// The worst case for the size on disk must still be readable.
 	d := message(strings.Repeat("\x01", MaxBody))
+	d.Key = strings.Repeat("\x01", maxKey)
+	d.From.Name, d.To.Name = strings.Repeat("\x01", maxName), strings.Repeat("\x01", maxName)
 	d.Data = json.RawMessage(`"` + strings.Repeat("<", MaxData-2) + `"`)
 	if _, err := s.Append(d, nil); err != nil {
 		t.Fatal(err)
