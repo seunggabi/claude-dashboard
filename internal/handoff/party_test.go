@@ -16,7 +16,7 @@ var whoMay = map[TaskState]map[TaskState]string{
 	StateSubmitted:        {StateChangesRequested: "D", StateDone: "D", StateCancelRequested: "DU"},
 	StateChangesRequested: {StateAccepted: "I", StateSubmitted: "I", StateInterrupted: "DIU", StateCancelRequested: "DU"},
 	StateInterrupted:      {StateAccepted: "I", StateCancelled: "DU"},
-	StateCancelRequested:  {StateCancelled: "I"},
+	StateCancelRequested:  {StateCancelled: "IU"},
 }
 
 func TestWhoMayMakeEachTransition(t *testing.T) {
@@ -171,5 +171,33 @@ func TestDesignerReconnects(t *testing.T) {
 	}
 	if _, err := s.Append(assign(task, linkA, designer), nil); !errors.Is(err, ErrConflict) {
 		t.Errorf("assigned after the end: %v", err)
+	}
+}
+
+func TestUserClosesCancelWithoutImplementer(t *testing.T) {
+	s := newStore(t)
+	task := newTask(t, s, StateAccepted, StateCancelRequested)
+	byUser := func(state TaskState) Draft {
+		d := move(task, state)
+		d.From, d.To = user, Party{}
+		return d
+	}
+	if _, err := s.Append(byUser(StateAccepted), nil); !errors.Is(err, ErrConflict) {
+		t.Errorf("back to accepted: err = %v, want ErrConflict", err)
+	}
+	byDesigner := byUser(StateCancelled)
+	byDesigner.From = designer
+	if _, err := s.Append(byDesigner, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("closed by the designer: err = %v, want ErrRefused", err)
+	}
+	mustAppend(t, s, byUser(StateCancelled))
+	got, _ := mustState(t, s).Task(task)
+	// The history tells that this is not the implementer's report.
+	last := got.Events[len(got.Events)-1]
+	if got.State != StateCancelled || last.Before != StateCancelRequested || last.From != user {
+		t.Errorf("state %s, last event %+v", got.State, last)
+	}
+	if _, err := s.Append(move(task, StateCancelled), nil); !errors.Is(err, ErrConflict) {
+		t.Errorf("late report: err = %v, want ErrConflict", err)
 	}
 }

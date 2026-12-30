@@ -123,7 +123,7 @@ task, whose ID both sides use.
 | `submitted` | `changes_requested` D, `done` D, `cancel_requested` D U |
 | `changes_requested` | `accepted` I, `submitted` I, `interrupted` D I U, `cancel_requested` D U |
 | `interrupted` | `accepted` I, `cancelled` D U |
-| `cancel_requested` | `cancelled` I (confirms, with what is left) |
+| `cancel_requested` | `cancelled` I (confirms, with what is left) U (the implementer is gone) |
 | `rejected`, `cancelled`, `done` | none |
 
 D is the task's designer, I its current assignee, U the user acting from outside
@@ -141,6 +141,10 @@ a session. One table in code holds this, checked under the lock.
     then accepts it. An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
+- **Cancel without the implementer:** when the implementer is gone, the user may
+  close a requested cancel. The record then comes from the user, which says that
+  there is no report from the implementer: what is left is shown as not known.
+  There is no way back to `accepted`.
 - A reply must stay on the link of the record it answers. For a record of a task
   that is the task's current link.
 

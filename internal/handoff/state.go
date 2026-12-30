@@ -65,7 +65,9 @@ var transitions = map[TaskState]map[TaskState][]Role{
 		StateCancelled: {RoleDesigner, RoleUser},
 	},
 	StateCancelRequested: {
-		StateCancelled: {RoleImplementer},
+		// By the user when the implementer is gone. What is left of the work is
+		// then not known: only a record from the implementer reports it.
+		StateCancelled: {RoleImplementer, RoleUser},
 	},
 	StateRejected:  {},
 	StateCancelled: {},
