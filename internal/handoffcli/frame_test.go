@@ -70,6 +70,16 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestSuccessAlwaysHasData(t *testing.T) {
+	var out bytes.Buffer
+	if got := dispatch(context.Background(), failing(nil), []string{"thing", "do", "--json"}, nil, &out, io.Discard); got != 0 {
+		t.Errorf("exit = %d", got)
+	}
+	if want := `{"version":1,"ok":true,"data":{}}` + "\n"; out.String() != want {
+		t.Errorf("reply = %q, want %q", out.String(), want)
+	}
+}
+
 func TestInterruptWinsOverTheFailureItCaused(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -37,7 +37,7 @@ func runSessions(in invocation) (result, error) {
 		// A session that ended since it was listed has no ID to show.
 		id, err := client.ReadInstanceID(in.ctx, s.ID)
 		if err != nil {
-			return result{}, err
+			return result{}, fmt.Errorf("session %s: %w", s.Name, err)
 		}
 		list = append(list, sessionInfo{Name: s.Name, CLI: s.Agent, Path: s.Path, Instance: id})
 	}

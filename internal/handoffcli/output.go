@@ -38,7 +38,11 @@ func emit(stdout, stderr io.Writer, asJSON bool, res result, err error) int {
 	}
 
 	if asJSON {
+		// Success always has "data", as an empty object when there is none.
 		env := envelope{Version: jsonVersion, OK: true, Data: res.data}
+		if res.data == nil {
+			env.Data = struct{}{}
+		}
 		if failure != nil {
 			env = envelope{Version: jsonVersion, Error: &jsonError{Code: failure.Code, Message: failure.Message}}
 		}

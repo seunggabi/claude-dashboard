@@ -99,6 +99,11 @@ func TestSessions(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 
+	s.tmux("set-option", "-t", "=impl:", "@cd_instance", "bad")
+	if code, r := runJSON(t, "sessions"); code != 1 || r.Error == nil || !strings.Contains(r.Error.Message, "session impl:") {
+		t.Errorf("invalid stored ID: exit %d, %+v", code, r.Error)
+	}
+
 	if code, r := runJSON(t, "sessions", "extra"); code != 2 || r.Error == nil || r.Error.Code != "invalid_input" {
 		t.Errorf("extra argument: exit %d", code)
 	}
