@@ -276,7 +276,7 @@ func (s *Store) CreateLink(by Party, ends LinkEnds) (l Link, made bool, err erro
 			l = old
 			return errNoChange
 		}
-		return nil
+		return st.CheckNewLink(by.Role, ends.Server, ends.Designer.Name, ends.Implementer.Name)
 	})
 	if errors.Is(err, errNoChange) {
 		return l, false, nil
@@ -286,6 +286,21 @@ func (s *Store) CreateLink(by Party, ends LinkEnds) (l Link, made bool, err erro
 	}
 	l, err = startLink(r)
 	return l, true, err
+}
+
+// CheckNewLink refuses a session that would make a new link in the place of a
+// suspended one between sessions of the same names: only the user may decide
+// that these are still the right two. CreateLink applies it too.
+func (s *State) CheckNewLink(by Role, server, designer, implementer string) error {
+	if by == RoleUser {
+		return nil
+	}
+	for _, l := range s.Links() {
+		if l.State(server) == LinkSuspended && l.Designer.Name == designer && l.Implementer.Name == implementer {
+			return fmt.Errorf("%w: link %s between %s and %s waits for the user, who has to confirm or close it", ErrRefused, l.ID, designer, implementer)
+		}
+	}
+	return nil
 }
 
 // joined returns the open link between the same two sessions.

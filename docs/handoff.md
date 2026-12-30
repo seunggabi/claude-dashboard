@@ -123,7 +123,8 @@ have no receiver, so they are in nobody's list of messages. The first and the
 second hold `server`, `designer` and `implementer` in `data`. A change that is
 already made writes no record. A record that breaks the rules below has no effect.
 
-A damaged record of a link may have been a pause or its end. The link is then
+A damaged record that names a link and no task may have been a pause or the end of
+that link, but also a plain message: its kind cannot be read. The link is then
 suspended until the user confirms it, and an earlier pause that cannot be read is
 lost with that. When the first record is damaged, the link cannot be used and a
 new one has to be made.
@@ -133,7 +134,7 @@ new one has to be made.
 | Command | User | Its two sessions | Other sessions |
 |---|---|---|---|
 | `enable`, `disable` | yes | no | no |
-| `link create` | yes | yes, for itself | no |
+| `link create` | yes | yes, unless a suspended link has the same two names | no |
 | `link pause` | yes | yes | no |
 | `link resume` | yes, ends every pause | only its own pause | no |
 | `link close` | yes | yes | no |

@@ -8,13 +8,15 @@ import (
 	"testing"
 )
 
-const server = "100-1700000000"
+const testServerID = "100-1700000000"
 
-func ends() LinkEnds { return LinkEnds{Server: server, Designer: designer, Implementer: implementer} }
+func testEnds() LinkEnds {
+	return LinkEnds{Server: testServerID, Designer: designer, Implementer: implementer}
+}
 
 func mustLink(t *testing.T, s *Store) Link {
 	t.Helper()
-	l, made, err := s.CreateLink(user, ends())
+	l, made, err := s.CreateLink(user, testEnds())
 	if err != nil || !made {
 		t.Fatalf("CreateLink: made %v, %v", made, err)
 	}
@@ -30,8 +32,8 @@ func linkNow(t *testing.T, s *Store, id string) Link {
 	return l
 }
 
-// send is a delivery as a later command makes it.
-func send(s *Store, l Link, server string, from, to Party) error {
+// sendOver is a delivery as a later command makes it.
+func sendOver(s *Store, l Link, server string, from, to Party) error {
 	_, err := s.Append(Draft{Kind: KindMessage, Link: l.ID, From: from, To: to, Body: "x"}, CheckLink(l.ID, server, from, to))
 	return err
 }
@@ -45,7 +47,7 @@ func TestSameLinkIsMadeOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			by := []Party{user, designer, implementer}[i%3]
-			l, _, err := s.CreateLink(by, ends())
+			l, _, err := s.CreateLink(by, testEnds())
 			if err != nil {
 				t.Error(err)
 			}
@@ -62,13 +64,13 @@ func TestSameLinkIsMadeOnce(t *testing.T) {
 	if _, err := s.PauseLink(ids[0], user); err != nil {
 		t.Fatal(err)
 	}
-	if l, made, err := s.CreateLink(user, ends()); err != nil || made || l.State(server) != LinkPaused {
+	if l, made, err := s.CreateLink(user, testEnds()); err != nil || made || l.State(testServerID) != LinkPaused {
 		t.Errorf("paused: %+v, made %v, %v", l, made, err)
 	}
 	if _, err := s.CloseLink(ids[0], user); err != nil {
 		t.Fatal(err)
 	}
-	if l, made, err := s.CreateLink(user, ends()); err != nil || !made || l.ID == ids[0] {
+	if l, made, err := s.CreateLink(user, testEnds()); err != nil || !made || l.ID == ids[0] {
 		t.Errorf("after close: %+v, made %v, %v", l, made, err)
 	}
 }
@@ -81,14 +83,14 @@ func TestLinkNeedsTwoRoles(t *testing.T) {
 		"no ID":     func(e *LinkEnds) { e.Designer.ID = "" },
 		"no server": func(e *LinkEnds) { e.Server = "" },
 	} {
-		e := ends()
+		e := testEnds()
 		edit(&e)
 		if _, _, err := s.CreateLink(user, e); err == nil {
 			t.Errorf("%s: linked", name)
 		}
 	}
 	stranger := Party{ID: NewID(), Role: RoleDesigner}
-	if _, _, err := s.CreateLink(stranger, ends()); !errors.Is(err, ErrRefused) {
+	if _, _, err := s.CreateLink(stranger, testEnds()); !errors.Is(err, ErrRefused) {
 		t.Errorf("stranger: %v", err)
 	}
 	if n := len(mustState(t, s).Records); n != 0 {
@@ -99,10 +101,10 @@ func TestLinkNeedsTwoRoles(t *testing.T) {
 func TestOnlyAnActiveLinkDelivers(t *testing.T) {
 	s := newStore(t)
 	l := mustLink(t, s)
-	if err := send(s, l, server, designer, implementer); err != nil {
+	if err := sendOver(s, l, testServerID, designer, implementer); err != nil {
 		t.Fatal(err)
 	}
-	if err := send(s, l, server, implementer, designer); err != nil {
+	if err := sendOver(s, l, testServerID, implementer, designer); err != nil {
 		t.Fatal(err)
 	}
 	stranger := Party{ID: NewID(), Role: RoleImplementer}
@@ -113,16 +115,16 @@ func TestOnlyAnActiveLinkDelivers(t *testing.T) {
 		"in the wrong role": {{ID: designer.ID, Role: RoleImplementer}, implementer},
 		"from the user":     {user, implementer},
 	} {
-		if err := send(s, l, server, p[0], p[1]); !errors.Is(err, ErrRefused) {
+		if err := sendOver(s, l, testServerID, p[0], p[1]); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := send(s, Link{ID: NewID()}, server, designer, implementer); !errors.Is(err, ErrNotFound) {
+	if err := sendOver(s, Link{ID: NewID()}, testServerID, designer, implementer); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown link: %v", err)
 	}
 	for _, other := range []string{"", "200-1700000001"} {
-		if err := send(s, l, other, designer, implementer); !errors.Is(err, ErrRefused) {
-			t.Errorf("server %q: %v", other, err)
+		if err := sendOver(s, l, other, designer, implementer); !errors.Is(err, ErrRefused) {
+			t.Errorf("testServerID %q: %v", other, err)
 		}
 	}
 	for _, stop := range []struct {
@@ -134,7 +136,7 @@ func TestOnlyAnActiveLinkDelivers(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := len(mustState(t, s).Records)
-		if err := send(s, l, server, designer, implementer); !errors.Is(err, ErrRefused) {
+		if err := sendOver(s, l, testServerID, designer, implementer); !errors.Is(err, ErrRefused) {
 			t.Errorf("after %s: %v", name, err)
 		}
 		if n := len(mustState(t, s).Records); n != before {
@@ -154,7 +156,7 @@ func TestPauseBelongsToWhoMadeIt(t *testing.T) {
 	do := func(f func(string, Party) (Link, error), by Party, want LinkState) {
 		t.Helper()
 		got, err := f(l.ID, by)
-		if err != nil || got.State(server) != want || linkNow(t, s, l.ID).State(server) != want {
+		if err != nil || got.State(testServerID) != want || linkNow(t, s, l.ID).State(testServerID) != want {
 			t.Fatalf("got %+v, %v; want %s", got, err, want)
 		}
 	}
@@ -209,7 +211,7 @@ func TestConfirmLink(t *testing.T) {
 	next := LinkEnds{Server: "200-1700000001", Designer: designer, Implementer: implementer}
 	next.Designer.ID, next.Implementer.ID = NewID(), NewID()
 	if got := linkNow(t, s, l.ID).State(next.Server); got != LinkSuspended {
-		t.Fatalf("on another server: %s", got)
+		t.Fatalf("on another testServerID: %s", got)
 	}
 	if _, err := s.ConfirmLink(l.ID, designer, next); !errors.Is(err, ErrRefused) {
 		t.Errorf("confirmed by a session: %v", err)
@@ -225,11 +227,18 @@ func TestConfirmLink(t *testing.T) {
 	if got, err = s.ResumeLink(l.ID, user); err != nil {
 		t.Fatal(err)
 	}
-	if err := send(s, got, next.Server, designer, implementer); !errors.Is(err, ErrRefused) {
+	if err := sendOver(s, got, next.Server, designer, implementer); !errors.Is(err, ErrRefused) {
 		t.Errorf("the earlier sessions still deliver: %v", err)
 	}
-	if err := send(s, got, next.Server, next.Designer, next.Implementer); err != nil {
+	if err := sendOver(s, got, next.Server, next.Designer, next.Implementer); err != nil {
 		t.Error(err)
+	}
+
+	// After a restart a session cannot link the same names past the user.
+	again := LinkEnds{Server: "300-1700000002", Designer: next.Designer, Implementer: next.Implementer}
+	again.Designer.ID, again.Implementer.ID = NewID(), NewID()
+	if _, _, err := s.CreateLink(again.Designer, again); !errors.Is(err, ErrRefused) {
+		t.Errorf("session made a link past a suspended one: %v", err)
 	}
 
 	// Two open links must not join the same pair.
@@ -282,13 +291,13 @@ func TestDamagedLinkRecordSuspends(t *testing.T) {
 	}
 	records := mustState(t, s).Records
 	corrupt(t, s, records[1].ID)
-	if got := linkNow(t, s, l.ID); got.State(server) != LinkSuspended || !got.Unsure {
+	if got := linkNow(t, s, l.ID); got.State(testServerID) != LinkSuspended || !got.Unsure {
 		t.Fatalf("damaged pause: %+v", got)
 	}
-	if err := send(s, l, server, designer, implementer); !errors.Is(err, ErrRefused) {
+	if err := sendOver(s, l, testServerID, designer, implementer); !errors.Is(err, ErrRefused) {
 		t.Errorf("send: %v", err)
 	}
-	if got, err := s.ConfirmLink(l.ID, user, ends()); err != nil || got.State(server) != LinkActive {
+	if got, err := s.ConfirmLink(l.ID, user, testEnds()); err != nil || got.State(testServerID) != LinkActive {
 		t.Errorf("confirm: %+v, %v", got, err)
 	}
 	if err := os.WriteFile(s.path("log", records[0].logName()), []byte("{"), 0o600); err != nil {
@@ -312,7 +321,7 @@ func TestForgedLinkRecordsAreIgnored(t *testing.T) {
 	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: Party{ID: NewID(), Role: RoleDesigner}})
 	mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: []byte(`[]`)})
 	st := mustState(t, s)
-	if links := st.Links(); len(links) != 1 || links[0].State(server) != LinkActive {
+	if links := st.Links(); len(links) != 1 || links[0].State(testServerID) != LinkActive {
 		t.Errorf("links = %+v", links)
 	}
 }

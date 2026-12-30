@@ -157,6 +157,16 @@ func runLinkCreate(in invocation) (result, error) {
 	if err := now.checkEnds(in.ctx, in.store, designer, implementer); err != nil {
 		return result{}, err
 	}
+	if !who.user {
+		// CreateLink tests this too, but the sessions have their IDs by then.
+		st, err := in.store.State()
+		if err != nil {
+			return result{}, err
+		}
+		if err := st.CheckNewLink(handoff.RoleImplementer, now.server, designer.Name, implementer.Name); err != nil {
+			return result{}, err
+		}
+	}
 	ends, err := now.bind(in.ctx, designer, implementer)
 	if err != nil {
 		return result{}, err

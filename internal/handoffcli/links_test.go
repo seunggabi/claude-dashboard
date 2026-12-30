@@ -514,7 +514,11 @@ func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 		t.Errorf("delivered over a suspended link: %v", err)
 	}
 	for _, session := range []string{"design", "impl"} {
-		s.as(session, func() { refuse(t, 4, "only the user", "link", "confirm", old.ID) })
+		s.as(session, func() {
+			refuse(t, 4, "only the user", "link", "confirm", old.ID)
+			// A new link must not be a way around the confirmation.
+			refuse(t, 4, "waits for the user", "link", "create", "design", "impl")
+		})
 	}
 	underAgent = func() (bool, error) { return true, nil }
 	refuse(t, 4, "started by an agent", "link", "confirm", old.ID)
