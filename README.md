@@ -214,9 +214,12 @@ claude-dashboard new --path ~/project  # Specify directory
 claude-dashboard new --args "--model opus"
 claude-dashboard new --cli codex       # Run OpenAI Codex CLI instead of claude
 claude-dashboard new --cli codex k2    # Same, named k2 (also: new k2 --cli codex)
+claude-dashboard new -c --name k2      # --name works in any position
 ```
 
 The name goes first, or right after `--path` and `--cli`. Put it before any option meant for the agent: in `new -r abc`, `abc` belongs to `-r`. Any word without spaces in that position is taken as the name; up to v0.24.0 a word after `--cli` or `--path` went to the agent. To start the agent with a one-word prompt or a subcommand and no name, put it after `--`: `new --cli codex -- resume --last`. A quoted prompt with spaces after `--cli` or `--path` is still passed on as a prompt.
+
+`--name NAME` (or `--name=NAME`) sets the name from any position before `--`. With it, a word in the name position that differs, as in `new --name k2 --cli codex review`, is an error rather than a prompt; write `new --name k2 --cli codex -- review`. To pass a `--name` option to the agent itself, put it after `--`.
 
 Session names may contain letters, digits, `_` and `-`. A name derived from a directory has every other character replaced with `-`, so `~/code/my.app` becomes `code-my-app`.
 
@@ -224,7 +227,7 @@ If a session with the same name already exists, `new` attaches to it instead.
 
 #### Claude CLI Pass-through Options
 
-Flags other than `--path`, `--cli` and `--args` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
+Flags other than `--name`, `--path`, `--cli` and `--args` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
 
 `--args` is put into the shell command as it is, so `--args "--model opus"` becomes two arguments; the characters `` ` ; | & ( ) { } $ < > `` are refused there.
 

@@ -27,10 +27,26 @@ func TestParseNewArgs(t *testing.T) {
 		{"only the first word is the name", []string{"--cli", "codex", "k2", "resume"}, "k2", "", "codex", "resume"},
 		{"prompt with spaces after cli is forwarded", []string{"--cli", "codex", "fix the bug"}, "", "", "codex", "fix the bug"},
 		{"value of a forwarded flag is not a name", []string{"--cli", "claude", "-r", "abc"}, "", "", "claude", "-r abc"},
+		{"name flag after cli", []string{"--cli", "codex", "--name", "k2"}, "k2", "", "codex", ""},
+		{"name flag first, with =", []string{"--name=k2", "--cli", "codex", "-c"}, "k2", "", "codex", "-c"},
+		{"name flag after a forwarded flag", []string{"-r", "abc", "--name", "k2"}, "k2", "", "", "-r abc"},
+		{"name flag equal to the name", []string{"k2", "--name", "k2"}, "k2", "", "", ""},
+		{"name flag with a prompt", []string{"--name", "k2", "--cli", "codex", "fix the bug"}, "k2", "", "codex", "fix the bug"},
 		{"word after args is forwarded", []string{"--args", "--model", "opus"}, "", "", "", "--model opus"},
 	}
-	if _, err := parseNewArgs([]string{"proj", "--cli"}); err == nil {
-		t.Error("--cli without a value should be an error")
+	for _, args := range [][]string{
+		{"proj", "--cli"},
+		{"--name"},
+		{"--name="},
+		{"--name", ""},
+		{"--name", "--cli", "codex"},
+		{"--cli", "codex", "--name", "--", "k2"},
+		{"k2", "--name", "k3"},
+		{"--name", "k2", "--cli", "codex", "review"},
+	} {
+		if got, err := parseNewArgs(args); err == nil {
+			t.Errorf("parseNewArgs(%q) = %+v, want an error", args, got)
+		}
 	}
 	for _, tt := range tests {
 		got, _ := parseNewArgs(tt.args)

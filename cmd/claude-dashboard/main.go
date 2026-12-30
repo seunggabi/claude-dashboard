@@ -161,8 +161,8 @@ func notifyCommand(goos, sessionName string) []string {
 	return nil
 }
 
-// parseNewArgs parses the arguments that follow "new". --path, --cli and --args
-// are consumed here; every other argument is forwarded to the agent. "--" ends
+// parseNewArgs parses the arguments that follow "new". --name, --path, --cli and
+// --args are consumed here; every other argument is forwarded to the agent. "--" ends
 // the dashboard's own arguments: it is dropped and the rest is left untouched.
 //
 // The session name is the first argument, or the first one after --path and
@@ -170,6 +170,9 @@ func notifyCommand(goos, sessionName string) []string {
 // In that second position an argument with whitespace is a prompt, not a name.
 // Once anything is forwarded, a bare word may be the value of a forwarded flag
 // ("-r ID"), so it is forwarded too.
+//
+// --name names the session from any position. A word that would have been the
+// name without it is an error then, not silently a prompt.
 func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, opts.Rest = args[:i], args[i+1:]
@@ -180,9 +183,15 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 	}
 
 	var forwarded []string
+	var flagName string
+	nameFlag := false
 	for i := 0; i < len(args); i++ {
 		if v, ok := strings.CutPrefix(args[i], "--cli="); ok {
 			opts.Agent = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--name="); ok {
+			flagName, nameFlag = v, true
 			continue
 		}
 		switch args[i] {
@@ -197,6 +206,12 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 			}
 			opts.Agent = args[i+1]
 			i++
+		case "--name":
+			nameFlag = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flagName = args[i+1]
+				i++
+			}
 		case "--args":
 			if i+1 < len(args) {
 				forwarded = append(forwarded, args[i+1])
@@ -209,6 +224,15 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 			}
 			forwarded = append(forwarded, args[i])
 		}
+	}
+	if nameFlag {
+		if flagName == "" {
+			return opts, errors.New("--name needs a value")
+		}
+		if opts.Name != "" && opts.Name != flagName {
+			return opts, fmt.Errorf("two session names given: %q and --name %q (put words for the agent after --)", opts.Name, flagName)
+		}
+		opts.Name = flagName
 	}
 	opts.Args = strings.Join(forwarded, " ")
 	return opts, nil
@@ -301,6 +325,7 @@ Usage:
   claude-dashboard --help                              Show this help
 
 New Session Options:
+  --name <name>        Session name, in any position (same as NAME)
   --path <dir>         Working directory (default: current dir)
   --cli <name>         Agent CLI to run: claude or codex (default: "cli" in config.yaml, else claude)
   --args <agent-args>  Arguments to pass to the agent (e.g. "--model opus")
