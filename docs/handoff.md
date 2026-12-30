@@ -211,7 +211,8 @@ task, whose ID both sides use.
   cannot be used. It is listed with its design, keeps its number, and while it is
   the newest one nothing can follow it and no older version can be approved. The
   commands are shown, never run. Comments are left out wherever they stand, except
-  in code; one that is not closed is reported, like a code block.
+  in code; one that is not closed is reported, like a code block. Both end with the
+  list item they are in, so the items after it are still read.
 - **Version:** a record of kind `design`, with the version before it in `reply_to`.
   The ID of a design is that of its first version; where one version is meant, an
   ID means exactly that version. A new version must follow the newest one,

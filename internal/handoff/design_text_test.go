@@ -2,7 +2,9 @@ package handoff
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"reflect"
 	"strings"
@@ -92,8 +94,8 @@ func TestHeadingsInsideCodeDoNotCount(t *testing.T) {
 		"backticks":      "```\n## Goal\n```",
 		"tildes":         "~~~ md\n## Goal\n```\n## Goal\n~~~",
 		"longer fence":   "````md\n```\n## Goal\n```\n## Goal\n````",
-		"in a list":      "- a:\n  ```\n## Goal\n  ```",
-		"on a list item": "1. ```\n## Goal\n   ```",
+		"in a list":      "- a:\n  ```\n  ## Goal\n  ```",
+		"on a list item": "1. ```\n   ## Goal\n   ```",
 		"comment":        "<!-- a\n## Goal\n-->",
 		"indented":       "    ## Goal",
 		"inline comment": "Remove `<!--` from it.",
@@ -229,6 +231,89 @@ func TestCodeInsideListItems(t *testing.T) {
 	for _, before := range []string{"text\n", "- a\n\ntext\n", "- a\n### b\n"} {
 		if _, problems := parseDesign(designBody(before+"\n    ```", []string{"p"}, []string{"c"})); len(problems) > 0 {
 			t.Errorf("%q: %v", before, problems)
+		}
+	}
+}
+
+func TestBlockThatIsNotClosedEndsWithItsItem(t *testing.T) {
+	const fence, comment = "the code block is not closed", "the comment is not closed"
+	for name, tc := range map[string]struct {
+		text  string // in place of the conditions, from line 17
+		items int
+		want  []Problem
+	}{
+		"number":          {"1. a\n   ```\n   x\n2. b\n3. c\n   ```sh\n   y\n   ```", 3, []Problem{{18, "", fence}}},
+		"on item":         {"- ```\n  x\n- b", 2, []Problem{{17, "", fence}}},
+		"nested":          {"- a\n  - b\n    ```\n    x\n  - c\n- d\n  ```\n  ```", 2, []Problem{{19, "", fence}}},
+		"tabs":            {"-\ta\n\t```\n\tx\n-\tb\n\t```\n\ty\n\t```", 2, []Problem{{18, "", fence}}},
+		"two":             {"- a\n  ```\n- b\n  ~~~\n- c", 3, []Problem{{18, "", fence}, {20, "", fence}}},
+		"blank":           {"- a\n  ```\n\n  x\n\n- b", 2, []Problem{{18, "", fence}}},
+		"comment":         {"- a <!-- x\n- b\n- c <!-- y -->", 3, []Problem{{17, "", comment}}},
+		"comment below":   {"- a\n  <!-- x\n  y\n- b\n- c <!-- y -->", 3, []Problem{{18, "", comment}}},
+		"comment outside": {"- a\n<!-- x\n- b\n<!-- y -->\n- c", 2, []Problem{{18, "", comment + " before the next one"}}},
+		"both closed":     {"- a\n<!-- x\ny -->\n- b\n  <!-- x\n  y -->\n  ```\n  x\n\n  ```\n- c", 3, nil},
+	} {
+		// The section after it is found as well, and what is wrong there reported.
+		body := strings.Replace(designBody("g", []string{"a"}, []string{"@"}), "- @", tc.text, 1)
+		d, problems := parseDesign(body)
+		if len(d.conditions) != tc.items || !reflect.DeepEqual(problems, tc.want) || !strings.Contains(d.commands, "go test") {
+			t.Errorf("%s: %q %v", name, d.conditions, problems)
+		}
+	}
+}
+
+// An item that was written is found, or a problem is reported.
+func TestNoListItemIsLostInSilence(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for range 20000 {
+		var b strings.Builder
+		closed, count := true, 0
+		var list func(indent string, depth int)
+		list = func(indent string, depth int) {
+			for i := range 1 + r.IntN(4) {
+				count++
+				marker := []string{"- ", "* ", fmt.Sprint(i+1, ". "), fmt.Sprint(i+10, ") "), "-\t"}[r.IntN(5)]
+				inner := indent + strings.Repeat(" ", len(marker))
+				if marker == "-\t" {
+					inner = indent + "\t"
+				}
+				fmt.Fprintf(&b, "%s%sitem %d", indent, marker, count)
+				for range r.IntN(3) {
+					open, end := "\n"+inner+[]string{"```", "```sh", "~~~", "````"}[r.IntN(4)], ""
+					end = strings.TrimSuffix(open, "sh")
+					switch r.IntN(5) {
+					case 0:
+						open, end = "\n"+inner+"z <!-- x", " -->"
+					case 1:
+						open, end = "\n"+inner+"<!-- x", "\n"+inner+"-->"
+					case 2:
+						b.WriteString("\n")
+					}
+					b.WriteString(open + "\n" + inner + "x\n" + inner + "- y")
+					if r.IntN(4) > 0 {
+						b.WriteString(end)
+					} else {
+						closed = false
+					}
+				}
+				b.WriteString("\n")
+				if depth < 2 && r.IntN(3) == 0 {
+					list(inner, depth+1)
+				}
+			}
+		}
+		top := 1 + r.IntN(4)
+		for range top {
+			count++
+			fmt.Fprintf(&b, "- top %d\n", count)
+			if r.IntN(2) == 0 {
+				list("  ", 1)
+			}
+		}
+		body := strings.Replace(designBody("g", []string{"a"}, []string{"@"}), "- @\n", b.String(), 1)
+		d, problems := parseDesign(body)
+		if len(problems) == 0 && len(d.conditions) != top || closed && len(problems) > 0 || len(d.conditions) < top {
+			t.Fatalf("%d of %d items, all closed: %v, %v\n%s", len(d.conditions), top, closed, problems, b.String())
 		}
 	}
 }

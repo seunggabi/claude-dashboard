@@ -144,16 +144,30 @@ type line struct {
 }
 
 // scanLines splits a design into lines, without comments. A code block or
-// comment that is never closed is a problem, since it hides what follows.
+// comment that is never closed is a problem, since it hides what follows. One in
+// a list item ends with the item, at the first line that starts left of the
+// item's text, so it does not hide the items after it.
 func scanLines(body string) (lines []line, problems []Problem) {
 	var fence string // the opening run, "" outside a code block
-	var fenceIndent, open int
+	var fenceIndent int
 	comment := false
-	var items, after openItems
+	var items openItems
+	open, column := 0, 0 // of the block or comment: its line, and the text column of its item
+	notClosed := func() {
+		what := "code block"
+		if comment {
+			what = "comment"
+		}
+		problems = append(problems, Problem{Line: open, Reason: "the " + what + " is not closed"})
+	}
 	for i, text := range strings.Split(strings.TrimPrefix(body, "\ufeff"), "\n") {
 		l := line{n: i + 1, text: strings.TrimSuffix(text, "\r")}
+		indent, rest := indentation(l.text)
+		if (fence != "" || comment) && rest != "" && indent < column {
+			notClosed()
+			fence, comment = "", false
+		}
 		if fence != "" {
-			indent, rest := indentation(l.text)
 			run := strings.TrimRight(rest, " \t")
 			if len(run) >= len(fence) && strings.Trim(run, fence[:1]) == "" && indent <= fenceIndent+3 {
 				l.fence, fence = true, ""
@@ -163,32 +177,37 @@ func scanLines(body string) (lines []line, problems []Problem) {
 			lines = append(lines, l)
 			continue
 		}
+		var after openItems
 		if !comment {
-			after, fence, fenceIndent = items.next(l.text)
+			if after, fence, fenceIndent = items.next(l.text); fence == "" && strings.Contains(l.text, "<!--") {
+				open, column = l.n, after.column()
+			}
 		}
 		if fence == "" {
 			before, was := l.text, comment
-			if l.text, comment = withoutComments(l.text, comment); comment && (!was || strings.Contains(before, "-->")) {
-				open = l.n
+			var nested bool
+			if l.text, comment, nested = withoutComments(l.text, comment); nested {
+				problems = append(problems, Problem{Line: open, Reason: "the comment is not closed before the next one"})
+			}
+			if was && comment && strings.Contains(before, "-->") {
+				open = l.n // that one was closed, and another one starts
 			}
 			if strings.TrimSpace(l.text) == "" && (was || l.text != before) {
 				continue
 			}
-			if !comment {
-				after, fence, fenceIndent = items.next(l.text)
+			if after, fence, fenceIndent = items.next(l.text); comment {
+				fence = ""
 			}
 		}
 		items = after
 		if fence != "" {
-			l.fence, open = true, l.n
+			l.fence, open, column = true, l.n, items.column()
+			items.afterBlank = true // no paragraph goes on after it
 		}
 		lines = append(lines, l)
 	}
-	switch {
-	case fence != "":
-		problems = []Problem{{Line: open, Reason: "the code block is not closed"}}
-	case comment:
-		problems = []Problem{{Line: open, Reason: "the comment is not closed"}}
+	if fence != "" || comment {
+		notClosed()
 	}
 	return lines, problems
 }
@@ -198,6 +217,14 @@ func scanLines(body string) (lines []line, problems []Problem) {
 type openItems struct {
 	columns    []int
 	afterBlank bool
+}
+
+// column is where the text of the innermost item starts, 0 outside a list.
+func (o openItems) column() int {
+	if len(o.columns) == 0 {
+		return 0
+	}
+	return o.columns[len(o.columns)-1]
 }
 
 // next returns the items around the text of this line and, if the line opens a
@@ -210,16 +237,12 @@ func (o openItems) next(text string) (after openItems, fence string, column int)
 	}
 	n, _ := slices.BinarySearch(o.columns, indent+1)
 	around := o.columns[:n]
-	start := 0
-	if len(around) > 0 {
-		start = around[len(around)-1]
-	}
-	if indent > start+3 {
+	if indent > (openItems{columns: around}).column()+3 {
 		return openItems{columns: around}, "", 0
 	}
 	w := marker(rest)
 	// A line that only goes on with the paragraph leaves the item open.
-	if w == 0 && !o.afterBlank && openingFence(rest) == "" && !isRule(rest) && !isHeading(text) {
+	if w == 0 && !o.afterBlank && openingFence(rest) == "" && !isRule(rest) && !isHeading(text) && !strings.HasPrefix(rest, "<!--") {
 		return openItems{columns: o.columns}, "", 0
 	}
 	around = slices.Clone(around)
@@ -232,14 +255,16 @@ func (o openItems) next(text string) (after openItems, fence string, column int)
 
 // withoutComments removes the comments from a line and keeps the text around
 // them. A "<!--" between backticks is text. in tells whether the line starts, and
-// the result whether it ends, inside a comment.
-func withoutComments(s string, in bool) (string, bool) {
+// the result whether it ends, inside a comment. nested reports a "<!--" inside a
+// comment: the first one was most likely never closed.
+func withoutComments(s string, in bool) (text string, open, nested bool) {
 	var out strings.Builder
 	for s != "" {
 		if in {
-			_, after, closed := strings.Cut(s, "-->")
+			inside, after, closed := strings.Cut(s, "-->")
+			nested = nested || strings.Contains(inside, "<!--")
 			if !closed {
-				return out.String(), true
+				return out.String(), true, nested
 			}
 			s, in = after, false
 			if strings.TrimSpace(out.String()) == "" {
@@ -267,7 +292,7 @@ func withoutComments(s string, in bool) (string, bool) {
 		out.WriteString(s[:skip])
 		s = s[skip:]
 	}
-	return out.String() + s, in
+	return out.String() + s, in, nested
 }
 
 // closingRun returns the end of the first run of exactly n backticks, or -1.
