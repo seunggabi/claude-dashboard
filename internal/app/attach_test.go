@@ -80,7 +80,7 @@ func TestExactAttach(t *testing.T) {
 	}
 
 	run("new-session", "-d", "-s", "cd-k2", "sleep 600")
-	run("new-session", "-d", "-s", "a:b", "sleep 600")
+	run("new-session", "-d", "-s", "a b", "sleep 600")
 	attachFrom("first", "cd-k2")
 	wait("a client on cd-k2", func() bool { return clients() == "cd-k2" })
 	if run("show-options", "-qv", "-t", "=cd-k2:", "status-left") == "" ||
@@ -114,7 +114,7 @@ func TestExactAttach(t *testing.T) {
 		t.Errorf("attach without a server: %v", err)
 	}
 	t.Setenv("TMUX", inside)
-	if err := attach("a:b"); err != nil || clients() != "a:b" {
-		t.Errorf("switch to a:b: %v, clients %q", err, clients())
+	if err := attach("a b"); err != nil || clients() != "a b" {
+		t.Errorf("switch to a b: %v, clients %q", err, clients())
 	}
 }
