@@ -149,6 +149,7 @@ func scanLines(body string) (lines []line, problems []Problem) {
 	var fence string // the opening run, "" outside a code block
 	var fenceIndent, open int
 	comment := false
+	var items, after openItems
 	for i, text := range strings.Split(strings.TrimPrefix(body, "\ufeff"), "\n") {
 		l := line{n: i + 1, text: strings.TrimSuffix(text, "\r")}
 		if fence != "" {
@@ -163,7 +164,7 @@ func scanLines(body string) (lines []line, problems []Problem) {
 			continue
 		}
 		if !comment {
-			fence, fenceIndent = fenceOn(l.text)
+			after, fence, fenceIndent = items.next(l.text)
 		}
 		if fence == "" {
 			before, was := l.text, comment
@@ -174,9 +175,10 @@ func scanLines(body string) (lines []line, problems []Problem) {
 				continue
 			}
 			if !comment {
-				fence, fenceIndent = fenceOn(l.text)
+				after, fence, fenceIndent = items.next(l.text)
 			}
 		}
+		items = after
 		if fence != "" {
 			l.fence, open = true, l.n
 		}
@@ -191,17 +193,41 @@ func scanLines(body string) (lines []line, problems []Problem) {
 	return lines, problems
 }
 
-// fenceOn returns the run that opens a code block on this line, "" for none,
-// and its column. The block may start on the line of a list item.
-func fenceOn(text string) (string, int) {
+// openItems holds the columns where the text of the list items around a line
+// starts, from the outside in. A code block in an item is measured from there.
+type openItems struct {
+	columns    []int
+	afterBlank bool
+}
+
+// next returns the items around the text of this line and, if the line opens a
+// code block, its run and column. The block may start on the line of an item.
+func (o openItems) next(text string) (after openItems, fence string, column int) {
 	indent, rest := indentation(text)
-	if indent > 3 {
-		return "", 0
+	if rest == "" {
+		o.afterBlank = true
+		return o, "", 0
 	}
-	for w := marker(rest); w > 0; w = marker(rest) {
+	n, _ := slices.BinarySearch(o.columns, indent+1)
+	around := o.columns[:n]
+	start := 0
+	if len(around) > 0 {
+		start = around[len(around)-1]
+	}
+	if indent > start+3 {
+		return openItems{columns: around}, "", 0
+	}
+	w := marker(rest)
+	// A line that only goes on with the paragraph leaves the item open.
+	if w == 0 && !o.afterBlank && openingFence(rest) == "" && !isRule(rest) && !isHeading(text) {
+		return openItems{columns: o.columns}, "", 0
+	}
+	around = slices.Clone(around)
+	for ; w > 0; w = marker(rest) {
 		indent, rest = indent+w, rest[min(w, len(rest)):]
+		around = append(around, indent)
 	}
-	return openingFence(rest), indent
+	return openItems{columns: around}, openingFence(rest), indent
 }
 
 // withoutComments removes the comments from a line and keeps the text around

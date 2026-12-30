@@ -194,6 +194,45 @@ None
 	}
 }
 
+func TestCodeInsideListItems(t *testing.T) {
+	const code = "<!-- keep\n## Goal\n- x"
+	for name, tc := range map[string]struct{ before, indent string }{
+		"dash":                 {"- a", "    "},
+		"one":                  {"1. a", "    "},
+		"one, most":            {"1. a", "      "},
+		"ten":                  {"10. a", "    "},
+		"after a blank line":   {"10. a\n", "    "},
+		"nested":               {"- a\n  - b", "      "},
+		"nested in a number":   {"1. a\n   - b", "     "},
+		"deep":                 {"- a\n  - b\n    1. c", "         "},
+		"back to the outer":    {"1. a\n   - b\n", "   "},
+		"tab":                  {"-\ta", "\t"},
+		"nested tabs":          {"- a\n\t- b", "\t\t"},
+		"after a lazy line":    {"1. a\nlazy", "    "},
+		"after a comment line": {"1. a\n<!-- c -->", "    "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			block := tc.indent + "```html\n" + tc.indent + strings.ReplaceAll(code, "\n", "\n"+tc.indent) + "\n" + tc.indent + "```"
+			body := designBody("g\n\n"+tc.before+"\n"+block+"\n\nend", []string{"p"}, []string{"c"})
+			d, problems := parseDesign(body)
+			if len(problems) > 0 || !strings.HasSuffix(d.goal, block+"\n\nend") {
+				t.Errorf("%v\n%s", problems, d.goal)
+			}
+			// As a condition it stays one item with its code.
+			d, problems = parseDesign(designBody("g", []string{"p"}, []string{"first\n" + tc.before + "\n" + block, "last"}))
+			if len(problems) > 0 || !strings.HasSuffix(d.conditions[len(d.conditions)-2], "```html <!-- keep ## Goal - x ```") {
+				t.Errorf("%v %q", problems, d.conditions)
+			}
+		})
+	}
+	// Four spaces outside an item are code by indentation, and no fence.
+	for _, before := range []string{"text\n", "- a\n\ntext\n", "- a\n### b\n"} {
+		if _, problems := parseDesign(designBody(before+"\n    ```", []string{"p"}, []string{"c"})); len(problems) > 0 {
+			t.Errorf("%q: %v", before, problems)
+		}
+	}
+}
+
 func TestHeadingAndRuleEndAnItem(t *testing.T) {
 	for _, end := range []string{"### Later", "* * *", "---", "- - -", "_____", "### Later\n\n* * *"} {
 		d, problems := parseDesign(designBody("g", []string{"a"}, []string{"A\n" + end + "\nno condition", "B", "* * *", "C\n  ### inside"}))
