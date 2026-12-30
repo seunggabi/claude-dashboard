@@ -370,7 +370,7 @@ func TestReaderWaitsForWriter(t *testing.T) {
 	<-inWrite
 	go func() { _, err := s.Append(message("second"), nil); results <- err }()
 	listed := make(chan Page, 1)
-	go func() { page, _ := s.List(Query{}); listed <- page }()
+	go func() { page, _ := s.List(Query{}); listed <- page; close(listed) }()
 	select {
 	case page := <-listed:
 		t.Errorf("listed %d records while a write was open", len(page.Records))
@@ -383,6 +383,8 @@ func TestReaderWaitsForWriter(t *testing.T) {
 		if err := <-results; err != nil {
 			t.Fatal(err)
 		}
+	}
+	for range listed { // the reader must not outlive the test
 	}
 	if got := bodies(mustState(t, s).Records); !slices.Equal(got, []string{"first", "second"}) {
 		t.Errorf("order = %q", got)
