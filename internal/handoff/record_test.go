@@ -70,7 +70,7 @@ func TestDecodeRefuses(t *testing.T) {
 			if bad == nil {
 				t.Fatal("accepted")
 			}
-			if bad.Newer != tc.newer || bad.ID != r.ID || bad.Seq != 1 || bad.Link != linkA {
+			if bad.Blocking != tc.newer || bad.ID != r.ID || bad.Seq != 1 || bad.Link != linkA {
 				t.Errorf("got %+v", bad)
 			}
 			if strings.Contains(bad.Reason, "SECRET") {

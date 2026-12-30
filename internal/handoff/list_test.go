@@ -71,11 +71,10 @@ func TestListDoesNotMarkAsRead(t *testing.T) {
 	a, b := mustAppend(t, s, message("a")), mustAppend(t, s, message("b"))
 	unread := func() []string {
 		t.Helper()
-		page, err := s.List(Query{To: implementer.ID, Unread: true})
-		if err != nil {
+		if _, err := s.List(Query{To: implementer.ID}); err != nil {
 			t.Fatal(err)
 		}
-		return bodies(page.Records)
+		return bodies(mustState(t, s).Unread(implementer.ID))
 	}
 	files := dirNames(t, s.path("log"))
 	for range 2 {
@@ -108,10 +107,67 @@ func TestListDoesNotMarkAsRead(t *testing.T) {
 	if got := unread(); !slices.Equal(got, []string{"b"}) {
 		t.Errorf("unread = %q", got)
 	}
+	if got := mustState(t, s).Unread(""); len(got) != 0 {
+		t.Errorf("unread of nobody = %q", bodies(got))
+	}
 	if err := s.Ack(NewID(), implementer.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("ack of nothing: %v", err)
 	}
 	if _, err := os.Stat(logFile(t, s, a.ID)); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestListReadsOnlyItsPage(t *testing.T) {
+	s := newStore(t)
+	for i := range 12 {
+		mustAppend(t, s, message(fmt.Sprint(i)))
+	}
+	reads := 0
+	s.read = func(path string) ([]byte, error) { reads++; return readPrivate(path) }
+	var cursor uint64
+	pages := 0
+	for more := true; more; pages++ {
+		page, err := s.List(Query{After: cursor, Limit: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cursor, more = page.Next, page.More
+	}
+	// Each page but the last reads one record more, to know that it is there.
+	if pages != 4 || reads != 12+3 {
+		t.Errorf("%d pages with %d reads, want 4 with 15", pages, reads)
+	}
+}
+
+func TestDamagedFilesFollowTheFilter(t *testing.T) {
+	s := newStore(t)
+	one, two := newTask(t, s), newTask(t, s)
+	d := message("b")
+	d.Link = linkB
+	other := mustAppend(t, s, d)
+	for _, id := range []string{one, two, other.ID} {
+		corrupt(t, s, id)
+	}
+	for name, tc := range map[string]struct {
+		q    Query
+		want []string
+	}{
+		"all":      {Query{}, []string{one, two, other.ID}},
+		"task":     {Query{Task: two}, []string{two}},
+		"link":     {Query{Link: linkB}, []string{other.ID}},
+		"receiver": {Query{To: designer.ID}, []string{one, two, other.ID}}, // not known
+	} {
+		page, err := s.List(tc.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, d := range page.Damaged {
+			got = append(got, d.ID)
+		}
+		if !slices.Equal(got, tc.want) || page.Next != 3 {
+			t.Errorf("%s: %q, next %d, want %q", name, got, page.Next, tc.want)
+		}
 	}
 }
