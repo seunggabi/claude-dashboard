@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -21,6 +22,11 @@ func mustLink(t *testing.T, s *Store) Link {
 		t.Fatalf("CreateLink: made %v, %v", made, err)
 	}
 	return l
+}
+
+// closeHere is CloseLink on the server of testEnds.
+func closeHere(s *Store) func(string, Party) (Link, error) {
+	return func(id string, by Party) (Link, error) { return s.CloseLink(id, testServerID, by) }
 }
 
 func linkNow(t *testing.T, s *Store, id string) Link {
@@ -67,7 +73,7 @@ func TestSameLinkIsMadeOnce(t *testing.T) {
 	if l, made, err := s.CreateLink(user, testEnds()); err != nil || made || l.State(testServerID) != LinkPaused {
 		t.Errorf("paused: %+v, made %v, %v", l, made, err)
 	}
-	if _, err := s.CloseLink(ids[0], user); err != nil {
+	if _, err := s.CloseLink(ids[0], testServerID, user); err != nil {
 		t.Fatal(err)
 	}
 	if l, made, err := s.CreateLink(user, testEnds()); err != nil || !made || l.ID == ids[0] {
@@ -130,7 +136,7 @@ func TestOnlyAnActiveLinkDelivers(t *testing.T) {
 	for _, stop := range []struct {
 		name string
 		do   func(string, Party) (Link, error)
-	}{{"pause", s.PauseLink}, {"close", s.CloseLink}} {
+	}{{"pause", s.PauseLink}, {"close", closeHere(s)}} {
 		name := stop.name
 		if _, err := stop.do(l.ID, implementer); err != nil {
 			t.Fatal(err)
@@ -190,13 +196,13 @@ func TestPauseBelongsToWhoMadeIt(t *testing.T) {
 	}
 
 	stranger := Party{ID: NewID(), Role: RoleDesigner}
-	for _, f := range []func(string, Party) (Link, error){s.PauseLink, s.ResumeLink, s.CloseLink} {
+	for _, f := range []func(string, Party) (Link, error){s.PauseLink, s.ResumeLink, closeHere(s)} {
 		if _, err := f(l.ID, stranger); !errors.Is(err, ErrRefused) {
 			t.Errorf("stranger: %v", err)
 		}
 	}
-	do(s.CloseLink, implementer, LinkClosed)
-	do(s.CloseLink, designer, LinkClosed)
+	do(closeHere(s), implementer, LinkClosed)
+	do(closeHere(s), designer, LinkClosed)
 	if _, err := s.ResumeLink(l.ID, user); !errors.Is(err, ErrConflict) {
 		t.Errorf("resume of a closed link: %v", err)
 	}
@@ -246,7 +252,7 @@ func TestConfirmLink(t *testing.T) {
 	if _, err := s.ConfirmLink(old.ID, user, next); !errors.Is(err, ErrConflict) {
 		t.Errorf("second link for the pair: %v", err)
 	}
-	if _, err := s.CloseLink(old.ID, user); err != nil {
+	if _, err := s.CloseLink(old.ID, testServerID, user); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ConfirmLink(old.ID, user, next); !errors.Is(err, ErrConflict) {
@@ -322,7 +328,7 @@ func TestForgedLinkRecordsAreIgnored(t *testing.T) {
 	claimed := Party{ID: designer.ID, Role: RoleUser} // a session is never the user
 	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: claimed})
 	mustAppend(t, s, Draft{Kind: KindLinkConfirm, Link: l.ID, From: claimed, Data: data})
-	for _, change := range []func(string, Party) (Link, error){s.PauseLink, s.ResumeLink, s.CloseLink} {
+	for _, change := range []func(string, Party) (Link, error){s.PauseLink, s.ResumeLink, closeHere(s)} {
 		if _, err := change(l.ID, claimed); !errors.Is(err, ErrRefused) {
 			t.Errorf("a session that claims to be the user: %v", err)
 		}
@@ -334,5 +340,188 @@ func TestForgedLinkRecordsAreIgnored(t *testing.T) {
 	st := mustState(t, s)
 	if links := st.Links(); len(links) != 1 || links[0].State(testServerID) != LinkActive {
 		t.Errorf("links = %+v", links)
+	}
+}
+
+// A session cannot end a hold of someone else by closing the link.
+func TestHeldLinkIsClosedByTheUserOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hold   func(*testing.T, *Store, Link)
+		server string // that is running when the link is closed
+		by     Party  // who tries to close it
+		state  LinkState
+	}{
+		"paused by the user":        {pausedBy(user), testServerID, implementer, LinkPaused},
+		"paused by the designer":    {pausedBy(designer), testServerID, implementer, LinkPaused},
+		"paused by the implementer": {pausedBy(implementer), testServerID, designer, LinkPaused},
+		"paused by both":            {pausedBy(designer, user), testServerID, designer, LinkPaused},
+		"damaged":                   {damagedPause, testServerID, designer, LinkSuspended},
+		"other server":              {pausedBy(), "200-1700000001", designer, LinkSuspended},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			l := mustLink(t, s)
+			tc.hold(t, s, l)
+			before := len(mustState(t, s).Records)
+			if _, err := s.CloseLink(l.ID, tc.server, tc.by); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "only the user can close it now") {
+				t.Errorf("close: %v", err)
+			}
+			e := testEnds()
+			e.Server = tc.server
+			if got, made, err := s.CreateLink(tc.by, e); err != nil || made || got.ID != l.ID || got.State(tc.server) != tc.state {
+				t.Errorf("create: %+v, made %v, %v", got, made, err)
+			}
+			if n := len(mustState(t, s).Records); n != before {
+				t.Errorf("%d new records", n-before)
+			}
+			if name != "damaged" && tc.server == testServerID {
+				// A close record that is in the log all the same has no effect.
+				mustAppend(t, s, Draft{Kind: KindLinkClose, Link: l.ID, From: tc.by})
+				if got := linkNow(t, s, l.ID); got.State(tc.server) != tc.state {
+					t.Errorf("a forged close: %+v", got)
+				}
+			}
+			if got, err := s.CloseLink(l.ID, tc.server, user); err != nil || !got.Closed || !linkNow(t, s, l.ID).Closed {
+				t.Errorf("close by the user: %+v, %v", got, err)
+			}
+		})
+	}
+
+	s := newStore(t)
+	l := mustLink(t, s)
+	pausedBy(designer)(t, s, l)
+	if got, err := s.CloseLink(l.ID, testServerID, designer); err != nil || !got.Closed || !linkNow(t, s, l.ID).Closed {
+		t.Errorf("close after its own pause: %+v, %v", got, err)
+	}
+}
+
+func pausedBy(parties ...Party) func(*testing.T, *Store, Link) {
+	return func(t *testing.T, s *Store, l Link) {
+		t.Helper()
+		for _, by := range parties {
+			if _, err := s.PauseLink(l.ID, by); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func damagedPause(t *testing.T, s *Store, l Link) {
+	t.Helper()
+	pausedBy(user)(t, s, l)
+	corrupt(t, s, mustState(t, s).Records[1].ID)
+}
+
+// A second link between the same sessions would be a way around a hold too.
+func TestNoSecondLinkBesideAHeldOne(t *testing.T) {
+	named := func(p Party, name string) Party { p.Name = name; return p }
+	first := LinkEnds{Server: testServerID, Designer: named(designer, "a"), Implementer: named(implementer, "b")}
+	again := func(p Party) Party { p.ID = NewID(); return p }
+	as := func(p Party, r Role) Party { p.Role = r; return p }
+	for name, e := range map[string]LinkEnds{
+		"swapped roles":     {Designer: as(first.Implementer, RoleDesigner), Implementer: as(first.Designer, RoleImplementer)},
+		"new implementer":   {Designer: first.Designer, Implementer: again(first.Implementer)},
+		"renamed, new peer": {Designer: named(first.Designer, "c"), Implementer: again(first.Implementer)},
+		"both new":          {Designer: again(first.Designer), Implementer: again(first.Implementer)},
+	} {
+		e.Server = testServerID
+		s := newStore(t)
+		l, _, err := s.CreateLink(user, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pausedBy(user)(t, s, l)
+		for _, by := range []Party{e.Designer, e.Implementer} {
+			if _, _, err := s.CreateLink(by, e); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s by the %s: %v", name, by.Role, err)
+			}
+		}
+		if _, made, err := s.CreateLink(user, e); err != nil || !made {
+			t.Errorf("%s by the user: made %v, %v", name, made, err)
+		}
+	}
+	// Another session is not held.
+	s := newStore(t)
+	l, _, _ := s.CreateLink(user, first)
+	pausedBy(user)(t, s, l)
+	other := first
+	other.Implementer = named(again(first.Implementer), "other")
+	if _, made, err := s.CreateLink(first.Designer, other); err != nil || !made {
+		t.Errorf("link to another session: made %v, %v", made, err)
+	}
+}
+
+// Damage that is found later must not open a link that was closed.
+func TestDamageDoesNotOpenAClosedLink(t *testing.T) {
+	type step = func(*testing.T, *Store, Link) string // returns the record to damage
+	note := func(t *testing.T, s *Store, l Link) string {
+		return mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, From: designer, To: implementer, Body: "x"}).ID
+	}
+	resumed := func(t *testing.T, s *Store, l Link) string {
+		pausedBy(user)(t, s, l)
+		if _, err := s.ResumeLink(l.ID, user); err != nil {
+			t.Fatal(err)
+		}
+		records := mustState(t, s).Records
+		return records[len(records)-1].ID
+	}
+	for name, before := range map[string]step{
+		"message":      note,
+		"resume":       resumed,
+		"both resumed": func(t *testing.T, s *Store, l Link) string { pausedBy(implementer)(t, s, l); return resumed(t, s, l) },
+		"resume before a confirmation": func(t *testing.T, s *Store, l Link) string {
+			id := resumed(t, s, l)
+			corrupt(t, s, note(t, s, l))
+			if _, err := s.ConfirmLink(l.ID, user, testEnds()); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			first := mustLink(t, s)
+			bad := before(t, s, first)
+			if _, err := s.CloseLink(first.ID, testServerID, designer); err != nil {
+				t.Fatal(err)
+			}
+			second := mustLink(t, s)
+			corrupt(t, s, bad)
+			if got := linkNow(t, s, first.ID); got.State(testServerID) != LinkClosed {
+				t.Errorf("the closed link is %s", got.State(testServerID))
+			}
+			if got, made, err := s.CreateLink(designer, testEnds()); err != nil || made || got.ID != second.ID {
+				t.Errorf("create returned %s, made %v, %v; want %s", got.ID, made, err, second.ID)
+			}
+			if _, err := s.ConfirmLink(first.ID, user, testEnds()); !errors.Is(err, ErrConflict) {
+				t.Errorf("confirm of the closed link: %v", err)
+			}
+		})
+	}
+}
+
+// Confirming the first of two links must see the second one.
+func TestConfirmSeesEveryOtherLink(t *testing.T) {
+	s := newStore(t)
+	first, second := mustLink(t, s), Link{}
+	data, err := encode(testEnds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No command makes a second one, but the fold accepts it.
+	second.ID = mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: data}).ID
+	for _, l := range []Link{first, second} {
+		corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, From: designer, To: implementer, Body: "x"}).ID)
+	}
+	for _, l := range []Link{first, second} {
+		if _, err := s.ConfirmLink(l.ID, user, testEnds()); !errors.Is(err, ErrConflict) {
+			t.Errorf("confirmed beside another open link: %v", err)
+		}
+	}
+	if _, err := s.CloseLink(second.ID, testServerID, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConfirmLink(first.ID, user, testEnds()); err != nil || got.State(testServerID) != LinkActive {
+		t.Errorf("confirm of the only one: %+v, %v", got, err)
 	}
 }

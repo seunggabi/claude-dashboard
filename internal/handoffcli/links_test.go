@@ -420,6 +420,34 @@ func TestPauseAndResume(t *testing.T) {
 	}
 }
 
+// Closing and linking again must not end the user's pause.
+func TestSessionCannotCloseAPausedLink(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	must[linkReply](t, "link", "pause", l.ID)
+	must[any](t, "disable")
+	must[any](t, "enable")
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() {
+			refuse(t, 4, "only the user can close it now", "link", "close", l.ID)
+			got := must[linkReply](t, "link", "create", "design", "impl")
+			if got.Created || got.Link.ID != l.ID || got.Link.State != handoff.LinkPaused {
+				t.Errorf("as %s: %+v", session, got)
+			}
+		})
+	}
+	// Nor must ending a session and starting it again, which gets no ID.
+	s.tmux("kill-session", "-t", "=impl")
+	s.session("impl", "claude", repo)
+	s.as("impl", func() { refuse(t, 4, "paused by the user", "link", "create", "design", "impl") })
+	if id := s.instanceOption("impl"); id != "" {
+		t.Errorf("a refused link gave the ID %q", id)
+	}
+	if got := must[linkReply](t, "link", "close", l.ID).Link; got.State != handoff.LinkClosed {
+		t.Errorf("closed by the user = %+v", got)
+	}
+}
+
 func TestSeveralImplementers(t *testing.T) {
 	s, repo := newProject(t)
 	s.session("impl2", "claude", repo)

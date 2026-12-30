@@ -163,7 +163,11 @@ func runLinkCreate(in invocation) (result, error) {
 		if err != nil {
 			return result{}, err
 		}
-		if err := st.CheckNewLink(handoff.RoleImplementer, now.server, designer.Name, implementer.Name); err != nil {
+		if err := st.CheckNewLink(handoff.Party{ID: who.caller.Instance}, handoff.LinkEnds{
+			Server:      now.server,
+			Designer:    handoff.Party{ID: designer.instance, Name: designer.Name},
+			Implementer: handoff.Party{ID: implementer.instance, Name: implementer.Name},
+		}); err != nil {
 			return result{}, err
 		}
 	}
@@ -297,11 +301,17 @@ func changed(in invocation, l handoff.Link, now scene, who actor) (result, error
 	return oneLink(describe(l, st, now, who.caller.Instance)), nil
 }
 
-func runLinkPause(in invocation) (result, error)  { return change(in, in.store.PauseLink) }
-func runLinkResume(in invocation) (result, error) { return change(in, in.store.ResumeLink) }
-func runLinkClose(in invocation) (result, error)  { return change(in, in.store.CloseLink) }
+func runLinkPause(in invocation) (result, error) {
+	return change(in, func(id, _ string, by handoff.Party) (handoff.Link, error) { return in.store.PauseLink(id, by) })
+}
 
-func change(in invocation, apply func(id string, by handoff.Party) (handoff.Link, error)) (result, error) {
+func runLinkResume(in invocation) (result, error) {
+	return change(in, func(id, _ string, by handoff.Party) (handoff.Link, error) { return in.store.ResumeLink(id, by) })
+}
+
+func runLinkClose(in invocation) (result, error) { return change(in, in.store.CloseLink) }
+
+func change(in invocation, apply func(id, server string, by handoff.Party) (handoff.Link, error)) (result, error) {
 	who, now, l, err := oneLinkArg(in)
 	if err != nil {
 		return result{}, err
@@ -310,7 +320,7 @@ func change(in invocation, apply func(id string, by handoff.Party) (handoff.Link
 	if err != nil {
 		return result{}, err
 	}
-	if l, err = apply(l.ID, by); err != nil {
+	if l, err = apply(l.ID, now.server, by); err != nil {
 		return result{}, err
 	}
 	return changed(in, l, now, who)
