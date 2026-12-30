@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -17,6 +18,11 @@ func sentDesign(t *testing.T) (*Store, Link, DesignInput, Task) {
 		t.Fatal(err)
 	}
 	return s, l, in, task
+}
+
+// accept starts a task in the checkout dir.
+func accept(s *Store, task, server string, by Party, dir string) (Task, error) {
+	return s.AcceptTask(context.Background(), AcceptInput{Task: task, Server: server, By: by, Dir: dir})
 }
 
 func TestWaiting(t *testing.T) {
@@ -72,14 +78,14 @@ func TestWaitingLeavesDamagedTasksOut(t *testing.T) {
 }
 
 func TestAcceptedOnce(t *testing.T) {
-	s, l, _, task := sentDesign(t)
+	s, l, in, task := sentDesign(t)
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = s.AcceptTask(task.ID, l.Server, l.Implementer)
+			_, errs[i] = accept(s, task.ID, l.Server, l.Implementer, in.Dir)
 		}()
 	}
 	wg.Wait()
@@ -98,7 +104,7 @@ func TestAcceptedOnce(t *testing.T) {
 }
 
 func TestAcceptAgainstCancel(t *testing.T) {
-	s, l, _, v := approvedDesign(t)
+	s, l, in, v := approvedDesign(t)
 	results := map[TaskState]int{}
 	for range 12 {
 		task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
@@ -108,7 +114,7 @@ func TestAcceptAgainstCancel(t *testing.T) {
 		var wg sync.WaitGroup
 		var accepted, cancelled error
 		wg.Add(2)
-		go func() { defer wg.Done(); _, accepted = s.AcceptTask(task.ID, l.Server, l.Implementer) }()
+		go func() { defer wg.Done(); _, accepted = accept(s, task.ID, l.Server, l.Implementer, in.Dir) }()
 		go func() { defer wg.Done(); _, cancelled = s.CancelSent(task.ID, l.Server, l.Designer) }()
 		wg.Wait()
 		got, _ := mustState(t, s).Task(task.ID)
@@ -132,10 +138,10 @@ func TestAcceptAgainstCancel(t *testing.T) {
 }
 
 func TestWhoMayAccept(t *testing.T) {
-	s, l, _, task := sentDesign(t)
+	s, l, in, task := sentDesign(t)
 	refused := func(name string, want error, id, server string, by Party) {
 		t.Helper()
-		if _, err := s.AcceptTask(id, server, by); !errors.Is(err, want) {
+		if _, err := accept(s, id, server, by, in.Dir); !errors.Is(err, want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -160,7 +166,7 @@ func TestWhoMayAccept(t *testing.T) {
 		t.Fatalf("a refused request changed the task: %+v", got)
 	}
 
-	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); err != nil {
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil {
 		t.Fatal(err)
 	}
 	// The table allows blocked -> accepted, but that is no new start.
@@ -171,29 +177,29 @@ func TestWhoMayAccept(t *testing.T) {
 	step(StateBlocked)
 	refused("blocked", ErrConflict, task.ID, l.Server, l.Implementer)
 	step(StateInterrupted)
-	if got, err := s.AcceptTask(task.ID, l.Server, l.Implementer); err != nil || got.State != StateAccepted {
+	if got, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil || got.State != StateAccepted {
 		t.Errorf("after an interruption: %+v, %v", got, err)
 	}
 }
 
 func TestAcceptNeedsAUsableDesign(t *testing.T) {
-	s, l, _, task := sentDesign(t)
+	s, l, in, task := sentDesign(t)
 	version, err := mustState(t, s).TaskVersion(task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	corrupt(t, s, version)
-	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrDamaged) {
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrDamaged) {
 		t.Errorf("got %v", err)
 	}
 	corrupt(t, s, task.ID)
-	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrDamaged) {
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrDamaged) {
 		t.Errorf("got %v", err)
 	}
 }
 
 func TestRejectTask(t *testing.T) {
-	s, l, _, task := sentDesign(t)
+	s, l, in, task := sentDesign(t)
 	const reason = "이미 있음 \x1b[1m\n"
 	for name, tc := range map[string]struct {
 		by     Party
@@ -223,7 +229,7 @@ func TestRejectTask(t *testing.T) {
 	if _, err := s.RejectTask(task.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {
 		t.Errorf("rejected twice: %v", err)
 	}
-	if _, err := s.AcceptTask(task.ID, l.Server, l.Implementer); !errors.Is(err, ErrConflict) {
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrConflict) {
 		t.Errorf("accepted after a rejection: %v", err)
 	}
 
@@ -235,7 +241,7 @@ func TestRejectTask(t *testing.T) {
 	if err != nil || !made || mustState(t, s).Rejection(next.ID) != "" {
 		t.Fatalf("sent again: %+v, %v, %v", next, made, err)
 	}
-	if _, err := s.AcceptTask(next.ID, l.Server, l.Implementer); err != nil {
+	if _, err := accept(s, next.ID, l.Server, l.Implementer, in.Dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.RejectTask(next.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {

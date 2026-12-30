@@ -465,5 +465,5 @@ func runTaskCancel(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	return answered(in, t, func(w io.Writer) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) })
+	return answered(in, t, func(w io.Writer, _ *handoff.State) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) })
 }

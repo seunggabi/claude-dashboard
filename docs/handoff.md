@@ -292,6 +292,15 @@ task, whose ID both sides use.
   under the lock: of several processes, also of one session, one starts and the
   others get a conflict. A task that is accepted already is never reported as a
   success. The approved version must still be readable.
+- **Commit of the start:** the commit of the checkout in which the command is run
+  must be the Git base of the version that was sent. The branch does not matter.
+  Otherwise the start is refused and nothing is stored; the message shows both
+  commits, how many commits lie between them and which files of the design differ.
+  The implementer asks the user and then names the commit it was shown with
+  `--head`. If the checkout has moved on since, that is a conflict. The record says
+  that the start on another commit was confirmed; like `--told-by-user` this does not
+  prove who did it. A version without a Git base is not compared. Starting
+  again after an interruption is compared in the same way.
 - **Declining:** while a task is `sent`, the implementer can reject it with a record
   of kind `task.reject`. The reason is needed; it is the body and goes to the
   designer. The task is then over and not among the open tasks of its link.
@@ -367,7 +376,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   |---|---|---|---|
   | `task wait [--timeout <time>]` | no | of an open link | no |
   | `task show <task>` | yes | yes | yes |
-  | `task accept <task>` | no | of the task | no |
+  | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90

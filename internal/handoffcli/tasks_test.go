@@ -288,6 +288,40 @@ func TestAcceptATask(t *testing.T) {
 	s.as("impl", func() { refuse(t, 4, "", "task", "accept", next.ID) })
 }
 
+type acceptReply struct {
+	Task  sentInfo      `json:"task"`
+	Start handoff.Start `json:"start"`
+}
+
+func TestAcceptOnAnotherCommit(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.newTask(designText)
+	gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "later")
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(string(out))
+	size := logSize(t)
+	s.as("impl", func() {
+		refuse(t, 4, "confirm this commit: "+head, "task", "accept", task.ID)
+		refuse(t, 6, head, "task", "accept", task.ID, "--head", strings.Repeat("a", 40))
+		for _, args := range [][]string{{"--head"}, {"--head", ""}, {"--x"}} {
+			refuse(t, 2, "", append([]string{"task", "accept", task.ID}, args...)...)
+		}
+		if n := logSize(t); n != size {
+			t.Errorf("a refused start wrote %d records", n-size)
+		}
+		if got := must[acceptReply](t, "task", "accept", task.ID, "--head", head); !got.Start.OtherBase || got.Start.Git.Commit != head || got.Start.Checkout != repo {
+			t.Errorf("got %+v", got)
+		}
+	})
+	if text := plain(t, "task", "show", task.ID); !strings.Contains(text, "on "+head) || !strings.Contains(text, "was confirmed") {
+		t.Errorf("got %s", text)
+	}
+}
+
 func reject(t *testing.T, reason, task string) (int, reply) {
 	t.Helper()
 	var out, errOut bytes.Buffer

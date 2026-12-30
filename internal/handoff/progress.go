@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -48,20 +49,45 @@ func (t Task) handedOver() bool {
 	return false
 }
 
-// AcceptTask starts the work on a task that waits for the implementer by. When
+// AcceptInput is a request to start the work on a task.
+type AcceptInput struct {
+	Task   string
+	Server string // the running tmux server, as for CheckLink
+	By     Party
+	Dir    string // a directory in the checkout that the work is done in
+	// Head confirms a start on this commit although the design was written on
+	// another one. It has to be the commit that the checkout is on.
+	Head string
+}
+
+// AcceptTask starts the work on a task that waits for the implementer. When
 // several processes try, also of the same session, one succeeds and the others
 // get ErrConflict: an accepted task is not returned as a success, since the
 // caller would then start the work a second time.
-func (s *Store) AcceptTask(task, server string, by Party) (Task, error) {
-	return s.answerTask(Draft{Kind: KindTaskAccept, Task: task, State: StateAccepted, From: by}, server, func(st *State, t Task) error {
+//
+// Git is asked before the lock is taken, and only for a task that can be accepted.
+func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
+	var v DesignVersion
+	check := func(st *State, t Task) error {
 		if t.State != StateSent && t.State != StateInterrupted {
-			return fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, task, t.State)
+			return fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, in.Task, t.State)
 		}
-		version, err := st.TaskVersion(task)
+		version, err := st.TaskVersion(in.Task)
 		if err == nil {
-			_, err = st.ApprovedDesign(version)
+			v, err = st.ApprovedDesign(version)
 		}
 		return err
+	}
+	return s.answerTask(Draft{Kind: KindTaskAccept, Task: in.Task, State: StateAccepted, From: in.By}, in.Server, check, func() ([]byte, error) {
+		top, inGit, err := s.checkout(in.Dir)
+		if err != nil {
+			return nil, err
+		}
+		start, err := readStart(ctx, in.Task, top, inGit, v, in.Head)
+		if err != nil {
+			return nil, err
+		}
+		return encode(start)
 	})
 }
 
@@ -71,7 +97,7 @@ func (s *Store) RejectTask(task, server string, by Party, reason string) (Task, 
 	if strings.TrimSpace(reason) == "" {
 		return Task{}, fmt.Errorf("%w: task %s: a rejection needs a reason", ErrInvalid, task)
 	}
-	return s.answerTask(Draft{Kind: KindTaskReject, Task: task, State: StateRejected, From: by, Body: reason}, server, nil)
+	return s.answerTask(Draft{Kind: KindTaskReject, Task: task, State: StateRejected, From: by, Body: reason}, server, nil, nil)
 }
 
 // Rejection returns the reason why the task was rejected, "" if it was not.
@@ -87,8 +113,10 @@ func (s *State) Rejection(task string) string {
 }
 
 // answerTask adds what the implementer d.From sends to the designer of d.Task.
-// check sees the task under the lock, after the rules for tasks and links.
-func (s *Store) answerTask(d Draft, server string, check func(*State, Task) error) (Task, error) {
+// check sees the task after the rules for tasks and links: once to refuse early,
+// and again under the lock, which decides. In between, data makes the data of the
+// record. Both may be nil.
+func (s *Store) answerTask(d Draft, server string, check func(*State, Task) error, data func() ([]byte, error)) (Task, error) {
 	st, err := s.State()
 	if err != nil {
 		return Task{}, err
@@ -101,15 +129,25 @@ func (s *Store) answerTask(d Draft, server string, check func(*State, Task) erro
 		return Task{}, fmt.Errorf("%w: only its implementer can answer task %s", ErrRefused, d.Task)
 	}
 	d.Link, d.To, d.ReplyTo = t.Link, t.Designer, t.ID
-	if _, err = s.Append(d, func(st *State) error {
-		t, _ := st.Task(d.Task)
-		if check != nil {
-			if err := check(st, t); err != nil {
-				return err
-			}
+	allowed := func(st *State) error {
+		if err := CheckLink(d.Link, server, d.From, d.To)(st); err != nil || check == nil {
+			return err
 		}
-		return CheckLink(d.Link, server, d.From, d.To)(st)
-	}); err != nil {
+		t, _ := st.Task(d.Task)
+		return check(st, t)
+	}
+	if data != nil {
+		if err := st.admit(d); err != nil {
+			return Task{}, err
+		}
+		if err := allowed(st); err != nil {
+			return Task{}, err
+		}
+		if d.Data, err = data(); err != nil {
+			return Task{}, err
+		}
+	}
+	if _, err = s.Append(d, allowed); err != nil {
 		return Task{}, err
 	}
 	if st, err = s.State(); err != nil {

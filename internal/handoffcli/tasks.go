@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -259,13 +260,17 @@ func runTaskShow(in invocation) (result, error) {
 	if err != nil {
 		return result{}, fmt.Errorf("task %s: %w", id, err)
 	}
+	data := map[string]any{
+		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events},
+		"version":         p.Version,
+		"newest":          p.Newest,
+		"condition_count": len(p.Version.Conditions),
+	}
+	if start, ok := st.TaskStart(id); ok {
+		data["start"] = start
+	}
 	return result{
-		data: map[string]any{
-			"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events},
-			"version":         p.Version,
-			"newest":          p.Newest,
-			"condition_count": len(p.Version.Conditions),
-		},
+		data: data,
 		text: func(w io.Writer) {
 			fmt.Fprintf(w, "Task %s is %s, from %s to %s over link %s\n", t.ID, t.State, cell(t.Designer.Name), cell(t.Assignee.Name), t.Link)
 			if t.Damaged {
@@ -274,6 +279,7 @@ func runTaskShow(in invocation) (result, error) {
 			if why := st.Rejection(id); why != "" {
 				fmt.Fprintf(w, "Reason:\n%s\n\n", strings.TrimSuffix(Visible(why), "\n"))
 			}
+			writeStart(w, st, id)
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
@@ -312,21 +318,49 @@ func answering(in invocation, id string) (by handoff.Party, now scene, err error
 }
 
 func runTaskAccept(in invocation) (result, error) {
-	id, err := oneTask(in.args)
+	args, head, set, err := valueOption(in.args, "--head")
 	if err != nil {
 		return result{}, err
+	}
+	id, err := oneTask(args)
+	if err != nil {
+		return result{}, err
+	}
+	if set && head == "" {
+		return result{}, Invalid("--head needs a commit")
 	}
 	by, now, err := answering(in, id)
 	if err != nil {
 		return result{}, err
 	}
-	t, err := in.store.AcceptTask(id, now.server, by)
+	dir, err := os.Getwd()
 	if err != nil {
 		return result{}, err
 	}
-	return answered(in, t, func(w io.Writer) {
+	t, err := in.store.AcceptTask(in.ctx, handoff.AcceptInput{Task: id, Server: now.server, By: by, Dir: dir, Head: head})
+	if err != nil {
+		return result{}, err
+	}
+	return answered(in, t, func(w io.Writer, st *handoff.State) {
 		fmt.Fprintf(w, "Task %s is accepted: this session does it.\n", t.ID)
+		writeStart(w, st, t.ID)
 	})
+}
+
+// writeStart shows how the work on a task was started, if it was.
+func writeStart(w io.Writer, st *handoff.State, task string) {
+	start, ok := st.TaskStart(task)
+	if !ok {
+		return
+	}
+	fmt.Fprintf(w, "Started in %s", cell(start.Checkout))
+	if start.Git != nil {
+		fmt.Fprintf(w, ", on %s", cell(gitBase(*start.Git)))
+	}
+	fmt.Fprintln(w)
+	if start.OtherBase {
+		fmt.Fprintln(w, "That is not the commit the design was written on; the start here was confirmed.")
+	}
 }
 
 func runTaskReject(in invocation) (result, error) {
@@ -350,13 +384,13 @@ func runTaskReject(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	return answered(in, t, func(w io.Writer) {
+	return answered(in, t, func(w io.Writer, _ *handoff.State) {
 		fmt.Fprintf(w, "Task %s is rejected. The reason was sent to %s.\n", t.ID, cell(now.name(t.Designer)))
 	})
 }
 
 // answered is the result of a command that changed a task.
-func answered(in invocation, t handoff.Task, text func(io.Writer)) (result, error) {
+func answered(in invocation, t handoff.Task, text func(io.Writer, *handoff.State)) (result, error) {
 	st, err := in.store.State()
 	if err != nil {
 		return result{}, err
@@ -365,5 +399,9 @@ func answered(in invocation, t handoff.Task, text func(io.Writer)) (result, erro
 	if err != nil {
 		return result{}, err
 	}
-	return result{data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}}, text: text}, nil
+	data := map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}}
+	if start, ok := st.TaskStart(t.ID); ok {
+		data["start"] = start
+	}
+	return result{data: data, text: func(w io.Writer) { text(w, st) }}, nil
 }
