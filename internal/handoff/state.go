@@ -65,7 +65,9 @@ var transitions = map[TaskState]map[TaskState][]Role{
 		StateCancelled: {RoleDesigner, RoleUser},
 	},
 	StateCancelRequested: {
-		StateCancelled: {RoleImplementer},
+		// By the user when the implementer is gone. What is left of the work is
+		// then not known: only a record from the implementer reports it.
+		StateCancelled: {RoleImplementer, RoleUser},
 	},
 	StateRejected:  {},
 	StateCancelled: {},
@@ -221,6 +223,18 @@ func (s *State) Tasks() []Task {
 // Read reports whether the receiver has marked the record as read.
 func (s *State) Read(id string) bool { return s.read[id] }
 
+// Unread returns the records sent to this session that it has not marked as
+// read, in sequence order.
+func (s *State) Unread(instance string) []Record {
+	var out []Record
+	for _, r := range s.Records {
+		if instance != "" && r.To.ID == instance && !s.read[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // Thread returns the record and every reply below it, in sequence order,
 // without read marks.
 func (s *State) Thread(id string) ([]Record, error) {
@@ -263,11 +277,13 @@ func (s *State) admit(d Draft) error {
 		if err != nil {
 			return err
 		}
-		link := target.Link
-		if t := s.tasks[target.Task]; t != nil && d.Kind != KindRead {
-			link = t.Link // an open question moves with its task
-		}
-		if link != d.Link {
+		if target.Task != "" && d.Kind != KindRead {
+			// Task.admit below checks the sender, and the link: an open
+			// question moves with its task.
+			if d.Task != target.Task {
+				return fmt.Errorf("%w: record %s belongs to task %s", ErrRefused, d.ReplyTo, target.Task)
+			}
+		} else if target.Link != d.Link {
 			return fmt.Errorf("%w: record %s belongs to another link", ErrRefused, d.ReplyTo)
 		}
 		if d.Kind == KindRead && (target.To.ID == "" || target.To.ID != d.From.ID) {
@@ -298,7 +314,7 @@ func (s *State) admit(d Draft) error {
 // admit applies the rules for who may add what to a task that exists.
 //
 // Every record comes over the task's link, from its designer, its assignee or
-// the user. The user only changes the state where the table says so, and writes
+// the user, who has no session ID. The user only changes the state where the table says so, and writes
 // assignments. An assignment is the one record that names another link: from
 // then on the old link, and the party that was replaced, are refused. A new
 // implementer can only be assigned while the task is interrupted, and then
@@ -308,6 +324,9 @@ func (t *Task) admit(d Draft) error {
 	refused := func(why string) error { return fmt.Errorf("%w: task %s: %s", ErrRefused, t.ID, why) }
 	conflict := func(what string) error {
 		return fmt.Errorf("%w: task %s is %s and cannot %s", ErrConflict, t.ID, t.State, what)
+	}
+	if d.From.Role == RoleUser && d.From.ID != "" {
+		return refused("a session cannot act as the user")
 	}
 	if d.Kind == KindAssign {
 		switch {

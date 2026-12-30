@@ -39,8 +39,23 @@ part of the code follows. It is off by default; see "Opt-in".
   link, `--separate-git-dir`, a moved worktree before `git worktree repair`) the
   top directory of the checkout is its own project. A `commondir` file in a plain
   `.git` directory is ignored. Git itself is not run for this.
+- **Two mailboxes in one repository:** with `--separate-git-dir`, a symbolic link
+  as `.git`, or a bare repository in `.bare` with a `.git` file next to it, the git
+  directory does not name its checkout. The top directory then has its own
+  mailbox, and the linked worktrees share the one of the git directory. Sessions
+  that work together must both be in linked worktrees or both in the top
+  directory. `handoff enable` prints the project path to make this visible.
 - Link and task in a file name may be empty. They are there so that a file with
   unreadable content still tells which task it belongs to.
+- This form of the file names is the same in every version, so that an older
+  program always sees which sequences are used. Names that start with a dot are
+  ignored. Any other name is a leftover of an editor or a sync tool: it is reported
+  and changes nothing else. A file with a name of this form but an unknown version
+  or above the size limit may come from a later version: it is reported, and the
+  project accepts no writes.
+- Only a missing root or project directory means "never enabled". A missing
+  `log/` in a project with a `project.json` is an error, also for `enable`: a new
+  log would use sequences again. A missing `tmp/` is created by the next writer.
 - Modes that let other users in are tightened on the next use; when that fails,
   the mailbox is refused.
 - The log is the only source of truth. Links, designs, tasks, questions, read
@@ -162,11 +177,11 @@ task, whose ID both sides use.
 | `submitted` | `changes_requested` D, `done` D, `cancel_requested` D U |
 | `changes_requested` | `accepted` I, `submitted` I, `interrupted` D I U, `cancel_requested` D U |
 | `interrupted` | `accepted` I, `cancelled` D U |
-| `cancel_requested` | `cancelled` I (confirms, with what is left) |
+| `cancel_requested` | `cancelled` I (confirms, with what is left) U (the implementer is gone) |
 | `rejected`, `cancelled`, `done` | none |
 
 D is the task's designer, I its current assignee, U the user acting from outside
-a session. One table in code holds this, checked under the lock.
+a session, so without an instance ID. One table in code holds this, checked under the lock.
 
 - A task is started by a designer session for an implementer session, over a link.
 - Every record of a task, with or without a state, must come over the task's
@@ -180,8 +195,13 @@ a session. One table in code holds this, checked under the lock.
     then accepts it. An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
-- A reply must stay on the link of the record it answers. For a record of a task
-  that is the task's current link.
+- **Cancel without the implementer:** when the implementer is gone, the user may
+  close a requested cancel. The record then comes from the user, which says that
+  there is no report from the implementer: what is left is shown as not known.
+  There is no way back to `accepted`.
+- A reply must stay on the link of the record it answers. A reply to a record of a
+  task must name the same task, so the rules above apply to it. Only read marks
+  name no task.
 
 ## Commands
 

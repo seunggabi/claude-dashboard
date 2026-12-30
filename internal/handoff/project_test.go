@@ -213,11 +213,39 @@ func TestUnconfirmedGitDirIsNotJoined(t *testing.T) {
 	}
 }
 
-func TestSeparateGitDirStandsForItself(t *testing.T) {
+// Layouts in which the git directory does not name its checkout: the top
+// directory stands for itself, while linked worktrees share the git directory.
+// ProjectPath tells which one a mailbox belongs to, also before Enable.
+func TestLayoutsWithTwoMailboxes(t *testing.T) {
 	base := t.TempDir()
-	dir := mkdir(t, base, "app")
-	git(t, dir, "init", "-q", "--separate-git-dir", filepath.Join(base, "elsewhere"))
-	if got, _ := realPath(dir); mailboxPath(t, dir) != got {
-		t.Errorf("project %s, want %s", mailboxPath(t, dir), got)
+	at := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
+	source := repo(t, base, "source")
+
+	git(t, mkdir(t, base, "separate"), "init", "-q", "--separate-git-dir", at("separate.git"))
+	git(t, at("separate"), "commit", "-q", "--allow-empty", "-m", "x")
+	git(t, base, "clone", "-q", "--bare", source, filepath.Join(mkdir(t, base, "bare"), ".bare"))
+	write(t, "gitdir: ./.bare\n", base, "bare", ".git")
+	repo(t, base, "link")
+	if err := os.Rename(at("link", ".git"), at("link.git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(at("link.git"), at("link", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	for top, gitDir := range map[string]string{
+		at("separate"): at("separate.git"),
+		at("bare"):     at("bare", ".bare"),
+		at("link"):     at("link.git"),
+	} {
+		git(t, top, "worktree", "add", "-q", top+"-wt", "-b", "w")
+		for dir, want := range map[string]string{top: top, top + "-wt": gitDir} {
+			want, err := realPath(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := openAt(t, t.TempDir(), dir).ProjectPath(); got != want {
+				t.Errorf("%s: project path %s, want %s", dir, got, want)
+			}
+		}
 	}
 }

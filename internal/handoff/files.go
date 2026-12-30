@@ -59,27 +59,25 @@ func checkDir(path string) error {
 	return f.Close()
 }
 
-// makeDir creates path if needed and makes the new entry durable.
-func makeDir(path string) error {
-	err := os.Mkdir(path, dirMode)
-	if err == nil {
-		err = syncDir(filepath.Dir(path))
-	} else if errors.Is(err, fs.ErrExist) {
-		err = nil
-	}
-	if err != nil {
+// makeDir creates path if needed and makes its entry durable. An entry that
+// exists is synced as well: an earlier call may have failed on that.
+func (s *Store) makeDir(path string) error {
+	if err := os.Mkdir(path, dirMode); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return checkDir(path)
+	if err := checkDir(path); err != nil {
+		return err
+	}
+	return s.syncDir(filepath.Dir(path))
 }
 
-func syncDir(path string) error {
+func (s *Store) syncDir(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
+	return s.sync(f)
 }
 
 // readPrivate reads a whole file below the root.
@@ -115,7 +113,7 @@ func (s *Store) writeFile(path string, data []byte) error {
 	}
 	err = s.write(f, data)
 	if err == nil {
-		err = f.Sync()
+		err = s.sync(f)
 	}
 	if e := f.Close(); err == nil {
 		err = e
@@ -127,7 +125,7 @@ func (s *Store) writeFile(path string, data []byte) error {
 		os.Remove(tmp) // if this fails too, the next writer removes it
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return s.syncDir(filepath.Dir(path))
 }
 
 // cleanTmp removes what a killed writer left behind. The caller holds the lock,
