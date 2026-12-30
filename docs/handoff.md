@@ -400,6 +400,7 @@ default. Only the user can turn handoff on or off.
 ## Packages
 
 - `internal/handoff`: storage, records, state, git snapshots. No tmux, no UI.
+- `internal/gitfilter`: keeps git from running the filters of a repository.
 - `internal/session`, `internal/tmux`: instance, server and caller lookup.
 - `internal/handoffcli`: command parsing, output, exit codes.
 - `internal/ui`, `internal/app`: display only.

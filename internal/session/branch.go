@@ -2,14 +2,16 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/seunggabi/claude-dashboard/internal/gitfilter"
 )
 
 // gitBranch returns the branch checked out in the repository that contains
@@ -72,34 +74,23 @@ func GitChanges(dir string) (string, error) {
 	defer cancel()
 	base := []string{"-C", dir, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false"}
 
-	// status and diff run the filter drivers git config names (git-lfs is
-	// one). Each is given empty commands here, so none starts.
-	keys, truncated, err := gitOutput(ctx, nil, append(base, "config", "--includes", "--name-only", "-z", "--get-regexp", `^filter\.`)...)
-	// Exit status 1 means no filter at all. After any other failure, or with
-	// a list that is not complete, nothing is run.
-	if exit, ok := err.(*exec.ExitError); truncated || (err != nil && (!ok || exit.ExitCode() != 1)) {
-		return "", fmt.Errorf("git config: could not list the filter drivers (%v)", err)
-	}
-	drivers := filterDrivers(keys)
-	if len(drivers) > 0 {
-		// GIT_CONFIG_COUNT below is ignored by git before 2.31.
-		version, _, _ := gitOutput(ctx, nil, "version")
-		if !gitAtLeast(version, 2, 31) {
-			return "", fmt.Errorf("not shown: this needs git 2.31 or newer to keep git filters from running (found %q)", strings.TrimSpace(version))
+	// status and diff run the filter drivers git config names (git-lfs is one).
+	off, drivers, err := gitfilter.Off(func(args ...string) (string, bool, error) {
+		out, truncated, err := gitOutput(ctx, nil, append(base, args...)...)
+		if exit, ok := err.(*exec.ExitError); ok && !truncated && exit.ExitCode() == 1 {
+			return "", false, nil
 		}
-	}
-	// Passed in the environment, which keeps a key apart from its value
-	// whatever characters the repository put in the driver's name.
-	var off []string
-	for _, d := range drivers {
-		for _, kv := range [][2]string{{"clean", ""}, {"smudge", ""}, {"process", ""}, {"required", "false"}} {
-			n := len(off) / 2
-			off = append(off,
-				fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, d, kv[0]),
-				fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, kv[1]))
+		if truncated {
+			err = errors.New("the list is too long")
 		}
+		return out, true, err
+	})
+	if errors.Is(err, gitfilter.ErrVersion) {
+		err = fmt.Errorf("not shown: %w", err)
 	}
-	off = append(off, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(off)/2))
+	if err != nil {
+		return "", err
+	}
 
 	var b strings.Builder
 	for _, args := range [][]string{
@@ -123,30 +114,8 @@ func GitChanges(dir string) (string, error) {
 	return b.String(), nil
 }
 
-// filterDrivers returns the driver names in NUL-separated filter.NAME.VAR keys.
-func filterDrivers(keys string) []string {
-	var names []string
-	for _, key := range strings.Split(keys, "\x00") {
-		name, ok := strings.CutPrefix(key, "filter.")
-		// i == 0 is the driver with an empty name, [filter ""].
-		if i := strings.LastIndex(name, "."); ok && i >= 0 && !slices.Contains(names, name[:i]) {
-			names = append(names, name[:i])
-		}
-	}
-	return names
-}
-
 // maxGitOutput caps what one git call may put in the viewer.
 const maxGitOutput = 2 << 20
-
-// gitAtLeast reports whether "git version X.Y..." is at least major.minor.
-func gitAtLeast(version string, major, minor int) bool {
-	var x, y int
-	if _, err := fmt.Sscanf(version, "git version %d.%d", &x, &y); err != nil {
-		return false
-	}
-	return x > major || (x == major && y >= minor)
-}
 
 // gitOutput runs git and returns its output, stdout and stderr together. Past
 // maxGitOutput the output is cut, git is stopped and truncated is true.

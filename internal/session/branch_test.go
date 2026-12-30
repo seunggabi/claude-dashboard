@@ -131,21 +131,6 @@ func TestGitChanges(t *testing.T) {
 	}
 }
 
-func TestFilterDrivers(t *testing.T) {
-	got := filterDrivers("filter.lfs.clean\x00filter.lfs.process\x00filter.a.b.smudge\x00filter..clean\x00filter.x\x00other.k\x00")
-	if strings.Join(got, "|") != "lfs|a.b|" {
-		t.Errorf("filterDrivers = %q, want [lfs a.b \"\"]", got)
-	}
-	for version, want := range map[string]bool{
-		"git version 2.56.1": true, "git version 2.31.0": true, "git version 3.0.0": true,
-		"git version 2.30.9": false, "git version 2.39.5 (Apple Git-154)": true, "": false, "nonsense": false,
-	} {
-		if gitAtLeast(version, 2, 31) != want {
-			t.Errorf("gitAtLeast(%q) != %v", version, want)
-		}
-	}
-}
-
 func TestGitOutput_stopsAtTheCap(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
