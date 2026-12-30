@@ -801,24 +801,28 @@ func attach(name string) error {
 	// Show the session name in its dashboard color. Session options only, so
 	// the global tmux config and other sessions are left alone.
 	left := fmt.Sprintf("#[bg=colour%s,fg=black,bold] #S #[default] ", styles.SessionColor(name))
+	// "=" forces an exact match: when the session has just ended, a bare name
+	// would reach another one that starts with it (k2 and k22). set-option
+	// takes a pane target, which needs the ":" for that.
+	exact := "=" + name
 	_ = exec.Command("tmux",
-		"set-option", "-t", name, "status-left", left, ";",
-		"set-option", "-t", name, "status-left-length", "40").Run()
+		"set-option", "-t", exact+":", "status-left", left, ";",
+		"set-option", "-t", exact+":", "status-left-length", "40").Run()
 
 	// Inside tmux (e.g. the Ctrl+B g popup) attach-session would nest, so move
 	// this client to the session instead.
 	// ponytail: switch-client picks tmux's current client; pass -c if several
 	// clients share one session and the wrong one moves.
 	if insideTmux() {
-		return exec.Command("tmux", "switch-client", "-t", name).Run()
+		return exec.Command("tmux", "switch-client", "-t", exact).Run()
 	}
 
 	// Drain stdin right before attach to consume any pending DA1 response.
 	DrainStdin()
 	// Background: detect and clean DA1 residue (?6c) from pane
-	go cleanDA1(name)
+	go cleanDA1(exact + ":")
 	// TERM=tmux-256color prevents the DA1 query.
-	cmd := exec.Command("tmux", "attach-session", "-t", name)
+	cmd := exec.Command("tmux", "attach-session", "-t", exact)
 	cmd.Env = append(os.Environ(), "TERM=tmux-256color")
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
