@@ -37,11 +37,7 @@ type SessionRef struct {
 func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	full := []string{"-u"}
-	if c.socket != "" {
-		full = append(full, "-S", c.socket)
-	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, append(full, args...)...)
+	cmd := exec.CommandContext(ctx, c.tmuxPath, append(c.serverArgs(), args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -83,35 +79,13 @@ func (c *Client) Target(ctx context.Context, name string) (string, error) {
 
 // Sessions lists the live sessions, oldest first. No server means none.
 func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
-	// A name and a path may both hold "|", so each is listed on its own,
-	// after the ID that cannot.
-	names, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_name}")
+	raws, err := c.RawSessions(ctx)
 	if err != nil {
-		if noServer(err) {
-			return nil, nil
-		}
 		return nil, err
-	}
-	paths, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_path}")
-	if err != nil {
-		// The last session may have ended between the two.
-		if noServer(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	pathOf := make(map[string]string)
-	for _, line := range strings.Split(paths, "\n") {
-		if id, path, ok := strings.Cut(line, "|"); ok {
-			pathOf[id] = path
-		}
 	}
 	var refs []SessionRef
-	for _, line := range strings.Split(names, "\n") {
-		if id, name, ok := strings.Cut(line, "|"); ok {
-			refs = append(refs, SessionRef{ID: id, Name: name, Path: pathOf[id]})
-		}
+	for _, raw := range raws {
+		refs = append(refs, SessionRef{ID: raw.ID, Name: raw.Name, Path: raw.Path})
 	}
 	slices.SortFunc(refs, func(a, b SessionRef) int { return sessionNumber(a.ID) - sessionNumber(b.ID) })
 	return refs, nil

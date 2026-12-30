@@ -52,13 +52,15 @@ func NewClient() (*Client, error) {
 	return &Client{tmuxPath: path}, nil
 }
 
-// ListSessions returns raw tmux session list with format. A server that is not
-// running has no sessions; any other failure is an error.
-func (c *Client) ListSessions(ctx context.Context, format string) (string, error) {
+// ListSessions returns raw tmux session list with format. more is added to the
+// command line, so that further commands run in the same invocation. A server
+// that is not running has no sessions; any other failure is an error.
+func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	// "-u": without a UTF-8 locale tmux prints every other character as "_".
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "-u", "list-sessions", "-F", format)
+	args := append(c.serverArgs(), append([]string{"list-sessions", "-F", format}, more...)...)
+	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		combined := strings.TrimSpace(string(out))
@@ -69,20 +71,27 @@ func (c *Client) ListSessions(ctx context.Context, format string) (string, error
 		}
 		return "", fmt.Errorf("tmux list-sessions: %w: %s", err, combined)
 	}
-	return strings.TrimSpace(string(out)), nil
+	// Only the final newline: a name or a path may end in a space.
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// serverArgs are the arguments every query starts with.
+func (c *Client) serverArgs() []string {
+	if c.socket != "" {
+		return []string{"-u", "-S", c.socket}
+	}
+	return []string{"-u"}
 }
 
 // RawSessions lists the sessions with their names and directories.
 func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
-	output, err := c.ListSessions(ctx, SessionFormat)
-	if err != nil || output == "" {
-		return nil, err
-	}
-	names, err := c.ListSessions(ctx, NameFormat)
+	// One invocation: the server runs both commands with nothing in between,
+	// so it cannot restart and give an ID to another session in the middle.
+	output, err := c.ListSessions(ctx, NameFormat, ";", "list-sessions", "-F", SessionFormat)
 	if err != nil {
 		return nil, err
 	}
-	return ParseSessions(names, output), nil
+	return ParseSessions(output), nil
 }
 
 // NewSession creates a new tmux session.
