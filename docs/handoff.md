@@ -200,6 +200,73 @@ A design has immutable versions. Approval names one version; an edited draft is
 a new, unapproved version. Sending an approved version over a link creates a
 task, whose ID both sides use.
 
+- **Text:** Markdown with five `##` sections: "Goal", "Out of scope", "Files to
+  change", "Done conditions", "Verification commands". All are needed and none may
+  be empty ("None" is an answer). Other headings are allowed. Headings in code
+  blocks and comments do not count, nor do comments count as content. Everything
+  that is missing or wrong is reported at once, by line and section, without
+  quoting the text. The text is stored byte for byte; it must be UTF-8. What it
+  says is read from it again when needed, and a digest of the conditions and paths
+  is stored: if a later program reads others from the same text, the version
+  cannot be used. It is listed with its design, keeps its number, and while it is
+  the newest one nothing can follow it and no older version can be approved. The
+  commands are shown, never run. Comments are left out wherever they stand, except
+  in code; one that is not closed is reported, like a code block. Both end with the
+  list item they are in, so the items after it are still read.
+- **Version:** a record of kind `design`, with the version before it in `reply_to`.
+  The ID of a design is that of its first version; where one version is meant, an
+  ID means exactly that version. A new version must follow the newest one,
+  otherwise it is a conflict. Its number and condition IDs are never given twice:
+  after a damaged record that may be a newer version (its name starts with a higher
+  sequence than the last readable version has, and it has no link and no task) a
+  new version is refused, with the ID or file name of that record. The text can be saved as a new design.
+- **Done conditions** are the top-level list items, at most 200, each one only
+  once. A heading or a rule such as `* * *` ends an item. They get the IDs `c1`, `c2`, ... in the data of the version, not in the
+  text. A condition with the same text as in any earlier version, white space
+  aside, keeps that ID. A reworded one gets a new ID, because the proof of the old
+  one may not hold for it.
+- **Paths** are list items, one path each, in backticks if a note follows, at most
+  500. They are relative to the top of the checkout. Refused are absolute paths,
+  `~`, `..`, backslashes, control characters, `.git`, and symbolic links that lead
+  out of the checkout, into `.git` or nowhere. A path allows itself and everything
+  below it; `*` and `?` match within one name, `**` as a whole name matches any
+  number of directories, and `.` is everything. Brackets and braces are ordinary
+  characters. In a pattern, links are tested up to the first wildcard.
+- **Git base:** the commit and branch of the author's checkout, not of the main
+  worktree. The branch is empty on a detached HEAD, the commit before the first
+  one. Outside git there is no base. A repeated request keeps its first base.
+- **Approval:** a record of kind `approval` for exactly one version, which must be
+  the newest one at that time. The user approves from outside
+  tmux, by the same rule as for links ("Who may change a link"), or the designer
+  session does when the user told it to, which is recorded. The
+  implementer never does. An approval stays valid for its version when a newer
+  draft exists, and never covers that draft.
+- **Attachments** are UTF-8 text files of the checkout, stored with the version;
+  together they have room for 240 KiB as JSON. One that does not fit is reported
+  by name with the other problems. Files that match a rule below are
+  not attached; only their paths are stored and shown. The rules are a safety net
+  and no guarantee: a password in a file with a harmless name is not found, so the
+  preview has to be read. Names count in any letter case, without a backup ending
+  (`~ .bak .old .orig .save .swp`), also with a dot in front (`.id_rsa`), and also
+  for the target of a symbolic link.
+  - Environment: `.env*`, `*.env`, `*.env.*` (also examples), `env`, `env.local`,
+    `env.*.local`, `env.dev*`, `env.prod*`, `env.stag*`, `env.test`.
+  - Keys: `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` (not `id_*.pub`),
+    `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`,
+    `*.kdbx`.
+  - Logins: `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`,
+    `.git-credentials`, `.pgpass`, `pgpass.conf`, `.my.cnf`, `.mylogin.cnf`,
+    `.htpasswd`, `.vault-token`, `.dockercfg`, `.dockerconfigjson`, `.s3cfg`,
+    `.boto`, `*.token`, `kubeconfig*`, `*.kubeconfig`, `.docker/config.json`,
+    `.config/gh/hosts.yml`.
+  - Terraform: `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.*`,
+    `.terraformrc`, `terraform.rc`.
+  - Everything below `.ssh`, `.gnupg`, `.aws`, `.kube` and `.azure`.
+  - A name with "credential" or "secret" in it and no ending or one of `.json .yml
+    .yaml .toml .ini .cfg .conf .properties .xml .csv .txt`.
+  - Content: the first line of a private key (PEM, OpenSSH, PGP, SSH2, PuTTY), or
+    `"type": "service_account"`. Files above 1 MiB are refused unread.
+
 | State | Next, and who may do it |
 |---|---|
 | `sent` | `accepted` I, `rejected` I, `cancelled` D U |
