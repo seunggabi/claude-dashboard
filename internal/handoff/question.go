@@ -100,10 +100,12 @@ func (s *State) Questions(task string) []Question {
 	return out
 }
 
-// track keeps the list of open questions. A copy of the task may share the old
+// track keeps the latest result and the list of open questions. A copy of the task may share the old
 // list, so that one is not changed.
 func (t *Task) track(r Record) {
 	switch r.Kind {
+	case KindTaskSubmit:
+		t.Result = r.ID
 	case KindTaskQuestion:
 		t.Open = append(slices.Clone(t.Open), r.ID)
 	case KindTaskAnswer:

@@ -1,8 +1,10 @@
 package handoff
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -10,19 +12,53 @@ import (
 // can accept it again, or the user assigns another one.
 const KindTaskInterrupt = "task.interrupt"
 
-// SessionServer returns the tmux server on which a session was linked, "" when no
-// readable record tells. A confirmed link no longer names its earlier sessions.
-func (s *State) SessionServer(instance string) string {
-	server := ""
+// Place is where a session was linked: the tmux server, "" when no readable record
+// tells, and its tmux session ID there, "" when it was not recorded.
+type Place struct{ Server, Session string }
+
+// Place returns where the session with this instance ID was linked. The first record
+// of a server counts: another session may carry the ID later. A confirmed link no
+// longer names its earlier sessions. A pause names the ends too, which helps when the
+// other record is damaged.
+func (s *State) Place(instance string) (p Place) {
 	for _, r := range s.Records {
-		if r.Kind != KindLink && r.Kind != KindLinkConfirm {
+		if instance == "" || !slices.Contains([]string{KindLink, KindLinkConfirm, KindLinkPause}, r.Kind) {
 			continue
 		}
-		if ends, err := decodeEnds(r.Data); err == nil && instance != "" && (ends.Designer.ID == instance || ends.Implementer.ID == instance) {
-			server = ends.Server
+		ends, err := decodeEnds(r.Data)
+		if err != nil {
+			continue
+		}
+		session := ends.DesignerSession
+		if ends.Implementer.ID == instance {
+			session = ends.ImplementerSession
+		} else if ends.Designer.ID != instance {
+			continue
+		}
+		if p.Server != ends.Server || p.Session == "" {
+			p = Place{Server: ends.Server, Session: session}
 		}
 	}
-	return server
+	return p
+}
+
+// statement is the data of a record of the user that rests on the word of the user:
+// tmux could not tell that the implementer had ended.
+type statement struct {
+	ImplementerEnded bool `json:"user_says_implementer_ended,omitempty"`
+}
+
+func (st statement) data() ([]byte, error) {
+	if st == (statement{}) {
+		return nil, nil
+	}
+	return encode(st)
+}
+
+// saysEnded reports whether the user stated in r that the implementer had ended.
+func (r Record) saysEnded() bool {
+	var st statement
+	return r.From.Role == RoleUser && json.Unmarshal(r.Data, &st) == nil && st.ImplementerEnded
 }
 
 // changeState adds a record of the user or one of the two sessions that takes the

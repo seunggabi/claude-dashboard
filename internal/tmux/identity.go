@@ -41,6 +41,7 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.tmuxPath, append(c.serverArgs(), args...)...)
+	cmd.WaitDelay = pipeDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -75,7 +76,18 @@ func (c *Client) Target(ctx context.Context, name string) (string, error) {
 
 // Sessions lists the live sessions, oldest first. No server means none.
 func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
-	raws, err := c.RawSessions(ctx)
+	refs, err := c.AnsweredSessions(ctx)
+	if errors.Is(err, ErrNoServer) {
+		return nil, nil
+	}
+	return refs, err
+}
+
+// AnsweredSessions is Sessions for a caller that takes a missing session for ended:
+// without an answer it fails with ErrNoServer. An empty list is a server that has no
+// session.
+func (c *Client) AnsweredSessions(ctx context.Context) ([]SessionRef, error) {
+	raws, err := c.answeredSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +102,22 @@ func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
 func sessionNumber(id string) int {
 	n, _ := strconv.Atoi(strings.TrimPrefix(id, "$"))
 	return n
+}
+
+// Groups returns the session group of every live session in one, by session ID. It
+// fails with ErrNoServer without an answer.
+func (c *Client) Groups(ctx context.Context) (map[string]string, error) {
+	out, err := c.answered(ctx, "list-sessions", "-F", "#{session_id}|#{session_group}")
+	if err != nil {
+		return nil, err
+	}
+	groups := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if id, group, _ := strings.Cut(line, "|"); group != "" {
+			groups[id] = group
+		}
+	}
+	return groups, nil
 }
 
 // PaneSession returns the session that owns a pane ("%12"). A pane shared by

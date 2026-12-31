@@ -9,7 +9,7 @@ import (
 )
 
 func runTaskAssign(in invocation) (result, error) {
-	args, _, err := options(in.args)
+	args, set, err := options(in.args, implementerEnded)
 	if err != nil {
 		return result{}, err
 	}
@@ -40,16 +40,31 @@ func runTaskAssign(in invocation) (result, error) {
 		to = l.Designer
 	}
 	a.Server = now.server
-	if l.Reason(now.server) == "" && now.gone(to) {
-		return result{}, Refused("task %s was not assigned: session %s has ended", id, to.Name)
+	if state := l.State(now.server); (state == handoff.LinkActive || state == handoff.LinkPaused) && now.presence(st, to) != sessionRunning {
+		return result{}, Refused("task %s was not assigned: session %s has ended, or does not carry its instance ID any more", id, to.Name)
 	}
 	for _, p := range []handoff.Party{t.Designer, t.Assignee} {
 		if now.presence(st, p) == sessionEnded {
 			a.Gone = append(a.Gone, p.ID)
 		}
 	}
+	// Repeated after it worked, the task is with the new session already.
+	done := t.Link == l.ID && (t.Designer.ID == to.ID || t.Assignee.ID == to.ID)
+	if set[implementerEnded] && !done {
+		if t.Assignee.ID == l.Implementer.ID {
+			return result{}, Refused("link %s still joins session %s: %s is for giving task %s to a link with another implementer", l.ID, t.Assignee.Name, implementerEnded, id)
+		}
+		if err := now.checkStated(st, t); err != nil {
+			return result{}, err
+		}
+		a.Gone, a.Stated = append(a.Gone, t.Assignee.ID), true
+	}
+	seen, old, state := now.lookFor(st, t.Assignee), t.Assignee, t.State
 	t, made, err := in.store.AssignTask(a)
 	if err != nil {
+		if !a.Stated && seen.presence == sessionUnknown && old.ID != l.Implementer.ID && (a.Role == handoff.RoleDesigner || state == handoff.StateSubmitted) {
+			err = fmt.Errorf("%w. Whether session %s has ended is not known (%s): if you know that it has, say so with %s", err, old.Name, seen.reason(), implementerEnded)
+		}
 		return result{}, err
 	}
 	next := ""

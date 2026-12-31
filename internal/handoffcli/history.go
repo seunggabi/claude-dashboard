@@ -79,6 +79,9 @@ func runTaskHistory(in invocation) (result, error) {
 				if e.Kind == handoff.KindAssign {
 					event += " to " + partyName(e.To)
 				}
+				if e.SaysEnded {
+					event += ", the user says that the implementer had ended"
+				}
 				if e.Before != e.After {
 					change = string(e.After)
 					if e.Before != "" {

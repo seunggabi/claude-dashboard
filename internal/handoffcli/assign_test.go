@@ -74,6 +74,26 @@ func TestReassignRefusesTheOldImplementer(t *testing.T) {
 	refuse(t, 4, "is closed", "task", "assign", task, "implementer", first.ID)
 	s.tmux("kill-session", "-t", "=impl")
 	refuse(t, 4, "has ended", "task", "assign", task, "implementer", third.ID)
+	must[linkReply](t, "link", "pause", third.ID)
+	refuse(t, 4, "session impl has ended", "task", "assign", task, "implementer", third.ID)
+}
+
+// An interrupted task given to the session that has it waits for that one again.
+func TestAssignTheSameImplementer(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.started(designText)
+	must[recoverReply](t, "task", "interrupt", task)
+	size := logSize(t)
+	for i := range 2 {
+		if got := must[recoverReply](t, "task", "assign", task, "implementer", l.ID); got.Assigned != (i == 0) || logSize(t) != size+1 {
+			t.Errorf("%d: got %+v", i, got)
+		}
+	}
+	s.as("impl", func() { must[acceptReply](t, "task", "accept", task) })
 }
 
 // The old implementer reports while the user takes the task away: what comes after
@@ -183,6 +203,12 @@ func TestSubmittedTaskGetsANewImplementer(t *testing.T) {
 	if alone(t) {
 		return
 	}
+	for _, how := range []string{"ended", "stated"} {
+		t.Run(how, func(t *testing.T) { submittedTaskIsAssigned(t, how) })
+	}
+}
+
+func submittedTaskIsAssigned(t *testing.T, how string) {
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	s.session("next", "claude", repo)
@@ -207,12 +233,32 @@ func TestSubmittedTaskGetsANewImplementer(t *testing.T) {
 	}
 	assign := []string{"task", "assign", id, "implementer", second.ID}
 	refuse(t, 6, "only when session impl has ended", assign...)
-	s.tmux("kill-session", "-t", "=impl")
+	refuse(t, 4, "is still there", append(assign, "--implementer-ended")...)
+	s.session("design2", "codex", repo)
+	third := must[linkReply](t, "link", "create", "design2", "impl").Link
+	refuse(t, 4, "still joins session impl", "task", "assign", id, "designer", third.ID, "--implementer-ended")
+	impl := s.instanceOption("impl")
+	s.tmux("set-option", "-u", "-t", "=impl:", "@cd_instance")
+	refuse(t, 6, "say so with --implementer-ended", assign...)
+	if how == "stated" {
+		assign = append(assign, "--implementer-ended")
+	} else {
+		s.tmux("kill-session", "-t", "=impl")
+	}
 	if got := must[recoverReply](t, assign...); !got.Assigned || got.Task.State != handoff.StateSubmitted || got.Unassigned != "" {
 		t.Errorf("got %+v", got)
 	}
 	size := logSize(t)
-	refuse(t, 6, "only when session next has ended", assign...)
+	if how == "stated" { // repeated
+		if got := must[recoverReply](t, assign[:5]...); got.Assigned {
+			t.Errorf("got %+v", got)
+		}
+		s.tmux("set-option", "-t", "=impl:", "@cd_instance", impl)
+		s.as("impl", func() { refuseText(t, 4, "", "task", "progress", id) })
+	}
+	if text := plain(t, "task", "history", id); strings.Contains(text, "the user says that the implementer had ended") != (how == "stated") {
+		t.Errorf("got %s", text)
+	}
 	now := task()
 	for _, late := range []handoff.Party{old.Assignee, now.Assignee} {
 		if err := move(old.Link, handoff.StateChangesRequested, late, old.Designer); err == nil {

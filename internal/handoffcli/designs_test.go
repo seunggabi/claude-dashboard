@@ -44,8 +44,13 @@ func mustSave(t *testing.T, body string, args ...string) handoff.DesignVersion {
 
 func plain(t *testing.T, args ...string) string {
 	t.Helper()
+	return plainIn(t, "", args...)
+}
+
+func plainIn(t *testing.T, stdin string, args ...string) string {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	if code := Run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := Run(args, strings.NewReader(stdin), &out, &errOut); code != 0 {
 		t.Fatalf("%v: exit %d, %s", args, code, errOut.String())
 	}
 	return out.String()

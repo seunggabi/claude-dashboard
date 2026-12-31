@@ -290,3 +290,24 @@ func TestBlocker(t *testing.T) {
 	enter(t, s, l, task.ID, StateInterrupted, l.Designer, l.Implementer)
 	check("interrupted", resolve(l.Implementer, "done"), ErrConflict)
 }
+
+// The state changed and changed back between the refusal and the next look at it,
+// so the record would lead to the same state as before.
+func TestConflictThatIsOverIsTriedAgain(t *testing.T) {
+	s, l, _, task := startedTask(t)
+	for conflicts, want := range map[int]error{2: nil, 100: ErrConflict} {
+		calls := 0
+		_, _, err := s.sendTask(Draft{Kind: "status", Task: task.ID, From: l.Implementer}, l.Server, taskSend{
+			check: func(*State, Task) error {
+				if calls++; calls <= conflicts {
+					return ErrConflict
+				}
+				return nil
+			},
+			state: func(Task) TaskState { return "" },
+		})
+		if !errors.Is(err, want) || calls > 10 {
+			t.Errorf("%d conflicts: %v after %d calls", conflicts, err, calls)
+		}
+	}
+}

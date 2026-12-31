@@ -3,7 +3,9 @@ package handoffcli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -24,6 +26,52 @@ type actor struct {
 // has no pane but fails that, such as tmux run-shell, is nobody and is refused.
 // This catches mistakes only: docs/handoff.md says what it cannot prove.
 func currentActor(ctx context.Context) (actor, error) {
+	who, err := claimedActor(ctx)
+	if err != nil || who.user {
+		return who, err
+	}
+	store, err := openHere()
+	if err != nil {
+		return actor{}, err
+	}
+	st, err := store.State()
+	if err != nil {
+		return actor{}, err
+	}
+	return who, genuine(ctx, st, who.caller)
+}
+
+// genuine refuses a session that carries the instance ID of another one, and so
+// would act as that one.
+func genuine(ctx context.Context, st *handoff.State, caller session.Caller) error {
+	if caller.External || caller.Instance == "" {
+		return nil
+	}
+	foreign := foreignID(st, caller.Instance, caller.Server, caller.ID)
+	if !foreign && st.Place(caller.Instance).Session == "" {
+		// Not linked yet, or the record is damaged: only the other sessions can tell.
+		now, err := look(ctx)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(now.sessions, func(l liveSession) bool { return l.ID == caller.ID })
+		switch {
+		case now.server == "":
+			return errNoAnswer
+		case i < 0:
+			return fmt.Errorf("tmux does not list session %s any more: it cannot act", caller.Name)
+		}
+		foreign = now.sessions[i].foreign
+	}
+	if foreign {
+		return Refused("session %s: %v, so it cannot act; take it away with: tmux set-option -u -t '%s' @cd_instance", caller.Name, errForeign, caller.ID)
+	}
+	return nil
+}
+
+// claimedActor is currentActor before the instance ID of a session is checked against
+// the log. A wait does that itself, since it must not hang on a locked mailbox.
+func claimedActor(ctx context.Context) (actor, error) {
 	caller, err := currentCaller(ctx)
 	if err != nil || !caller.External {
 		return actor{caller: caller}, err

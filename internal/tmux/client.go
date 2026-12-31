@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -11,6 +12,10 @@ import (
 )
 
 const defaultTimeout = 5 * time.Second
+
+// pipeDelay ends the wait for output after tmux itself has ended: the tmux in PATH
+// may be a wrapper, whose child would keep the pipe open.
+const pipeDelay = time.Second
 
 // validSessionNameRe matches only safe tmux session name characters.
 var validSessionNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -57,14 +62,25 @@ func NewClient() (*Client, error) {
 // that is not running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
 	// Only stdout is the list: tmux may warn on stderr and still succeed.
-	out, err := c.query(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
-	if err != nil {
-		if noServer(err) {
-			return "", nil
-		}
-		return "", err
+	out, err := c.answered(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
+	if errors.Is(err, ErrNoServer) {
+		return "", nil
 	}
-	return out, nil
+	return out, err
+}
+
+// ErrNoServer is returned where no answer must not be taken for an empty one. tmux
+// says that no server is running also when a busy one refuses the connection, as
+// macOS does when too many clients wait.
+var ErrNoServer = errors.New("no tmux server answered")
+
+// answered is query with ErrNoServer for a server that did not answer.
+func (c *Client) answered(ctx context.Context, args ...string) (string, error) {
+	out, err := c.query(ctx, args...)
+	if err != nil && noServer(err) {
+		return "", fmt.Errorf("%w: %v", ErrNoServer, err)
+	}
+	return out, err
 }
 
 // noServer reports whether a query failed only because no server is running.
@@ -85,9 +101,17 @@ func (c *Client) serverArgs() []string {
 
 // RawSessions lists the sessions with their names and directories.
 func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
+	raws, err := c.answeredSessions(ctx)
+	if errors.Is(err, ErrNoServer) {
+		return nil, nil
+	}
+	return raws, err
+}
+
+func (c *Client) answeredSessions(ctx context.Context) ([]RawSession, error) {
 	// One invocation: the server runs both commands with nothing in between,
 	// so it cannot restart and give an ID to another session in the middle.
-	output, err := c.ListSessions(ctx, NameFormat, ";", "list-sessions", "-F", SessionFormat)
+	output, err := c.answered(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +188,7 @@ func (c *Client) CaptureTarget(ctx context.Context, target string, historyLines 
 		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
 	}
 	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+	cmd.WaitDelay = pipeDelay
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("capture-pane failed: %w", err)
@@ -213,7 +238,9 @@ func orderPanePIDs(out string) []string {
 func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) bool {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}").Output()
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}")
+	cmd.WaitDelay = pipeDelay
+	out, err := cmd.Output()
 	if err != nil {
 		return false
 	}

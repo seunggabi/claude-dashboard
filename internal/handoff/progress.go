@@ -28,7 +28,7 @@ func (s *State) Waiting(instance string) (tasks []Task, stuck []error) {
 	}
 	for _, t := range s.Tasks() {
 		if instance == "" || t.Assignee.ID != instance || t.Damaged || !open[t.Link] ||
-			t.State != StateSent && (t.State != StateInterrupted || !t.handedOver()) {
+			t.State != StateSent && (t.State != StateInterrupted || !t.handedOver()) && (t.State != StateChangesRequested || !t.NeedsStart()) {
 			continue
 		}
 		if _, err := s.startable(t); err != nil {
@@ -43,7 +43,7 @@ func (s *State) Waiting(instance string) (tasks []Task, stuck []error) {
 // startable returns the design of a task if the work on it can start, as far as
 // the log tells. Links are for CheckLink.
 func (s *State) startable(t Task) (DesignVersion, error) {
-	if t.State != StateSent && t.State != StateInterrupted {
+	if t.State != StateSent && t.State != StateInterrupted && (t.State != StateChangesRequested || !t.NeedsStart()) {
 		return DesignVersion{}, fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, t.ID, t.State)
 	}
 	wayOut := "the user can take it back outside tmux with \"claude-dashboard handoff task cancel " + t.ID + "\", and the text can be saved, approved and sent as a new design"
@@ -95,6 +95,21 @@ func (t Task) handedOver() bool {
 	return false
 }
 
+// NeedsStart reports whether the implementer was assigned after the last start of
+// the work. It has to accept the task itself before it goes on, so that its own
+// checkout is known.
+func (t Task) NeedsStart() bool {
+	for i := len(t.Events) - 1; i >= 0; i-- {
+		switch e := t.Events[i]; {
+		case e.Kind == KindTaskAccept:
+			return false
+		case e.Kind == KindAssign && e.To.Role == RoleImplementer:
+			return true
+		}
+	}
+	return false
+}
+
 // AcceptInput is a request to start the work on a task.
 type AcceptInput struct {
 	Task   string
@@ -135,7 +150,11 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 	}
 	// Tell a session that has the task from one that comes too late.
 	if st, failed := s.State(); failed == nil {
-		if t, _ := st.Task(in.Task); t.startedBy(in.By.ID) && !t.State.Final() && t.State != StateInterrupted {
+		t, _ := st.Task(in.Task)
+		if t.State == StateSubmitted && t.Assignee.ID == in.By.ID && t.NeedsStart() {
+			return Task{}, fmt.Errorf("%w: there is nothing to accept in task %s yet: the result of the implementer before you waits for the review. If the designer asks for changes, accept it then; wait for that with \"claude-dashboard handoff task wait %[2]s\"", ErrConflict, t.ID)
+		}
+		if t.startedBy(in.By.ID) && !t.NeedsStart() && !t.State.Final() && t.State != StateInterrupted {
 			return Task{}, fmt.Errorf("%w: this session has task %s already, which is %s: see \"claude-dashboard handoff task show %s\"", ErrConflict, t.ID, t.State, t.ID)
 		}
 	}
@@ -179,7 +198,8 @@ type taskSend struct {
 	// data makes the data of the record, between these two.
 	data func() ([]byte, error)
 	// state is the state that the record leads to, where that depends on the
-	// task. If another record gets in between, it is asked again.
+	// task. If another record gets in between, it is asked again. The state may
+	// also have changed and changed back, so a few conflicts are not believed.
 	state func(Task) TaskState
 }
 
@@ -226,7 +246,7 @@ func (s *Store) sendTask(d Draft, server string, with taskSend) (Record, Task, e
 	if with.state != nil {
 		d.State = with.state(t)
 	}
-	for {
+	for again := 3; ; {
 		r, failed := s.Append(d, allowed)
 		if failed != nil && !errors.Is(failed, ErrConflict) {
 			return Record{}, Task{}, failed
@@ -238,9 +258,13 @@ func (s *Store) sendTask(d Draft, server string, with taskSend) (Record, Task, e
 		if failed == nil {
 			return r, t, nil
 		}
-		if with.state == nil || with.state(t) == d.State {
+		if with.state == nil {
 			return Record{}, Task{}, failed
 		}
-		d.State = with.state(t)
+		if next := with.state(t); next != d.State {
+			d.State = next
+		} else if again--; again < 0 {
+			return Record{}, Task{}, failed
+		}
 	}
 }

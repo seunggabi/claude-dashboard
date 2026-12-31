@@ -87,7 +87,7 @@ func runTaskWait(in invocation) (result, error) {
 	if len(args) > 1 {
 		return result{}, Invalid("unexpected argument %q", args[1])
 	}
-	who, err := currentActor(in.ctx)
+	who, err := claimedActor(in.ctx)
 	if err != nil {
 		return result{}, err
 	}
@@ -191,6 +191,9 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 	var found []waitingInfo
 	var held string
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		found, held = nil, ""
 		tasks, stuck := st.Waiting(self)
 		if len(tasks) > 0 {
@@ -245,13 +248,13 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 	}, nil
 }
 
-// waitForAnswer waits until a task of the session neither waits for an answer nor
-// is blocked: it can go on, or it is over.
+// waitForAnswer waits until a task of the session neither waits for an answer or a
+// review nor is blocked: it can go on, or it is over.
 func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (result, error) {
-	paused := func(t handoff.Task) bool {
-		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
-	}
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		if _, err := st.TaskVersion(id); err != nil {
 			return false, err
 		}
@@ -262,12 +265,12 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		if t.Damaged {
 			return false, fmt.Errorf("%w: task %s accepts no records", handoff.ErrDamaged, id)
 		}
-		if !paused(t) {
+		if !t.State.Waits() {
 			return true, nil
 		}
 		if l, err := st.Link(t.Link); err != nil {
 			return false, err
-		} else if l.Closed {
+		} else if l.Closed && t.State != handoff.StateSubmitted { // an approval needs no link
 			return false, Refused("task %s is %s, and link %s is closed: no answer can arrive", id, t.State, l.ID)
 		}
 		return false, nil
@@ -283,9 +286,36 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		return result{}, err
 	}
 	t, _ := st.Task(id)
-	return answeredIn(st, t, func(w io.Writer, _ *handoff.State) {
-		fmt.Fprintf(w, "Task %s is %s. Read what was sent with: claude-dashboard handoff task show %s\n", id, t.State, id)
+	replies := st.Replies(id)
+	res, err := answeredIn(st, t, func(w io.Writer, _ *handoff.State) {
+		fmt.Fprintf(w, "Task %s is %s.\n", id, t.State)
+		for _, r := range replies {
+			title := "The designer sent"
+			switch r.Kind {
+			case handoff.KindTaskAnswer:
+				title = "Answer to question " + r.ReplyTo
+			case handoff.KindTaskResolve:
+				title = "The blocker was resolved"
+			case handoff.KindTaskChanges:
+				title = "Changes requested for result " + r.ReplyTo
+			}
+			writeQuoted(w, title, r.Text)
+		}
+		writeNeedsStart(w, t)
+		fmt.Fprintf(w, "All about the task: claude-dashboard handoff task show %s\n", id)
 	})
+	if err != nil {
+		return result{}, err
+	}
+	res.data.(map[string]any)["replies"] = list(replies)
+	return res, nil
+}
+
+// writeNeedsStart tells a new implementer how to take over after a change request.
+func writeNeedsStart(w io.Writer, t handoff.Task) {
+	if t.State == handoff.StateChangesRequested && t.NeedsStart() {
+		fmt.Fprintf(w, "Its new implementer has not started yet. It does that in its own checkout with: claude-dashboard handoff task accept %s\n", t.ID)
+	}
 }
 
 // whyNone names what may keep records from a session: those of its links that
@@ -413,10 +443,23 @@ func runTaskShow(in invocation) (result, error) {
 	}
 	sessions := taskSessions(in.ctx, st, t)
 	if sessions != nil {
-		data["sessions"] = sessions
+		sessionData(data, sessions)
 	}
 	if c, ok := st.Cancellation(id); ok {
 		data["cancellation"] = c
+	}
+	results := st.Results(id)
+	data["results"] = list(results)
+	changes, approved := st.ChangeRequests(id), st.Approved(id)
+	data["change_requests"], data["approved"] = list(changes), approved
+	var outdated *handoff.DesignDiff
+	var unknown error
+	if !t.State.Final() {
+		outdated, unknown = st.Outdated(version)
+	}
+	data["outdated"] = outdated
+	if unknown != nil {
+		data["outdated_unknown"] = unknown.Error()
 	}
 	return result{
 		data: data,
@@ -426,6 +469,7 @@ func runTaskShow(in invocation) (result, error) {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
 			}
 			writeRecovery(w, t, sessions)
+			writeNeedsStart(w, t)
 			writeCancellation(w, st, id)
 			if t.Pruned {
 				fmt.Fprintln(w, prunedNote)
@@ -455,6 +499,11 @@ func runTaskShow(in invocation) (result, error) {
 				} else {
 					writeQuoted(w, "Resolved by the "+string(b.Resolved.By), b.Resolved.Text)
 				}
+			}
+			writeResults(w, results, p.Version)
+			writeReview(w, changes, approved)
+			if len(results) > 0 {
+				writeOutdated(w, outdated, unknown)
 			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
@@ -503,6 +552,9 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 	}
 	if self.ID == by.ID && peer.ID != "" && now.gone(peer) {
 		err = Refused("nothing can be sent about task %s: session %s has ended", id, peer.Name)
+	}
+	if err != nil && role == handoff.RoleDesigner && t.State == handoff.StateSubmitted {
+		err = Refused("%v; the user can give the task to another one: claude-dashboard handoff task assign %s implementer <link>", err, id)
 	}
 	return
 }
@@ -569,6 +621,11 @@ func runTaskAsk(in invocation) (result, error) {
 		return result{}, err
 	}
 	res.data.(map[string]any)["question"] = question
+	sent := res.text
+	res.text = func(w io.Writer) {
+		sent(w)
+		fmt.Fprintf(w, "The question is %s. Wait for the answer with: claude-dashboard handoff task wait %s\n", question, in.args[0])
+	}
 	return res, nil
 }
 

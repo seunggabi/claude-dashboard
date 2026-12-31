@@ -19,6 +19,8 @@ type Config struct {
 	LogHistory      int           `yaml:"log_history"`
 	Agent           string        `yaml:"cli"`
 	Notify          bool          `yaml:"notify"`
+	NotifyQuestions bool          `yaml:"notify_questions"` // with Notify: questions between linked sessions
+	NotifyReviews   bool          `yaml:"notify_reviews"`   // with Notify: review requests between them
 }
 
 // configFile is the YAML representation.
@@ -29,6 +31,8 @@ type configFile struct {
 	LogHistory      int    `yaml:"log_history"`
 	Agent           string `yaml:"cli"`
 	Notify          bool   `yaml:"notify"`
+	NotifyQuestions *bool  `yaml:"notify_questions"`
+	NotifyReviews   *bool  `yaml:"notify_reviews"`
 }
 
 // DefaultConfig returns the default configuration.
@@ -39,6 +43,8 @@ func DefaultConfig() *Config {
 		DefaultDir:      "",
 		LogHistory:      1000,
 		Agent:           "claude",
+		NotifyQuestions: true,
+		NotifyReviews:   true,
 	}
 }
 
@@ -85,6 +91,12 @@ func Load() *Config {
 		cfg.LogHistory = cf.LogHistory
 	}
 	cfg.Notify = cf.Notify
+	if cf.NotifyQuestions != nil {
+		cfg.NotifyQuestions = *cf.NotifyQuestions
+	}
+	if cf.NotifyReviews != nil {
+		cfg.NotifyReviews = *cf.NotifyReviews
+	}
 	// An unknown name would fail every new session; keep the default instead.
 	if slices.Contains(tmux.AgentNames, cf.Agent) {
 		cfg.Agent = cf.Agent

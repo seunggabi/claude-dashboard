@@ -44,11 +44,11 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	// asked that way; other second runs are refused.
 	try := func(session, stdin string, args ...string) (first int, errText string) {
 		t.Helper()
-		name := args[0]
-		if _, ok := commands[name]; !ok {
-			name += " " + args[1]
+		name := commandName(args)
+		before := ""
+		if slices.Contains(readOnly, name) {
+			before = newest(t)
 		}
-		used[name] = true
 		s.as(session, func() {
 			t.Helper()
 			for _, extra := range [][]string{nil, {"--json"}} {
@@ -57,12 +57,13 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 				if extra == nil {
 					first, errText = code, errOut.String()
 				}
+				used[name] = used[name] || code == 0
 				for _, r := range out.String() + errOut.String() {
 					if isHidden(r) && r != '\n' {
 						t.Fatalf("%v %v printed a raw %U", args, extra, r)
 					}
 				}
-				if strings.Contains(out.String(), "EVIL") {
+				if code == 0 && strings.Contains(out.String(), "EVIL") {
 					shown[name] = true
 				}
 				if strings.Contains(errOut.String(), "EVIL") && stdin != "" {
@@ -70,6 +71,9 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 				}
 			}
 		})
+		if before != "" && newest(t) != before {
+			t.Errorf("%v wrote a record", args)
+		}
 		return first, errText
 	}
 	do := func(session, stdin string, args ...string) {
@@ -133,29 +137,57 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	for _, question := range open.Questions {
 		do("design", hostile, "task", "answer", question.ID)
 	}
-	try("impl", "", "task", "wait", task, "--timeout", "0s")
+	do("impl", "", "task", "wait", task, "--timeout", "0s")
 	do("impl", two, "task", "block", task)
 	look("design")
 	do("impl", hostile, "task", "resolve", task)
 	message(t, l.ID, handoff.RoleDesigner, "", hostile)
+	do("impl", "", "inbox", "wait", "--timeout", "0s")
 	do("impl", "", "inbox", "ack", last().ID)
 	look("impl")
+	results := func() string {
+		t.Helper()
+		do("impl", "", "task", "template", task)
+		text := must[struct{ Template string }](t, "task", "template", task).Template
+		text = strings.Replace(text, "## Tests\n", hostile+"\n\n## Tests\n\n- `x"+hostile[:12]+"EVIL`: exit 1, 2026-01-02T03:04:05Z, "+hostile+"\n", 1)
+		text = strings.Replace(text, "- c1:", "- c1: "+hostile, 1)
+		do("impl", text, "task", "submit", task)
+		do("design", "", "task", "reviews")
+		look("", "design")
+		all := must[struct{ Results []handoff.Result }](t, "task", "show", task).Results
+		return all[len(all)-1].ID
+	}
+	first := results()
+	if code, _ := try("design", "- `EVIL\x1b[2J`: "+hostile, "task", "revise", first); code != exitInvalid {
+		t.Errorf("a path with a control character: exit %d", code)
+	}
+	do("design", "- `EVIL\u202e`: "+hostile, "task", "revise", first)
+	do("impl", "", "task", "wait", task)
+	look("design")
+	if err := os.WriteFile(filepath.Join(repo, "EVIL\x1b[2J\u202e"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	do("", "", "task", "compare", results())
+	do("design", "- `.`: "+hostile, "task", "revise", last().ID)
 	do("", "", "task", "interrupt", task)
 	do("", "", "task", "assign", task, "implementer", l.ID)
 	do("impl", "", "task", "accept", task)
 	do("", "", "task", "cancel", task)
 	do("impl", hostile, "task", "stop", task)
+	task = s.started(design("five"))
+	do("design", "", "task", "approve", results())
 	refused := s.newTask(design("four")).ID
+	do("impl", "", "task", "wait", "--timeout", "0s")
 	do("impl", hostile, "task", "reject", refused)
 	task = refused
 	look("", "design", "impl")
 	do("", "", "prune", "preview", "--older", "0d")
-	try("", "", "prune", "run", "1-0123456789abcdef")
+	do("", "", "prune", "run", must[previewReply](t, "prune", "preview", "--older", "0d").Plan)
 	for _, verb := range []string{"pause", "resume", "confirm", "close"} {
-		try("", "", "link", verb, l.ID)
+		do("", "", "link", verb, l.ID)
 	}
 	for _, args := range [][]string{{"sessions"}, {"whoami"}, {"disable"}, {"enable"}} {
-		try("", "", args...)
+		do("", "", args...)
 	}
 	// The same text in the place of an argument.
 	for name := range commands {
@@ -163,16 +195,24 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 			try("", "", append(strings.Fields(name), hostile, hostile)...)
 		}
 	}
-	try("", "", "link", "create", "design", "impl")
+	do("", "", "link", "create", "design", "impl")
 
 	for name := range commands {
 		if !used[name] {
 			t.Errorf("%s was not tried", name)
 		}
 	}
-	for _, name := range []string{"design show", "design diff", "design preview", "task show", "task wait", "inbox list", "inbox show", "inbox wait", "thread"} {
-		if !shown[name] {
-			t.Errorf("%s never showed the text, so this proves nothing about it", name)
+	// These show no text of a record. Every other command has to have shown some, or
+	// this proves nothing about it.
+	quiet := []string{
+		"enable", "disable", "whoami", "sessions", "inbox ack", "inbox list", "inbox wait", "design template", "design send",
+		"task reviews", "task revise", "task answer", "task ask", "task assign", "task block", "task history",
+		"task interrupt", "task list", "task progress", "task reject", "task resolve", "prune preview",
+		"prune run", "link create", "link status", "link confirm", "link pause", "link resume", "link close",
+	}
+	for name := range commands {
+		if shown[name] == slices.Contains(quiet, name) {
+			t.Errorf("%s showed the text: %v", name, shown[name])
 		}
 	}
 

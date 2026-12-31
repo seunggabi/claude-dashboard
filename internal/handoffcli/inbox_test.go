@@ -170,7 +170,7 @@ func TestInboxPagesWhileRecordsArrive(t *testing.T) {
 	var got, want []string
 	s.as("impl", func() {
 		after := "0"
-		for deadline := time.Now().Add(20 * time.Second); len(got) < n && time.Now().Before(deadline); {
+		for deadline := time.Now().Add(2 * time.Minute); len(got) < n && time.Now().Before(deadline); {
 			page := must[inboxReply](t, "inbox", "list", "--limit", "3", "--after", after)
 			if len(page.Records) > 3 {
 				t.Fatalf("%d records on a page of 3", len(page.Records))

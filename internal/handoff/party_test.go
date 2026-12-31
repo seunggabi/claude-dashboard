@@ -250,7 +250,7 @@ func TestAssignASubmittedTask(t *testing.T) {
 		id := newTask(t, s, path...)
 		task, _ := mustState(t, s).Task(id)
 		for _, gone := range [][]string{nil, {designer.ID}, {implementer.ID}} {
-			err := Assignment{Role: RoleImplementer, Gone: gone}.admitsImplementer(task)
+			err := Assignment{Role: RoleImplementer, Gone: gone}.admitsImplementer(task, second)
 			if ok := state == StateSubmitted && slices.Contains(gone, implementer.ID); ok != (err == nil) || err != nil && !errors.Is(err, ErrConflict) {
 				t.Errorf("%s, gone %v: %v", state, gone, err)
 			}
@@ -258,5 +258,26 @@ func TestAssignASubmittedTask(t *testing.T) {
 		if _, err := s.Append(assign(id, linkB, second), nil); (err == nil) != (state == StateSubmitted) {
 			t.Errorf("%s: %v", state, err)
 		}
+	}
+}
+
+// The link can be confirmed for new sessions between the look at it and the lock.
+func TestAssignLooksAtTheLinkAgain(t *testing.T) {
+	s := newStore(t)
+	ends := LinkEnds{Server: "1-1", Designer: designer, Implementer: implementer}
+	data, err := encode(ends)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: data})
+	id := newTask(t, s, StateAccepted, StateInterrupted)
+	st := mustState(t, s)
+	task, _ := st.Task(id)
+	a := Assignment{Task: id, Role: RoleImplementer, Link: l.ID, Server: "1-1"}
+	if err := a.check(st, task, implementer); err != nil {
+		t.Error(err)
+	}
+	if err := a.check(st, task, Party{ID: NewID(), Role: RoleImplementer}); !errors.Is(err, ErrConflict) {
+		t.Errorf("err = %v, want ErrConflict", err)
 	}
 }

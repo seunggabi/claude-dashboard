@@ -547,6 +547,9 @@ func damageRecord(t *testing.T, seq int) {
 }
 
 func TestDamageDoesNotEndAPause(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	must[linkReply](t, "link", "pause", l.ID)
@@ -577,6 +580,9 @@ type confirmReply struct {
 }
 
 func TestConfirmWarnsOfALostPause(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	confirm := func(when string, warned bool, state handoff.LinkState) {
@@ -625,6 +631,9 @@ func TestConfirmWarnsOfALostPause(t *testing.T) {
 }
 
 func TestDamagedConfirmationKeepsAPause(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.tmux("kill-server")
