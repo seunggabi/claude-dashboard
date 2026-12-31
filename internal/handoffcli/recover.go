@@ -234,6 +234,9 @@ func taskActor(in invocation, id string) (by handoff.Party, now scene, st *hando
 	case by.ID != "" && by.ID == t.Assignee.ID:
 		by.Role = handoff.RoleImplementer
 	default:
+		if err = lostID(st, who.caller); err != nil {
+			return
+		}
 		err = Refused("session %s is not part of task %s: only its designer, its implementer and the user can do this", by.Name, id)
 	}
 	return

@@ -139,7 +139,8 @@ one write. The ID of a link or task is the ID of the record that started it.
   refuses a connection. In a session, and where a session has to be found, that is an
   error to try again. For the user outside tmux it may be true, so the reading
   commands go on, say that no server answered, and take no session for ended, unless
-  the server it was on runs no more (see **Gone** below). No message advises a
+  the server it was on runs no more (see **Gone** below). A tmux that hangs is an
+  error for them too, after 5 seconds. No message advises a
   change after a call that failed.
 - **CLIs:** a session is listed once, with every agent CLI running in any of its
   panes. Grouped sessions count as the oldest of them.
@@ -158,6 +159,9 @@ one write. The ID of a link or task is the ID of the record that started it.
   the other needs an active link, checked under the lock. The user's own changes
   to a task (cancel, interrupt, assign), read marks and the approval of a result do
   not. History stays readable in every state.
+- **Lost ID:** a session that is there without the instance ID it was linked with
+  cannot act and gets nothing. `link status` and its own commands say so, with the
+  command that gives the ID back.
 - **Gone:** a session whose instance ID is not on the running tmux server has
   ended. Its link stays as it is, but nothing can be sent to that session.
   For the recovery of a task that is stricter: a session has ended only when tmux
@@ -167,6 +171,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   server answers and that PID is in use, when the caller is on another server, or when
   a session has an unusable ID, it is *unknown*, and nothing that needs a session to
   be gone is done.
+- **One machine only:** use the handoff log of a project from one machine only, and
+  not from two machines or containers that share a home directory. A PID says nothing
+  on another machine: a session that is alive looks ended there, and its task can be
+  closed or given away. This is not detected, since the ID of a tmux server is its PID
+  and start time and does not name the machine.
 
 ### Links in the log
 

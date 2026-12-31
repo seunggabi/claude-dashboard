@@ -121,6 +121,20 @@ func (s scene) linked(p handoff.Party) (liveSession, bool) {
 	return s.sessions[i], true
 }
 
+// lost returns the session that was linked as p and is there, but does not carry the
+// instance ID of p any more.
+func (s scene) lost(p handoff.Party) (liveSession, bool) {
+	if _, ok := s.live(p); ok {
+		return liveSession{}, false
+	}
+	return s.linked(p)
+}
+
+// restore says how a session gets its instance ID back.
+func restore(id, instance string) string {
+	return fmt.Sprintf("tmux set-option -t '%s' @cd_instance %s", id, instance)
+}
+
 // gone reports whether the session has ended, as far as this server knows. Without an
 // answer of a server nothing is known.
 func (s scene) gone(p handoff.Party) bool {

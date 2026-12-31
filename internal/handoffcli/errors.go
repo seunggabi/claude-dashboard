@@ -73,7 +73,7 @@ func Storage(format string, args ...any) *Error {
 func asError(err error) *Error {
 	var e *Error
 	switch {
-	case errors.Is(err, tmux.ErrNoServer):
+	case errors.Is(err, tmux.ErrNoServer), errors.Is(err, tmux.ErrHangs):
 		err = errNoAnswer
 	case errors.As(err, &e):
 		return &Error{Exit: e.Exit, Code: e.Code, Message: err.Error()}

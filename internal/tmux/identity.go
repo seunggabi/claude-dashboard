@@ -37,7 +37,7 @@ type SessionRef struct {
 
 // query runs tmux with UTF-8 output: without -u a non-UTF-8 locale turns
 // non-ASCII names and paths into "_". It fails with ErrNoServer when no server
-// answered.
+// answered, and with ErrHangs after the time limit.
 func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
@@ -48,7 +48,9 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		err = fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-		if noSocket(err) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrHangs, err)
+		} else if noSocket(err) {
 			err = fmt.Errorf("%w: %w", ErrNoSocket, err)
 		} else if noServer(err) {
 			err = fmt.Errorf("%w: %w", ErrNoServer, err)
