@@ -434,6 +434,9 @@ a session, so without an instance ID. One table in code holds this, checked unde
   Reading writes nothing, so the state changes only with a record of kind
   `task.interrupt`, from the user or the designer. Everything that was reported stays.
   The record needs no reason, and the implementer can also stop like this.
+- **Late tasks:** `task list --late <time>` shows the tasks that have waited longer
+  than that to be accepted, since they were sent or last assigned. They are only
+  shown: nothing is sent again, and nothing is written.
 - **Cancel after the start:** the designer (over an active link) or the user asks with
   a record of kind `task.cancel.request`. It goes to the implementer, who sees it in
   the inbox. The session is not ended and no file is touched. The implementer
@@ -485,6 +488,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | Command | User | Implementer | Others |
   |---|---|---|---|
   | `task wait [<task>] [--timeout <time>]` | no | of an open link, or of the task | no |
+  | `task list [--late <time>]` | yes | yes | yes |
   | `task show <task>` | yes | yes | yes |
   | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |

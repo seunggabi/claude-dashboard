@@ -3,6 +3,7 @@ package handoff
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // KindTaskInterrupt stops the work on a task without an end. Its implementer
@@ -69,4 +70,19 @@ func (s *Store) changeState(d Draft, server string) (Task, error) {
 // that is closed.
 func (s *Store) InterruptTask(task, server string, by Party) (Task, error) {
 	return s.changeState(Draft{Kind: KindTaskInterrupt, Task: task, State: StateInterrupted, From: by}, server)
+}
+
+// AwaitsSince returns since when a task waits for its implementer to accept it, or
+// false: since it was sent, or since the user assigned it after an interruption.
+func (t Task) AwaitsSince() (time.Time, bool) {
+	if t.State != StateSent && (t.State != StateInterrupted || !t.handedOver()) {
+		return time.Time{}, false
+	}
+	var since time.Time
+	for _, e := range t.Events {
+		if e.ID == t.ID || e.Kind == KindAssign && e.To.Role == RoleImplementer {
+			since = e.Time
+		}
+	}
+	return since, !since.IsZero()
 }

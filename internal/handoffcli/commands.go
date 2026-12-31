@@ -16,6 +16,7 @@ var commands = map[string]command{
 	"design preview": {args: "<version> [<target>]", summary: "Show what would be sent to whom, send nothing", run: runDesignPreview},
 	"design send":    {args: "<version> [<target>]", summary: "Send an approved version as a task", run: runDesignSend},
 	"task wait":      {args: "[<task>] [--timeout <time>]", summary: "Wait for a task to accept, or for an answer to <task>; 90s by default", run: runTaskWait},
+	"task list":      {args: "[--late <time>]", summary: "List the open tasks, or those not accepted within <time>", run: runTaskList},
 	"task show":      {args: "<task>", summary: "Show a task with the design it was sent with", run: runTaskShow},
 	"task accept":    {args: "<task> [--head <commit>]", summary: "Start the work on a task", run: runTaskAccept},
 	"task reject":    {args: "<task>", summary: "Decline a task, with the reason on stdin", run: runTaskReject},
