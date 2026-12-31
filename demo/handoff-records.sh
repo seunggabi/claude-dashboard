@@ -2,6 +2,12 @@
 # result that waits for its review, the other one with an open question.
 set -euo pipefail
 
+# Never in the HOME of the user: demo/env.sh sets both.
+if [ -z "${DEMO_HOME:-}" ] || [ "$HOME" != "$DEMO_HOME" ]; then
+  echo "run this with demo/setup-handoff.sh" >&2
+  exit 1
+fi
+
 # user ARGS...: a handoff command of the user. It prints the data of the answer.
 user() { claude-dashboard handoff --json "$@" | tee /dev/stderr | jq -e .data; }
 

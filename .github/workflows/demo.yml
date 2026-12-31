@@ -43,7 +43,14 @@ jobs:
         # The recording shows the version: a release, not the commit of this run.
         env:
           SHOWN: ${{ inputs.version }}
-        run: make build VERSION="${SHOWN:-$(git describe --tags --abbrev=0)}"
+        run: |
+          VERSION="${SHOWN:-$(git describe --tags --abbrev=0)}"
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "the version must look like v1.2.3" >&2
+            exit 1
+          fi
+          export VERSION
+          make build
 
       - name: Record
         uses: charmbracelet/vhs-action@v2

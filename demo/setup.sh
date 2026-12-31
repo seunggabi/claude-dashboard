@@ -1,7 +1,7 @@
 # Prepares a throwaway environment for recording demo/demo.gif.
 # Sourced by demo.tape from the repository root; not meant to be run directly.
 
-. demo/env.sh || return
+. demo/env.sh || return 1
 
 mkdir -p "$HOME/code/api-server/internal/auth" "$HOME/code/web-app" "$HOME/code/infra" "$HOME/code/payments"
 cat > "$HOME/code/api-server/internal/auth/login.go" <<'END'
