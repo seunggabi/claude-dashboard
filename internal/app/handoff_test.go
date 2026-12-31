@@ -275,3 +275,40 @@ func TestLooksDoNotOverlap(t *testing.T) {
 		t.Error("no look after the first one ended")
 	}
 }
+
+// message sends a plain message over the link.
+func (o *office) message(l handoff.Link, from, to handoff.Party, body string) handoff.Record {
+	o.t.Helper()
+	r, err := o.store.Append(handoff.Draft{Kind: handoff.KindMessage, Link: l.ID, From: from, To: to, Body: body}, nil)
+	check(o.t, err)
+	return r
+}
+
+func TestUnreadCountFollowsTheReadMarkOfOneSession(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	l := o.link(d, i)
+	unread := func(m tea.Model, name string) int { return m.(Model).handoff.Rows[name].Unread }
+
+	m := o.model(160, 24)
+	contains(t, screen(m), "NEW")
+	for range 3 {
+		o.message(l, d, i, "to the implementer")
+	}
+	last := o.message(l, i, d, "to the designer")
+	m = o.look(m)
+	if unread(m, "cd-i") != 3 || unread(m, "cd-d") != 1 {
+		t.Fatalf("unread: %d and %d, want 3 and 1", unread(m, "cd-i"), unread(m, "cd-d"))
+	}
+	if f := strings.Fields(row(t, m, "cd-i")); !strings.Contains(strings.Join(f, " "), "impl cd-d 3 ") {
+		t.Errorf("the count is not in the row: %q", f)
+	}
+
+	// Looking marks nothing as read; the read mark of one session changes its row.
+	m = o.look(m)
+	check(t, o.store.Ack(last.ID, d.ID))
+	m = o.look(m)
+	if unread(m, "cd-i") != 3 || unread(m, "cd-d") != 0 {
+		t.Errorf("after the read mark: %d and %d, want 3 and 0", unread(m, "cd-i"), unread(m, "cd-d"))
+	}
+}

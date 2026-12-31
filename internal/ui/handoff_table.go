@@ -32,6 +32,7 @@ func handoffColumns(sessions []session.Session, h Handoff) []column {
 		{"STATUS", 12, func(s session.Session, _ HandoffRow) string { return s.StatusString() }},
 		{"ROLE", 8, func(_ session.Session, r HandoffRow) string { return r.Role }},
 		{"PARTNER", min(partner, 40) + 2, func(_ session.Session, r HandoffRow) string { return r.partner() }},
+		{"NEW", 5, func(_ session.Session, r HandoffRow) string { return r.unread() }},
 		{"UPTIME", 10, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
 		{"CPU", 8, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.CPU) }},
 		{"MEM", 8, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.Memory) }},
@@ -48,6 +49,16 @@ func (r HandoffRow) partner() string {
 		return r.Items[0].Partner
 	}
 	return fmt.Sprintf("%s +%d", r.Items[0].Partner, len(r.Items)-1)
+}
+
+func (r HandoffRow) unread() string {
+	switch {
+	case r.Unread == 0:
+		return ""
+	case r.Unread > 99:
+		return "99+"
+	}
+	return fmt.Sprint(r.Unread)
 }
 
 // RenderHandoffDashboard is RenderDashboard for a list with linked sessions.

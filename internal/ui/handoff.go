@@ -19,8 +19,9 @@ type Handoff struct {
 
 // HandoffRow is the part of one session.
 type HandoffRow struct {
-	Role  string // "design", "impl" or "both"
-	Items []HandoffItem
+	Role   string // "design", "impl" or "both"
+	Unread int    // messages that the session has not read
+	Items  []HandoffItem
 }
 
 // HandoffItem is one open link of a session.
@@ -60,6 +61,7 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 		links := p.State.Links()
 		for instance, name := range live.Sessions {
 			if row := newHandoffRow(links, instance, live); len(row.Items) > 0 {
+				row.Unread = len(p.State.Unread(instance))
 				h.Rows[name] = row
 			}
 		}
