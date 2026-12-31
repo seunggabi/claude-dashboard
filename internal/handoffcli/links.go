@@ -227,6 +227,9 @@ func runLinkStatus(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
+	if err := genuine(in.ctx, st, caller); err != nil {
+		return result{}, err
+	}
 	if len(args) == 1 {
 		l, err := st.Link(args[0])
 		if err != nil {

@@ -26,6 +26,17 @@ func runWhoami(in invocation) (result, error) {
 		return result{}, err
 	}
 
+	// Outside a repository there is no log to check the ID against.
+	if store, e := openHere(); e == nil {
+		st, err := store.State()
+		if err != nil {
+			return result{}, err
+		}
+		if err := genuine(in.ctx, st, caller); err != nil {
+			return result{}, err
+		}
+	}
+
 	info := callerInfo{External: caller.External, Name: caller.Name, CLIs: caller.Agents, Path: caller.Path,
 		Instance: caller.Instance, Server: caller.Server}
 	return result{

@@ -204,3 +204,56 @@ func TestFailedSyncIsReportedAndRepeated(t *testing.T) {
 		})
 	}
 }
+
+// When the last sync fails the record is in its place already. The request is
+// repeated: with a key it finds that record, without one it must not store a second.
+func TestRepeatedAfterTheLastSyncFailed(t *testing.T) {
+	for _, key := range []string{"", "k"} {
+		s := newStore(t)
+		d := message("x")
+		d.Key = key
+		s.sync = func(f *os.File) error {
+			if syncName(s, f) == "log" {
+				return syscall.EIO
+			}
+			return f.Sync()
+		}
+		if _, err := s.Append(d, nil); !errors.Is(err, syscall.EIO) {
+			t.Errorf("key %q: %v", key, err)
+		}
+		s.sync = (*os.File).Sync
+		if n := len(mustState(t, s).Records); n != len(key) {
+			t.Errorf("key %q: %d records after the failure", key, n)
+		}
+		mustAppend(t, s, d)
+		if n := len(mustState(t, s).Records); n != 1 {
+			t.Errorf("key %q: %d records", key, n)
+		}
+	}
+}
+
+// Neither stored for sure nor taken back: the error names the record.
+func TestRecordThatCannotBeTakenBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Log("running as root: modes stop no removal")
+		return
+	}
+	s := newStore(t)
+	s.sync = func(f *os.File) error {
+		if syncName(s, f) != "log" {
+			return f.Sync()
+		}
+		if err := os.Chmod(s.path("log"), 0o500); err != nil {
+			t.Error(err)
+		}
+		return syscall.EIO
+	}
+	_, err := s.Append(message("x"), nil)
+	if e := os.Chmod(s.path("log"), 0o700); e != nil {
+		t.Fatal(e)
+	}
+	all := mustState(t, s).Records
+	if len(all) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "record "+all[0].ID+" may be stored") {
+		t.Errorf("%d records, %v", len(all), err)
+	}
+}

@@ -87,7 +87,7 @@ func runTaskWait(in invocation) (result, error) {
 	if len(args) > 1 {
 		return result{}, Invalid("unexpected argument %q", args[1])
 	}
-	who, err := currentActor(in.ctx)
+	who, err := claimedActor(in.ctx)
 	if err != nil {
 		return result{}, err
 	}
@@ -191,6 +191,9 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 	var found []waitingInfo
 	var held string
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		found, held = nil, ""
 		tasks, stuck := st.Waiting(self)
 		if len(tasks) > 0 {
@@ -252,6 +255,9 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
 	}
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		if _, err := st.TaskVersion(id); err != nil {
 			return false, err
 		}
@@ -411,6 +417,13 @@ func runTaskShow(in invocation) (result, error) {
 	if start, ok := st.TaskStart(id); ok {
 		data["start"] = start
 	}
+	sessions := taskSessions(in.ctx, st, t)
+	if sessions != nil {
+		sessionData(data, sessions)
+	}
+	if c, ok := st.Cancellation(id); ok {
+		data["cancellation"] = c
+	}
 	return result{
 		data: data,
 		text: func(w io.Writer) {
@@ -418,6 +431,8 @@ func runTaskShow(in invocation) (result, error) {
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
 			}
+			writeRecovery(w, t, sessions)
+			writeCancellation(w, st, id)
 			if t.Pruned {
 				fmt.Fprintln(w, prunedNote)
 			}
@@ -607,11 +622,13 @@ func writeStart(w io.Writer, st *handoff.State, task string) {
 	if start.OtherBase {
 		fmt.Fprintln(w, "That is not the commit the design was written on; the start here was confirmed.")
 	}
-	c := start.Changes
-	if c == nil {
-		return
+	if start.Changes != nil {
+		writeChanges(w, "Files that were changed before the start", *start.Changes)
 	}
-	fmt.Fprintf(w, "Files that were changed before the start: %d\n", len(c.Files)+c.NotListed)
+}
+
+func writeChanges(w io.Writer, title string, c handoff.Changes) {
+	fmt.Fprintf(w, "%s: %d\n", title, len(c.Files)+c.NotListed)
 	for _, f := range c.Files {
 		// The exact bytes of a name that is not UTF-8.
 		name := f.Path

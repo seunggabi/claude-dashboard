@@ -31,7 +31,7 @@ func planName(p handoff.Plan) string {
 }
 
 // age reads a time such as 30d or 12h.
-func age(s string) (time.Duration, error) {
+func age(option, s string) (time.Duration, error) {
 	if days, ok := strings.CutSuffix(s, "d"); ok {
 		if n, err := strconv.Atoi(days); err == nil && n >= 0 && n <= maxDays {
 			return time.Duration(n) * 24 * time.Hour, nil
@@ -39,7 +39,7 @@ func age(s string) (time.Duration, error) {
 	} else if d, err := time.ParseDuration(s); err == nil && d >= 0 {
 		return d, nil
 	}
-	return 0, Invalid("--older needs a time such as 30d or 12h, not %q", s)
+	return 0, Invalid("%s needs a time such as 30d or 12h, not %q", option, s)
 }
 
 func runPrunePreview(in invocation) (result, error) {
@@ -52,7 +52,7 @@ func runPrunePreview(in invocation) (result, error) {
 	}
 	older := defaultOlder
 	if set {
-		if older, err = age(value); err != nil {
+		if older, err = age("--older", value); err != nil {
 			return result{}, err
 		}
 	}

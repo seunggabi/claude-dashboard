@@ -401,7 +401,16 @@ func (s *Store) Append(d Draft, check func(*State) error) (Record, error) {
 		if out, bad = decode(r.logName(), data); bad != nil {
 			return fmt.Errorf("%w: %s", ErrInvalid, bad.Reason)
 		}
-		return s.writeFile(s.path("log", r.logName()), data)
+		err = s.writeFile(s.path("log", r.logName()), data)
+		if err != nil && d.Key == "" {
+			// The last sync may have failed with the record in its place. It is
+			// reported as not stored, and without a key a repeated request would
+			// store it twice. No reader has seen it: they wait for the lock.
+			if e := os.Remove(s.path("log", r.logName())); e != nil && !errors.Is(e, fs.ErrNotExist) {
+				err = fmt.Errorf("%w; record %s may be stored all the same, since it could not be removed either (%v): look for it before you repeat this", err, r.ID, e)
+			}
+		}
+		return err
 	})
 	if err != nil {
 		return Record{}, err

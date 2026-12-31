@@ -469,27 +469,3 @@ func runDesignSend(in invocation) (result, error) {
 		},
 	}, nil
 }
-
-func runTaskCancel(in invocation) (result, error) {
-	id, err := oneTask(in.args)
-	if err != nil {
-		return result{}, err
-	}
-	who, err := currentActor(in.ctx)
-	if err != nil {
-		return result{}, err
-	}
-	now, err := look(in.ctx)
-	if err != nil {
-		return result{}, err
-	}
-	by := handoff.Party{Role: handoff.RoleUser}
-	if !who.user {
-		by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner}
-	}
-	t, err := in.store.CancelSent(id, now.server, by)
-	if err != nil {
-		return result{}, err
-	}
-	return answered(in, t, func(w io.Writer, _ *handoff.State) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) })
-}

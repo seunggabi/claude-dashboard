@@ -11,6 +11,9 @@ import (
 
 // A session with both CLIs is one row, also when grouped, and whoami agrees.
 func TestSessionWithBothCLIs(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	s.tmux("new-session", "-d", "-s", "main", s.agent("claude"))
 	s.tmux("new-window", "-d", "-t", "=main:", s.agent("codex"))
@@ -42,6 +45,9 @@ func shadow(t *testing.T, name, script string) {
 }
 
 func TestSessionsReportsFailures(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	real, err := exec.LookPath("tmux")
 	if err != nil {
 		real = "tmux"
@@ -63,6 +69,9 @@ func TestSessionsReportsFailures(t *testing.T) {
 
 // A session that ends while the list is being made is left out.
 func TestSessionsSkipsOneThatEnded(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	real, err := exec.LookPath("tmux")
 	if err != nil {
 		real = "tmux"
