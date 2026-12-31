@@ -131,28 +131,20 @@ func (s *Store) ApproveResult(result string, by Party) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	for again := 3; ; again-- {
-		t, _ := st.Task(task)
-		if by.Role != RoleDesigner || by.ID == "" || by.ID != t.Designer.ID {
-			return Task{}, fmt.Errorf("%w: only its designer can approve a result of task %s", ErrRefused, task)
-		}
-		if st.Approved(task) == result {
-			return t, nil
-		}
-		d := Draft{Kind: KindTaskApprove, Link: t.Link, Task: task, State: StateDone, From: by, To: t.Assignee, ReplyTo: result}
-		_, failed := s.Append(d, func(st *State) error { return st.approvable(result) })
-		if st, err = s.State(); err != nil {
-			return Task{}, cmp.Or(failed, err)
-		}
-		now, _ := st.Task(task)
-		switch {
-		case failed == nil || st.Approved(task) == result:
-			return now, nil
-		case again > 0 && now.Link != t.Link: // it was assigned meanwhile
-			continue
-		}
+	t, _ := st.Task(task)
+	if by.Role != RoleDesigner || by.ID == "" || by.ID != t.Designer.ID {
+		return Task{}, fmt.Errorf("%w: only its designer can approve a result of task %s", ErrRefused, task)
+	}
+	d := Draft{Kind: KindTaskApprove, Link: t.Link, Task: task, State: StateDone, From: by, To: t.Assignee, ReplyTo: result}
+	_, failed := s.Append(d, func(st *State) error { return st.approvable(result) })
+	if st, err = s.State(); err != nil {
+		return Task{}, cmp.Or(failed, err)
+	}
+	if failed != nil && st.Approved(task) != result {
 		return Task{}, failed
 	}
+	t, _ = st.Task(task)
+	return t, nil
 }
 
 // approvable refuses a result that cannot be read or that was made for a design

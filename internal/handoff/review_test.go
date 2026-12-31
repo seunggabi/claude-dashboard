@@ -197,6 +197,19 @@ func TestResultForAnOutdatedDesign(t *testing.T) {
 	}
 }
 
+// A newer version was approved, but this program reads its text in another way.
+func TestResultWhenTheNewerDesignCannotBeUsed(t *testing.T) {
+	s, l, _, _, r := submittedTask(t)
+	newer := mustAppend(t, s, Draft{Kind: KindDesign, From: l.Designer, ReplyTo: r.Version, Body: "x", Data: []byte(`{"version":2,"digest":"x"}`)})
+	if d, err := mustState(t, s).Outdated(r.Version); d != nil || err != nil {
+		t.Errorf("not approved: %+v, %v", d, err)
+	}
+	mustAppend(t, s, Draft{Kind: KindApproval, From: user, ReplyTo: newer.ID, Data: []byte("{}")})
+	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), newer.ID) {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The rules hold for the log too, whoever wrote it.
 func TestReviewRecords(t *testing.T) {
 	s, l, _, task, r := submittedTask(t)
