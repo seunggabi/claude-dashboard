@@ -237,6 +237,8 @@ If a session with the same name already exists, `new` attaches to it instead. Wi
 
 Flags other than `--name`, `--path`, `--cli`, `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
 
+`-h` and `--help` before `--` print the help of claude-dashboard and start nothing; for the help of the agent write `new -- --help`. The other commands refuse an option they do not know with exit status 2 (`hook` with 1, because Claude Code takes 2 from a hook as an order to stop). A name or directory that starts with a dash is written as `new --name=-x`, `attach -- -x` and `new --path ./-dir`.
+
 `--args` is put into the shell command as it is, so `--args "--model opus"` becomes two arguments; the characters `` ` ; | & ( ) { } $ < > `` are refused there.
 
 For `claude`:

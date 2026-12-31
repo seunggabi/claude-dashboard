@@ -1,0 +1,96 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCheckArgs(t *testing.T) {
+	for line, want := range map[string]string{
+		"": "", "--version": "", "-v": "", "status": "", "setup": "", "setup --dry-run": "", "hook active": "",
+		"attach cd-x": "", "attach -- -x": "", "attach -- --help": "", "handoff --nope": "", "handoff --help": "",
+		"new -r": "", "new k2 -c --model opus": "", "new -- --help": "", "new --args --help": "", "new --args -h k2": "",
+
+		"--help": "help", "-h": "help", "--version --help": "help",
+		"new --help": "help", "new -h": "help", "new k2 --help": "help", "new --name -h": "help", "new --path --help": "help",
+		"new --args -c --help": "help", "attach --help": "help", "attach x -h": "help", "status -h": "help", "hook --help": "help",
+		"setup --help": "help", "setup --nope -h": "help",
+
+		"--nope": "--nope", "-x": "-x", "attach --nope": "--nope", "attach x --nope": "--nope", "status --nope": "--nope",
+		"hook --nope": "--nope", "setup --nope": "--nope", "setup --dry-run=1": "--dry-run=1", "setup dry-run": "dry-run", "setup -- x": "--",
+	} {
+		help, err := checkArgs(strings.Fields(line))
+		got := ""
+		switch {
+		case help:
+			got = "help"
+		case err != nil:
+			got = strings.Split(err.Error(), `"`)[1]
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+// Help and a refusal come before anything that has an effect: no session, no setup,
+// no hook state and nothing under HOME.
+func TestOptionsHaveNoEffect(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude-dashboard")
+	// A release version would write the version cache.
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	fake, home := t.TempDir(), t.TempDir()
+	calls := filepath.Join(fake, "calls")
+	for _, name := range []string{"tmux", "claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(fake, name), []byte("#!/bin/sh\necho \"$0 $*\" >>'"+calls+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for line, want := range map[string]int{
+		"--help": 0, "-h": 0, "new --help": 0, "new -h": 0, "new --cli codex x --help": 0, "attach -h": 0, "setup --help": 0, "status --help": 0,
+		"hook --help": 0, "hook -h": 0, "handoff --help": 0, "handoff enable --help": 0,
+		"--nope": 2, "attach --nope": 2, "setup --nope": 2, "status --nope": 2, "handoff enable --nope": 2, "hook --nope": 1,
+	} {
+		cmd := exec.Command(bin, strings.Fields(line)...)
+		cmd.Dir = t.TempDir()
+		cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH"), "TMUX_TMPDIR=" + fake, "TMUX_PANE=%0"}
+		var out, errOut strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		_ = cmd.Run()
+		if code := cmd.ProcessState.ExitCode(); code != want || strings.Contains(out.String(), "Usage:") != (want == 0) || (errOut.Len() > 0) != (want != 0) {
+			t.Errorf("%q: exit %d, want %d, %s%s", line, code, want, out.String(), errOut.String())
+		}
+	}
+	if data, err := os.ReadFile(calls); err == nil {
+		t.Errorf("programs were run:\n%s", data)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Errorf("written under HOME: %v, %v", entries, err)
+	}
+}
+
+// The documented ways to write a name or a directory that starts with a dash.
+func TestNamesWithADash(t *testing.T) {
+	s := newSandbox(t)
+	if err := os.Mkdir(filepath.Join(s.work, "-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.run("new", "--name=-x", "--path", "./-dir")
+	if dir, err := s.tmux("display-message", "-p", "-t", "=cd--x:", "#{pane_current_path}"); err != nil || filepath.Base(strings.TrimSpace(dir)) != "-dir" {
+		t.Errorf("directory %q, %v, sessions %v", dir, err, s.sessions())
+	}
+	if out := s.run("new", "--path", "-dir"); !strings.Contains(out, "./-dir") || len(s.sessions()) != 1 {
+		t.Errorf("an option as the directory: %s, sessions %v", out, s.sessions())
+	}
+	if _, err := s.tmux("rename-session", "-t", "=cd--x", "--", "-x"); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.run("attach", "--", "-x"); strings.Contains(out, "unknown option") || strings.Contains(out, "can't find") {
+		t.Errorf("attach: %s", out)
+	}
+}
