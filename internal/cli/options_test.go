@@ -19,6 +19,7 @@ func TestCheckArgs(t *testing.T) {
 		"--help": "help", "-h": "help", "--version --help": "help",
 		"new --help": "help", "new -h": "help", "new k2 --help": "help", "new --name -h": "help", "new --path --help": "help",
 		"new --args -c --help": "help", "attach --help": "help", "attach x -h": "help", "status -h": "help", "hook --help": "help",
+		"pair": "", "pair --dry-run": "", "pair -- --nope": "", "pair -h": "help", "pair --nope": "--nope", "pair x": "x",
 		"setup --help": "help", "setup --nope -h": "help",
 
 		"--nope": "--nope", "-x": "-x", "attach --nope": "--nope", "attach x --nope": "--nope", "status --nope": "--nope",
@@ -59,7 +60,7 @@ func TestOptionsHaveNoEffect(t *testing.T) {
 	}
 	for line, want := range map[string]int{
 		"--help": 0, "-h": 0, "new --help": 0, "new -h": 0, "new --cli codex x --help": 0, "attach -h": 0, "setup --help": 0, "status --help": 0,
-		"hook --help": 0, "hook -h": 0, "handoff --help": 0, "handoff enable --help": 0,
+		"hook --help": 0, "hook -h": 0, "handoff --help": 0, "handoff enable --help": 0, "pair --help": 0, "pair --nope": 2, "pair x": 2,
 		"--nope": 2, "attach --nope": 2, "setup --nope": 2, "status --nope": 2, "handoff enable --nope": 2, "hook --nope": 1, "hook -- --help": 1, "hook x": 1,
 	} {
 		cmd := exec.Command(bin, strings.Fields(line)...)
@@ -97,7 +98,7 @@ func TestHelpIsComplete(t *testing.T) {
 	for _, want := range []string{
 		"agent9s setup", "agent9s new", "agent9s attach", "agent9s status",
 		"agent9s hook", "agent9s handoff COMMAND", "agent9s handoff --help",
-		"agent9s mcp ",
+		"agent9s mcp ", "agent9s pair ",
 		"docs/handoff-start.md", "handoff sessions have more keys: ?",
 	} {
 		if !strings.Contains(help, want) {

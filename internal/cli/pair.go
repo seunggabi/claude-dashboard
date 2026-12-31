@@ -1,0 +1,264 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/app"
+	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
+	"github.com/seunggabi/claude-dashboard/internal/session"
+)
+
+// startTimeout is how long an agent may take to show up in its new session.
+const startTimeout = 15 * time.Second
+
+// pairEnd is one of the two sessions of a pair.
+type pairEnd struct {
+	role, cli string
+	prompt    string // its first instruction
+	opts      app.NewOptions
+	plan      app.SessionPlan
+}
+
+// pairPrompts are the first instructions of the two sessions.
+func pairPrompts(task string) (designer, implementer string) {
+	designer = "Run `agent9s handoff guide designer` and follow it. Then "
+	if task = strings.TrimSpace(task); task == "" {
+		designer += "ask me what to design."
+	} else {
+		designer += "write a design for: " + task
+	}
+	return designer, "Run `agent9s handoff guide implementer` and follow it. Wait for a task."
+}
+
+// parsePairArgs reads what follows "pair". The task comes after "--" only, so that a
+// mistyped option is not sent to an agent.
+func parsePairArgs(args []string) (task string, dryRun bool, err error) {
+	for i, a := range args {
+		switch {
+		case a == "--":
+			return strings.Join(args[i+1:], " "), dryRun, nil
+		case a == "--dry-run":
+			dryRun = true
+		case strings.HasPrefix(a, "-"):
+			return "", false, fmt.Errorf("unknown option %q", a)
+		default:
+			return "", false, fmt.Errorf("pair takes no argument %q: put the task after --, as in: agent9s pair -- \"Add a --json option\"", a)
+		}
+	}
+	return "", dryRun, nil
+}
+
+// runPair starts a Codex and a Claude session for the current directory, or takes the
+// ones that run, links them and opens the one of Codex. Every step looks at what is
+// there already, so that a second run goes on where the first one failed. It types
+// nothing into a session: a new one gets its instruction as the prompt it starts with.
+func runPair(args []string) error {
+	task, dryRun, err := parsePairArgs(args)
+	if err != nil {
+		return err
+	}
+	if err := handoffcli.CheckUser(context.Background(), "open a pair"); err != nil {
+		return err
+	}
+	project, on, err := handoffcli.Project()
+	if err != nil {
+		return err
+	}
+	dir, err := session.ResolvePath(".")
+	if err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	name := defaultSessionName(dir, home)
+
+	designer, implementer := pairPrompts(task)
+	ends := []*pairEnd{{role: "designer", cli: "codex", prompt: designer}, {role: "implementer", cli: "claude", prompt: implementer}}
+	for _, e := range ends { // both, before anything is changed
+		e.opts = app.NewOptions{DefaultName: name, Agent: e.cli, Rest: []string{e.prompt}, DryRun: true}
+		if e.plan, err = app.CreateSession(e.opts); err != nil {
+			return err
+		}
+	}
+
+	fmt.Printf("Project:  %s\n", project)
+	if on {
+		fmt.Println("Handoff:  on")
+	} else {
+		fmt.Println("Handoff:  off, to be turned on for this project")
+	}
+	for _, e := range ends {
+		what := "running already"
+		if !e.plan.Exists {
+			what = "new: " + e.plan.Command
+		}
+		fmt.Printf("%-9s %s (%s), %s\n", strings.ToUpper(e.cli[:1])+e.cli[1:]+":", e.plan.SessionName(), e.role, what)
+	}
+	if dryRun {
+		fmt.Printf("Then the two are linked and %s opens. Nothing was changed.\n", ends[0].plan.SessionName())
+		return nil
+	}
+
+	if !on {
+		if !isInteractive() {
+			return errors.New("handoff is off for this project and there is no terminal to ask on: turn it on with \"agent9s handoff enable\"")
+		}
+		fmt.Print("\nHandoff lets the two sessions pass designs and reviews through files in your home directory.\nTurn it on for this project? [y/N] ")
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			return errors.New("handoff stays off: nothing was changed")
+		}
+		if err := handoffJSON(nil, "enable"); err != nil {
+			return err
+		}
+	}
+
+	for _, e := range ends {
+		if err := e.start(); err != nil {
+			return fmt.Errorf("%w\n%s\nWhen that is solved, run the same command again: it goes on with what is there", err, whatRuns(ends))
+		}
+	}
+	if err := linkPair(ends[0].plan.SessionName(), ends[1].plan.SessionName()); err != nil {
+		return fmt.Errorf("the sessions are not linked: %w\n%s\nWhen that is solved, run the same command again", err, whatRuns(ends))
+	}
+
+	reused := false
+	for _, e := range ends {
+		if e.plan.Exists {
+			reused = true
+			fmt.Printf("\n%s was running already, and nothing is typed into it. Unless it knows its role, write this to it:\n\n  %s\n", e.plan.SessionName(), e.prompt)
+		}
+	}
+	open := ends[0].plan.SessionName()
+	fmt.Printf("\nClaude is in the other session: agent9s attach %s\n", ends[1].plan.SessionName())
+	if !isInteractive() {
+		fmt.Printf("Open Codex with: agent9s attach %s\n", open)
+		return nil
+	}
+	if reused { // the session would cover the text to copy
+		fmt.Printf("Press Enter to open %s. ", open)
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	return app.ExecAttach(open)
+}
+
+// start creates the session, unless it runs, and waits until its agent is there.
+func (e *pairEnd) start() error {
+	name := e.plan.SessionName()
+	if !e.plan.Exists {
+		opts := e.opts
+		opts.DryRun = false
+		if _, err := app.CreateSession(opts); err != nil {
+			return err
+		}
+	}
+	for deadline := time.Now().Add(startTimeout); ; time.Sleep(200 * time.Millisecond) {
+		var found struct {
+			Sessions []struct {
+				Name string
+				CLIs []string
+			}
+		}
+		err := handoffJSON(&found, "sessions")
+		if err != nil && time.Now().After(deadline) {
+			return err
+		}
+		for _, s := range found.Sessions {
+			if s.Name == name && slices.Contains(s.CLIs, e.cli) {
+				if !e.plan.Exists {
+					fmt.Printf("Started %s.\n", name)
+				}
+				return nil
+			}
+		}
+		if e.plan.Exists && err == nil {
+			return fmt.Errorf("session %s is there, but %s does not run in it: start it there, or end the session", name, e.cli)
+		}
+		if now, err := app.CreateSession(e.opts); err == nil && !now.Exists {
+			return fmt.Errorf("session %s ended right after its start: check that %s is installed and starts here", name, e.cli)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s did not start in session %s: look at it with: agent9s attach %s", e.cli, name, name)
+		}
+	}
+}
+
+// whatRuns tells which sessions of the pair are there now.
+func whatRuns(ends []*pairEnd) string {
+	var there []string
+	for _, e := range ends {
+		if now, err := app.CreateSession(e.opts); err == nil && now.Exists {
+			there = append(there, now.SessionName()+" ("+e.cli+")")
+		}
+	}
+	if len(there) == 0 {
+		return "Neither session is running."
+	}
+	return "Running: " + strings.Join(there, " and ") + "."
+}
+
+// linkPair links the two sessions, unless they are. After a restart of tmux the link of
+// the sessions with these names is confirmed: it may have tasks.
+func linkPair(designer, implementer string) error {
+	type end struct {
+		Name string
+		Gone bool
+	}
+	type link struct {
+		ID, State, Reason     string
+		Designer, Implementer end
+	}
+	var before struct{ Links []link }
+	if err := handoffJSON(&before, "link", "status"); err != nil {
+		return err
+	}
+	var made struct{ Link link }
+	step := []string{"link", "create", designer, implementer}
+	for _, l := range before.Links {
+		if l.State == "suspended" && l.Designer.Name == designer && l.Implementer.Name == implementer {
+			step = []string{"link", "confirm", l.ID}
+		}
+	}
+	if err := handoffJSON(&made, step...); err != nil {
+		return err
+	}
+	if made.Link.State != "active" {
+		return fmt.Errorf("link %s is %s: %s; see \"agent9s handoff link status\"", made.Link.ID, made.Link.State, made.Link.Reason)
+	}
+	fmt.Printf("Linked %s and %s.\n", designer, implementer)
+	for _, l := range before.Links {
+		if l.ID != made.Link.ID && l.Designer.Name == designer && !l.Designer.Gone && l.Implementer.Gone {
+			fmt.Printf("Link %s to a session that has ended is still open, and Codex has to name a session when it sends a design. Give its tasks to the new session or close it, see \"When a task is stuck\" in docs/handoff-start.md.\n", l.ID)
+		}
+	}
+	return nil
+}
+
+// handoffJSON runs a handoff command, with all its checks, and reads its data into v.
+func handoffJSON(v any, args ...string) error {
+	var out bytes.Buffer
+	code := handoffcli.Run(append([]string{"--json"}, args...), strings.NewReader(""), &out, io.Discard)
+	var answer struct {
+		Data  json.RawMessage
+		Error struct{ Message string }
+	}
+	if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
+		return fmt.Errorf("handoff %s: exit code %d: %w", args[0], code, err)
+	}
+	if code != 0 {
+		return errors.New(answer.Error.Message)
+	}
+	if v == nil {
+		return nil
+	}
+	return json.Unmarshal(answer.Data, v)
+}
