@@ -72,7 +72,7 @@ func readStart(ctx context.Context, task, top string, inGit bool, v DesignVersio
 	}
 	next := "check out a commit first"
 	if head != "" {
-		next = "if the user agrees to start here, confirm this commit: " + head
+		next = "bring this checkout to the commit of the design or, if the user agrees to start here, repeat the command with --head " + head
 	}
 	return Start{}, fmt.Errorf("%w: task %s was not started: the design was written on %s, but the checkout is on %s%s; %s",
 		ErrRefused, task, commitName(v.Git.Commit), commitName(head), diff, next)

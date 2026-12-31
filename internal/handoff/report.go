@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// KindTaskProgress says where the work on an accepted task stands. It changes
-	// no state. The first line of the body is the current step, the rest what is
+	// KindTaskProgress says where the work on a task stands. It changes no state,
+	// except that the first one after a change request takes up the work again. The first line of the body is the current step, the rest what is
 	// left.
 	KindTaskProgress = "task.progress"
 	// KindTaskBlock stops the work on a task that cannot go on. The first line of
@@ -38,8 +38,16 @@ func (s *Store) ReportProgress(task, server string, by Party, body string) (Task
 	if _, _, ok := twoParts(body); !ok {
 		return Task{}, fmt.Errorf("%w: task %s: progress needs the current step on the first line and what is left on the lines after it", ErrInvalid, task)
 	}
-	_, t, err := s.sendTask(Draft{Kind: KindTaskProgress, Task: task, From: by, Body: body}, server, taskSend{})
+	_, t, err := s.sendTask(Draft{Kind: KindTaskProgress, Task: task, From: by, Body: body}, server, taskSend{state: Task.afterProgress})
 	return t, err
+}
+
+// afterProgress returns the state that a progress report leads to, "" for no change.
+func (t Task) afterProgress() TaskState {
+	if t.State == StateChangesRequested {
+		return StateAccepted
+	}
+	return ""
 }
 
 // Progress returns the reports on a task, oldest first.

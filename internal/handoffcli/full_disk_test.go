@@ -38,7 +38,7 @@ func fullDisk(t *testing.T, f func()) {
 // readOnly are the commands that store nothing. TestHostileTextInEveryCommand checks
 // that they do not.
 var readOnly = []string{"sessions", "whoami", "design template", "design show", "design diff", "design preview",
-	"task wait", "task list", "task show", "task history", "inbox list", "inbox show", "inbox wait", "thread", "prune preview", "link status"}
+	"task wait", "task list", "task show", "task history", "task template", "task compare", "task reviews", "inbox list", "inbox show", "inbox wait", "thread", "prune preview", "link status"}
 
 // commandName is the entry of the table that args call.
 func commandName(args []string) string {
@@ -57,7 +57,7 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 	s, repo := newProject(t)
 	mailbox := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff")
 	const secret = "secret step\nsecret rest"
-	design := func(name string) string { return strings.Replace(designText, "- B", "- secret "+name, 1) }
+	design := func(name string) string { return strings.Replace(checkedDesign, "- B", "- secret "+name, 1) }
 	tried := map[string]bool{}
 	step := func(session, stdin string, args ...string) {
 		t.Helper()
@@ -112,11 +112,16 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 	step("design", secret, "task", "answer", last())
 	step("impl", secret, "task", "block", task)
 	step("impl", secret, "task", "resolve", task)
+	step("impl", form(t, task), "task", "submit", task)
+	step("design", "- `.`: secret", "task", "revise", last())
+	step("impl", secret, "task", "progress", task)
 	step("design", "", "task", "interrupt", task)
 	step("", "", "task", "assign", task, "implementer", l)
 	step("impl", "", "task", "accept", task)
 	step("design", "", "task", "cancel", task)
 	step("impl", secret, "task", "stop", task)
+	approved := s.started(design("three"))
+	step("design", "", "task", "approve", s.submitted(approved).ID)
 	rejected := s.newTask(design("two")).ID
 	step("impl", secret, "task", "reject", rejected)
 	step("design", "", "inbox", "ack", last())

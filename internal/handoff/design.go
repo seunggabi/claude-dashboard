@@ -349,7 +349,7 @@ func (s *Store) SaveDesign(in DesignInput) (DesignVersion, error) {
 	var wrong []Problem
 	data.Attachments, data.Excluded, wrong = attach(top, in.Attach)
 	if problems = append(problems, wrong...); len(problems) > 0 {
-		return DesignVersion{}, &DesignError{problems}
+		return DesignVersion{}, &DesignError{Problems: problems}
 	}
 
 	st, err := s.State()
