@@ -321,6 +321,13 @@ func TestNoAnswer(t *testing.T) {
 			t.Errorf("get_session: %s", text)
 		}
 
+		// Sessions outside tmux are listed all the same.
+		f.write("ps", "PID PPID TTY %CPU %MEM ARGS\n100 1 ttys900 0.0 0.0 claude\n")
+		list = listOutput{}
+		if text, failed := call(t, c, "list_sessions", nil, &list); failed || names(list) != "terminal/ttys900=terminal" || list.Complete || !strings.Contains(text, note) {
+			t.Errorf("with a session outside tmux: %s", text)
+		}
+
 		// The second look finds the server that was too busy for the first.
 		f.program("tmux", `[ -f "$D/asked" ] || { : >"$D/asked"; `+strings.Trim(none, "{}")+" }\n"+fakeTmux)
 		f.write("list", listing(row{name: "cd-api", quiet: time.Hour, path: "/w/api"}))
