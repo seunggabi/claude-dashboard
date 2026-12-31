@@ -123,12 +123,14 @@ func TestDesignFromDraftToTask(t *testing.T) {
 		must[linkReply](t, "link", "pause", l.ID)
 		refuse(t, 4, "paused", "design", "send", v1.ID)
 		must[linkReply](t, "link", "resume", l.ID)
-		// Accepted: no longer to be taken back.
+		// Accepted: no longer to be taken back, but the implementer can be asked.
 		self, peer := handoff.Party{ID: impl, Role: handoff.RoleImplementer}, handoff.Party{ID: l.Designer.Instance, Role: handoff.RoleDesigner}
 		if _, err := projectStore(t).Append(handoff.Draft{Kind: "task.accept", Link: l.ID, Task: next.Task.ID, State: handoff.StateAccepted, From: self, To: peer}, nil); err != nil {
 			t.Fatal(err)
 		}
-		refuse(t, 6, "accepted", "task", "cancel", next.Task.ID)
+		if got := must[taskReply](t, "task", "cancel", next.Task.ID); got.Task.State != handoff.StateCancelRequested {
+			t.Errorf("got %+v", got)
+		}
 	})
 }
 

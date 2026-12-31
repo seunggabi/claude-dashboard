@@ -408,6 +408,13 @@ func runTaskShow(in invocation) (result, error) {
 	if start, ok := st.TaskStart(id); ok {
 		data["start"] = start
 	}
+	sessions := taskSessions(in.ctx, st, t)
+	if sessions != nil {
+		data["sessions"] = sessions
+	}
+	if c, ok := st.Cancellation(id); ok {
+		data["cancellation"] = c
+	}
 	return result{
 		data: data,
 		text: func(w io.Writer) {
@@ -415,6 +422,8 @@ func runTaskShow(in invocation) (result, error) {
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
 			}
+			writeRecovery(w, t, sessions)
+			writeCancellation(w, st, id)
 			if why := st.Rejection(id); why != "" {
 				writeQuoted(w, "Reason", why)
 			}
@@ -601,11 +610,13 @@ func writeStart(w io.Writer, st *handoff.State, task string) {
 	if start.OtherBase {
 		fmt.Fprintln(w, "That is not the commit the design was written on; the start here was confirmed.")
 	}
-	c := start.Changes
-	if c == nil {
-		return
+	if start.Changes != nil {
+		writeChanges(w, "Files that were changed before the start", *start.Changes)
 	}
-	fmt.Fprintf(w, "Files that were changed before the start: %d\n", len(c.Files)+c.NotListed)
+}
+
+func writeChanges(w io.Writer, title string, c handoff.Changes) {
+	fmt.Fprintf(w, "%s: %d\n", title, len(c.Files)+c.NotListed)
 	for _, f := range c.Files {
 		// The exact bytes of a name that is not UTF-8.
 		name := f.Path
