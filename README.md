@@ -1,6 +1,6 @@
 # claude-dashboard
 
-**k9s-style TUI for managing Claude Code sessions with real-time monitoring, conversation history, and process-based session detection.**
+**k9s-style terminal dashboard for Claude Code and Codex CLI sessions in tmux: see what each one does, attach, create and kill. An optional handoff lets Codex design and review while Claude does the work.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![GitHub Stars](https://img.shields.io/github/stars/seunggabi/claude-dashboard?style=social)](https://github.com/seunggabi/claude-dashboard/stargazers)
@@ -20,6 +20,8 @@
 > **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts a claude-dashboard session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
 
 > **Using ChatGPT's Codex CLI?** `codex` sessions are listed, created and attached too, with a few limits. See [Codex CLI sessions](#codex-cli-sessions).
+
+> **Using both?** With the handoff, Codex writes a design, you approve it, Claude does the work and Codex reviews the result. It is off by default and tested with stand-ins only. See [Handoff between Codex and Claude](#handoff-between-codex-and-claude-off-by-default).
 
 ## Quick Start
 
@@ -70,7 +72,7 @@ On the first run in a terminal, claude-dashboard offers to set up its tmux integ
 Setup:
 
 - installs three helper scripts to `~/.local/bin/`
-- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback
+- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, `Ctrl+B g` dashboard popup, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback. It replaces your own `status-right`, `terminal-overrides` and bindings of these keys, and your values of `history-limit`, `mouse`, `status-interval` and `status-right-length`
 - backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds the Claude Code hooks shown in [Exact status with Claude Code hooks](#exact-status-with-claude-code-hooks), which report each session's exact state. Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
 
 To preview the changes without applying them, run `claude-dashboard setup --dry-run`. To never be offered setup (for example on a shared machine), set `CLAUDE_DASHBOARD_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
@@ -121,19 +123,20 @@ claude-dashboard setup
 
 ### The Problem
 
-Running multiple Claude Code sessions across different projects quickly becomes unmanageable:
+Running multiple Claude Code or Codex sessions across different projects quickly becomes unmanageable:
 
-- **Lost sessions** - Terminal closed? Session gone. What was Claude doing?
+- **Lost sessions** - Terminal closed? Session gone. What was the agent doing?
 - **No overview** - Which session is active? How long has it been running? What are resource usage patterns?
 - **Context switching** - Constantly hunting through terminal tabs, tmux windows, and scattered `.jsonl` logs.
 - **Session discovery** - Sessions hidden in tmux, terminal tabs, or started by other tools.
 
 ### The Solution
 
-claude-dashboard gives you a **single pane of glass** for all your Claude Code sessions:
+claude-dashboard gives you a **single pane of glass** for all your Claude Code and Codex sessions:
 
-- **Unified session detection** - Finds Claude sessions in tmux, terminal tabs, and anywhere in the process tree
+- **Unified session detection** - Finds Claude and Codex sessions in tmux, in terminal tabs, and anywhere in the process tree
 - **Conversation history** - View Claude's past interactions directly from the dashboard
+- **Handoff** - Pass designs, questions and reviews between a Codex and a Claude session (optional)
 - **Real-time monitoring** - CPU, memory, status, and uptime at a glance
 - **Session persistence** - Sessions keep running in tmux; detach anytime and come back
 - **Single binary** - One `brew install` and you're done
@@ -162,7 +165,7 @@ Sessions run inside tmux - close your terminal, shut your laptop, and come back 
 | `esc`     | Go back / cancel                           |
 | `q`       | Quit                                       |
 
-With [handoff](docs/handoff.md) turned on for a project (`claude-dashboard handoff enable`) and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
+With the [handoff](#handoff-between-codex-and-claude-off-by-default) turned on for a project and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
 
 | Key       | View         | Action                                                                                 |
 |-----------|--------------|----------------------------------------------------------------------------------------|
@@ -184,7 +187,21 @@ With [handoff](docs/handoff.md) turned on for a project (`claude-dashboard hando
 | `esc` | Back to dashboard                |
 | `q`   | Quit                             |
 
+For a session with a handoff link, `↑` / `↓`, `p`, `b`, `v`, `w` and `a` work here too, see the table above. In the texts that `v`, `w` and `a` open, `esc` goes back to the detail view.
+
+### Overview
+
+| Key                     | Action                          |
+|-------------------------|---------------------------------|
+| `↑` / `k`, `↓` / `j`    | Move cursor                     |
+| `enter`                 | Attach to session               |
+| `r`                     | Refresh                         |
+| `esc` / `o`             | Back to dashboard               |
+| `q`                     | Quit                            |
+
 ### Logs Viewer
+
+Also shows the git changes (`g`).
 
 | Key             | Action            |
 |-----------------|-------------------|
@@ -202,7 +219,7 @@ These are tmux bindings added by `claude-dashboard setup`, plus the tmux default
 |------------|-----------------------------------------------------------|
 | `Ctrl+B d` | Detach and return to the dashboard                        |
 | `Ctrl+B g` | Open the dashboard in a popup; `enter` switches to the selected session, `q` closes it (tmux 3.2+) |
-| `Ctrl+S`   | Save the entire pane history to a file in `~/Desktop/`    |
+| `Ctrl+S`   | Save the entire pane history to a file in `~/Desktop/`, or in `~` without that directory |
 | `F12`      | Toggle mouse mode (ON: scroll with mouse, OFF: easy text select) |
 | `Ctrl+B [` | Scroll history in copy mode, `q` to exit                  |
 
@@ -210,13 +227,13 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 
 ## Features
 
-- **Session Dashboard** - All Claude sessions in one table with real-time status, CPU/memory, and uptime (auto-refreshes every 2s).
+- **Session Dashboard** - All Claude and Codex sessions in one table with real-time status, CPU/memory, and uptime (refreshes every 2s by default).
 - **Session Detection** - Lists tmux sessions created by claude-dashboard, any other tmux session with `claude` or `codex` in its process tree, and Claude or Codex processes running in plain terminal tabs.
-- **Log Viewer** (`l`) - For tmux sessions, the pane scrollback. For terminal sessions, the conversation history from the `.jsonl` files in `~/.claude/projects/`.
+- **Log Viewer** (`l`) - For tmux sessions, the pane scrollback. For Claude in a terminal tab, the conversation history from the `.jsonl` files in `~/.claude/projects/`.
 - **Attach / Detach** (`enter` / `Ctrl+B d`) - Attach to tmux sessions and return to the dashboard on detach. Terminal sessions are read-only: they can be viewed but not attached or killed.
-- **Overview** - Press `o` to see every session at once: its title, the last prompt you typed, and its unfinished todos. Read from the Claude Code conversation log, so nothing has to be configured.
+- **Overview** - Press `o` to see every session at once: its title, the last prompt you typed, and its unfinished todos. Read from the Claude Code conversation log, so nothing has to be configured; `codex` sessions show none of this.
 - **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from claude-dashboard, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
-- **Git Changes** (`g`) - `git status` and `git diff HEAD` of the session's directory, so you can see what an agent changed without attaching. New (untracked) files are listed by name only, and output over 2 MB is cut. No program that git config names is run for this (fsmonitor, external diff, textconv, filters such as git-lfs), so a file a filter converts can show as changed.
+- **Git Changes** (`g`) - `git status` and `git diff HEAD` of the session's directory, so you can see what an agent changed without attaching. New (untracked) files are listed by name only, and output over 2 MB is cut. No program that git config names is run for this (fsmonitor, external diff, textconv, filters such as git-lfs), so a file a filter converts can show as changed. If the git configuration has a filter, this needs git 2.31 or newer.
 - **CLI Column** - Shows whether a session runs `claude` or `codex`. The filter matches it too. Hidden when the terminal is narrower than 124 columns.
 - **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`. With `notify: true` and linked [handoff](docs/handoff.md) sessions there is also one for each new question and each review request between them. It names the two sessions and never holds any text of a message. The dashboard sends it while it is open, and otherwise `claude-dashboard status`, so it needs one of the two; `notify_questions: false` and `notify_reviews: false` turn them off separately.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
@@ -225,19 +242,46 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 
 Codex writes a design, you approve it, Claude does the work, and Codex reviews the result. The two sessions pass their messages through local files. Nothing is typed into a session, and nothing is merged or committed for you.
 
-What you do yourself (the commands of steps 1 and 3 in a terminal outside tmux):
+It has been tested with stand-in programs named `codex` and `claude`, not yet with the real ones.
 
-1. Start both sessions, turn handoff on in the repository with `claude-dashboard handoff enable`, and link them with `claude-dashboard handoff link create <codex session> <claude session>`.
-2. Tell each agent to run `claude-dashboard handoff guide designer` or `claude-dashboard handoff guide implementer` and to follow it.
-3. Read the design and approve it. At the end, look at the changes and merge or commit them.
+To try it, run this in a terminal **outside tmux**. Only you can turn handoff on, and not from inside a session.
 
-If a session ends or a task waits too long, `claude-dashboard handoff task show <task>` says so, and you can give the task to another session or cancel it: see [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck).
+```bash
+cd ~/app                                               # your repository
+claude-dashboard new --cli codex --name design         # opens the session; leave it with Ctrl+B d
+claude-dashboard new --cli claude --name impl          # the same
+claude-dashboard handoff enable                        # for this repository only
+claude-dashboard handoff link create cd-design cd-impl # designer first
+```
 
-`claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary. Guides: [start in one directory](docs/handoff-start.md), [separate worktrees](docs/handoff-worktrees.md).
+Open each session with `claude-dashboard attach cd-design` or `claude-dashboard attach cd-impl`, and write to its agent:
+
+- To Codex: Run `claude-dashboard handoff guide designer` and follow it. Then write a design for: ...
+- To Claude: Run `claude-dashboard handoff guide implementer` and follow it. Wait for a task.
+
+Codex tells you the ID of its design. Read and approve it, again outside tmux:
+
+```bash
+claude-dashboard handoff design show <design>
+claude-dashboard handoff design approve <design>
+```
+
+Tell Codex that it is approved. It sends the design as a task, Claude does the work and submits a result, and Codex asks for changes or approves it. Follow the task here:
+
+```bash
+claude-dashboard handoff task list                     # open tasks with their IDs
+claude-dashboard handoff task show <task>              # design, questions and result of one task
+```
+
+Once Codex has approved the result, `task show` calls the task `done`. The changes are in your checkout: look at them and commit them yourself.
+
+`claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary.
+
+Read more: [start in one directory](docs/handoff-start.md) (the same steps with their output), [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck), [separate worktrees](docs/handoff-worktrees.md), [design notes](docs/handoff.md). `claude-dashboard handoff --help` lists all commands.
 
 ### Create Session
 
-**TUI**: Press `n` to create interactively. **CLI**:
+**TUI**: Press `n` and enter a name and a directory. **CLI**:
 
 ```bash
 claude-dashboard new                   # Auto-name from current directory
@@ -262,7 +306,7 @@ If a session with the same name already exists, `new` attaches to it instead. Wi
 
 `--dry-run` prints the session name, path, CLI, command and whether `new` would create the session, attach to an existing one, or stop because the name is taken. Whenever `new` would fail, `--dry-run` prints the same error and exits with status 1.
 
-#### Claude CLI Pass-through Options
+#### Options for the Agent
 
 Flags other than `--name`, `--path`, `--cli` (each also as `--name=NAME`, `--path=DIR`, `--cli=CLI`), `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
 
@@ -290,7 +334,7 @@ claude-dashboard new my-project --path ~/code/foo -r
 | `● active` | Green | The tmux session produced output in the last 2 seconds |
 | `◎ waiting` | Amber | One of the last 20 pane lines ends with `?` or contains a `y/n` prompt |
 | `○ idle` | Gray | Neither of the above |
-| `⊘ terminal` | Blue | Claude is running in a terminal tab outside tmux (read-only) |
+| `⊘ terminal` | Blue | Claude or Codex is running in a terminal tab outside tmux (read-only) |
 
 ### Codex CLI sessions
 
@@ -349,7 +393,7 @@ session_prefix: "cd-"      # Prefix for sessions created by claude-dashboard
 default_dir: ""            # Directory pre-filled in the new session form (default: current directory)
 log_history: 1000          # Number of pane lines shown in the log viewer
 cli: claude                # Agent CLI that new sessions run: claude or codex
-notify: false              # Desktop notification when a session starts waiting for you
+notify: false              # Desktop notification when Claude starts waiting for you (needs the hooks)
 notify_questions: true     # With notify: also for questions between linked sessions
 notify_reviews: true       # With notify: also for review requests between linked sessions
 ```
@@ -363,6 +407,8 @@ claude-dashboard attach <session>      # Attach directly (skip TUI); full sessio
 claude-dashboard status                # Waiting/active counts, used by the tmux status bar
 claude-dashboard setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
 claude-dashboard setup --dry-run       # Show what setup would change, change nothing
+claude-dashboard hook <state>          # Record active, waiting or idle; for the Claude Code hooks
+claude-dashboard handoff <command>     # Handoff between Codex and Claude; handoff --help lists the commands
 claude-dashboard --version             # Show version
 claude-dashboard --help                # Show help
 ```
@@ -371,7 +417,9 @@ claude-dashboard --help                # Show help
 
 - **tmux** (session backend)
 - **macOS or Linux**
-- **Go 1.24+** (only for building from source)
+- **Claude Code** (`claude`) or **Codex CLI** (`codex`), whichever you want to run; the handoff needs both
+- **git** (only for the git changes view and the handoff)
+- **Go 1.24.2+** (only for building from source)
 
 ```bash
 # macOS
@@ -385,45 +433,44 @@ sudo apt install tmux
 
 ```bash
 make build    # Build to bin/claude-dashboard
-make test     # Run tests
+make run      # Build and start it
+make install  # Install to the bin directory of Go
+make test     # Run tests (requires tmux)
+make vet      # Run go vet
+make fmt      # Format the code
+make lint     # Run golangci-lint (must be installed)
+make tidy     # Tidy go.mod
+make clean    # Remove bin/
 make demo     # Re-record demo/demo.gif (requires vhs and tmux)
 ```
+
+The Makefile sets the compiler flag `-gcflags=all=-d=mergelocals=0` against the [compiler bug](https://github.com/golang/go/issues/84367) named above. If you run `go build` or `go test` without make, pass it yourself.
 
 ### Project Structure
 
 ```
 claude-dashboard/
-├── cmd/claude-dashboard/main.go      # CLI entry point and argument parsing
+├── cmd/claude-dashboard/   # CLI entry point, argument parsing, tests of the whole program
 ├── internal/
-│   ├── app/app.go                    # Bubble Tea model: Update, View, key handling
-│   ├── session/                      # Session management
-│   │   ├── session.go                # Session data model
-│   │   ├── detector.go               # Discover sessions from tmux and the process table
-│   │   └── manager.go                # Create, kill, logs, filter
-│   ├── tmux/                         # tmux integration
-│   │   ├── client.go                 # Command wrapper
-│   │   └── parser.go                 # Output parser
-│   ├── conversation/reader.go        # Parse .jsonl files from ~/.claude/projects/
-│   ├── monitor/                      # Resource monitoring
-│   │   ├── process.go                # Process table via ps, CPU/memory aggregation
-│   │   └── ticker.go                 # Periodic refresh
-│   ├── setup/                        # `setup` command
-│   │   ├── setup.go                  # Installs helper scripts, edits ~/.tmux.conf and ~/.claude/settings.json
-│   │   └── scripts/                  # Helper scripts embedded in the binary
-│   ├── ui/                           # View components
-│   │   ├── dashboard.go              # Session table
-│   │   ├── logs.go                   # Log viewer (viewport)
-│   │   ├── detail.go                 # Detail view
-│   │   ├── create.go                 # New session form
-│   │   ├── help.go                   # Help overlay
-│   │   └── statusbar.go              # Status bar
-│   ├── config/config.go              # YAML configuration
-│   └── styles/styles.go              # Lipgloss styles
-├── demo/                             # VHS tape and stub for recording the demo
-├── install.sh                        # Install script
-├── alias.sh                          # Adds the cdn and cxn aliases
-├── Makefile                          # build, install, test, demo
-└── .goreleaser.yml                   # Release automation
+│   ├── app/                # Bubble Tea model: keys, refresh, attach, notifications
+│   ├── ui/                 # Views: list, detail, overview, logs, form, help, handoff
+│   ├── styles/             # Lipgloss styles and session colors
+│   ├── session/            # Find, create, kill and filter sessions; git branch and changes
+│   ├── tmux/               # tmux commands and their output
+│   ├── monitor/            # Process table via ps, CPU and memory
+│   ├── conversation/       # Reads the .jsonl files in ~/.claude/projects/
+│   ├── config/             # YAML configuration
+│   ├── setup/              # `setup` command and the helper scripts in the binary
+│   ├── handoff/            # Handoff: storage, records and states of links, designs and tasks
+│   ├── handoffcli/         # `handoff` commands and the guides for the agents
+│   └── gitfilter/          # Keeps git from running the filters of a repository
+├── docs/                   # Handoff guides and design notes
+├── demo/                   # VHS tape and stub for recording the demo
+├── .github/                # CI, release, and the check for the compiler bug
+├── install.sh              # Install script
+├── alias.sh                # Adds the cdn and cxn aliases
+├── Makefile                # Build, test and the compiler flag
+└── .goreleaser.yml         # Release automation
 ```
 
 ### Tech Stack
