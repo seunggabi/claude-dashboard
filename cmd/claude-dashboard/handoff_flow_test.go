@@ -52,11 +52,17 @@ func newFlow(t *testing.T, worktree bool) *flow {
 
 func (f *flow) git(dir string, args ...string) string {
 	f.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-	cmd.Env = f.env
+	// Without maintenance: "commit" leaves it running in the background, where it
+	// still changes .git, and do would blame that on this program.
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	trace := filepath.Join(f.t.TempDir(), "trace")
+	cmd.Env = append(slices.Clone(f.env), "GIT_TRACE="+trace)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		f.t.Fatalf("git %q: %v\n%s", args, err, out)
+	}
+	if started, err := os.ReadFile(trace); err != nil || strings.Contains(string(started), "git maintenance") || strings.Contains(string(started), "git gc") {
+		f.t.Fatalf("git %q left something running: %v\n%s", args, err, started)
 	}
 	return strings.TrimSpace(string(out))
 }
