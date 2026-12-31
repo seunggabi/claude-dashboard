@@ -1,0 +1,208 @@
+package handoff
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// startAt is the record of a start in dir as it is now.
+func startAt(t *testing.T, dir string) (string, Start) {
+	t.Helper()
+	top, _, err := checkoutTop(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := readGitBase(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := readChanges(context.Background(), top, base.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return top, Start{Checkout: top, Git: base, Changes: c}
+}
+
+func filesSince(t *testing.T, top string, start Start, paths ...string) *ResultFiles {
+	t.Helper()
+	base, err := readGitBase(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, why, err := resultFiles(context.Background(), top, base.Commit, start, paths, MaxData)
+	if err != nil || f == nil {
+		t.Fatalf("no files: %q, %v", why, err)
+	}
+	return f
+}
+
+// short writes a list as "state path flags".
+func short(files []ResultFile) []string {
+	out := []string{}
+	for _, f := range files {
+		line := string(f.State) + " " + f.Path
+		for _, flag := range []struct {
+			set  bool
+			name string
+		}{{f.Committed, "c"}, {f.Uncommitted, "u"}, {f.Before, "before"}, {f.Unknown, "unknown"}, {f.Outside, "OUT"}} {
+			if flag.set {
+				line += " " + flag.name
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func sameList(t *testing.T, what string, files []ResultFile, want ...string) {
+	t.Helper()
+	got := short(files)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("%s:\n got %q\nwant %q", what, got, want)
+	}
+}
+
+func TestFilesChangedSinceTheStart(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	for _, name := range []string{"same", "modified", "committed", "both", "deleted", "removed", "untracked again", "back", "secret.yml",
+		"old same", "old more", "old undone", "old deleted", "old committed", "old.key", "old restored"} {
+		write(t, name, dir, name)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	for _, name := range []string{"old same", "old more", "old undone", "old committed", "old.key", "old new same", "old new gone", "old new ignored"} {
+		write(t, "earlier", dir, name)
+	}
+	remove := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	remove("old deleted", "old restored")
+	top, start := startAt(t, dir)
+
+	write(t, "2", dir, "modified")
+	write(t, "2", dir, "both")
+	write(t, "2", dir, "committed")
+	write(t, "2", dir, "back")
+	write(t, "2", dir, "short lived")
+	write(t, "x", dir, "added")
+	write(t, "x", dir, "a dir", "한글\n")
+	git(t, dir, "rm", "-q", "removed")
+	git(t, dir, "rm", "-q", "--cached", "untracked again")
+	git(t, dir, "add", "both", "committed", "back", "short lived", "added", "old committed")
+	git(t, dir, "commit", "-q", "-m", "work")
+	write(t, "3", dir, "both")
+	write(t, "back", dir, "back")
+	write(t, "x", dir, "secret.yml")
+	write(t, "more", dir, "old more")
+	write(t, "old undone", dir, "old undone")
+	write(t, "old restored", dir, "old restored")
+	write(t, "old new ignored\n", dir, ".git", "info", "exclude")
+	remove("deleted", "short lived", "old new gone")
+
+	before := files(t, dir)
+	f := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed")
+	if files(t, dir) != before {
+		t.Error("the comparison changed the checkout or its repository")
+	}
+	sameList(t, "changed", f.Changed,
+		"modified modified u", "modified committed c", "modified both c u", "deleted deleted u", "deleted removed c",
+		"modified untracked again c u OUT", "modified back c u", "deleted short lived c u OUT", "added added c OUT",
+		"added a dir/한글\n u", "modified secret.yml u OUT",
+		"modified old more u before OUT", "modified old undone before OUT", "added old restored before OUT", "deleted old new gone before OUT")
+	sameList(t, "earlier", f.Earlier,
+		"modified old same u before", "deleted old deleted u before", "modified old committed c before OUT",
+		"modified old.key u before unknown OUT", "untracked old new same u before", "untracked old new ignored before")
+	if f.Base != start.Git.Commit || f.Outside != 10 || f.NotListed != 0 {
+		t.Errorf("got %+v", f)
+	}
+	for i, r := range append(slices.Clone(f.Changed), f.Earlier...) {
+		if want := r.State != ChangeDeleted && !r.Secret; (r.Hash != "") != want {
+			t.Errorf("%s: hash %q", r.Path, r.Hash)
+		}
+		if i > 0 && i < len(f.Changed) && r.Outside && !f.Changed[i-1].Outside {
+			t.Errorf("%s stands behind a file that is allowed", r.Path)
+		}
+	}
+
+	// The same work on another branch, and with the commit amended.
+	git(t, dir, "checkout", "-q", "-b", "other")
+	git(t, dir, "commit", "-q", "--amend", "-m", "amended")
+	if again := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed"); !reflect.DeepEqual(again, f) {
+		t.Errorf("after the commit was amended: %+v", again)
+	}
+}
+
+func TestFilesSinceAStartWithoutACommit(t *testing.T) {
+	dir := mkdir(t, t.TempDir(), "fresh")
+	git(t, dir, "init", "-q")
+	write(t, "x", dir, "old")
+	top, start := startAt(t, dir)
+	write(t, "x", dir, "new")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "first")
+	f := filesSince(t, top, start, "new")
+	sameList(t, "changed", f.Changed, "added new c")
+	sameList(t, "earlier", f.Earlier, "untracked old c before OUT")
+
+	top, start = startAt(t, dir)
+	git(t, dir, "checkout", "-q", "--orphan", "empty")
+	git(t, dir, "rm", "-q", "-r", "--cached", ".")
+	if err := os.Remove(filepath.Join(dir, "new")); err != nil {
+		t.Fatal(err)
+	}
+	// The other one is in the checkout, but not in the repository any more.
+	sameList(t, "without a commit now", filesSince(t, top, start, "**").Changed, "deleted new c", "modified old c u")
+}
+
+func TestFilesThatCannotBeCompared(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	top, start := startAt(t, dir)
+	for name, tc := range map[string]struct {
+		change func(*Start)
+		want   string
+	}{
+		"start outside git": {func(s *Start) { s.Git, s.Changes = nil, nil }, NoFilesOutsideGit},
+		"unknown commit":    {func(s *Start) { s.Git = &GitBase{Commit: strings.Repeat("a", 40)} }, NoFilesNoCommit},
+		"not a commit":      {func(s *Start) { s.Git = &GitBase{Commit: "--all"} }, NoFilesNoCommit},
+	} {
+		at := start
+		tc.change(&at)
+		f, why, err := resultFiles(context.Background(), top, headOf(t, dir), at, nil, MaxData)
+		if f != nil || why != tc.want || err != nil {
+			t.Errorf("%s: %+v, %q, %v", name, f, why, err)
+		}
+	}
+	if _, _, err := resultFiles(context.Background(), top, strings.Repeat("a", 40), start, nil, MaxData); err == nil {
+		t.Error("another commit is checked out: no error")
+	}
+}
+
+func TestSubmoduleInAResult(t *testing.T) {
+	base := t.TempDir()
+	lib := repo(t, base, "lib")
+	dir := repo(t, base, "r")
+	git(t, dir, "submodule", "--quiet", "add", lib, "sub")
+	git(t, dir, "config", "-f", ".gitmodules", "submodule.sub.ignore", "all")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "sub")
+	top, start := startAt(t, dir)
+	git(t, filepath.Join(dir, "sub"), "commit", "-q", "--allow-empty", "-m", "y")
+	git(t, dir, "add", "-f", "sub")
+	git(t, dir, "commit", "-q", "-m", "bump")
+	f := filesSince(t, top, start, "**")
+	if len(f.Changed) != 1 || f.Changed[0].Kind != "submodule" || f.Changed[0].Hash != "commit:"+headOf(t, filepath.Join(dir, "sub")) {
+		t.Errorf("got %+v", f)
+	}
+}

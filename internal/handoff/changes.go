@@ -65,15 +65,13 @@ var maxHashed int64 = 512 << 20
 // maxChanges is the room for the files in a record, as JSON.
 const maxChanges = MaxData - 16*1024
 
-// readChanges lists what differs in the checkout at top from the commit head. It
-// only reads: git takes no lock and does not refresh the index, and it starts no
-// program that the repository names.
-func readChanges(ctx context.Context, top, head string) (*Changes, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	env, filters, err := gitfilter.Off(func(args ...string) (string, bool, error) { return gitQuery(ctx, top, args...) })
+// listChanges lists what differs in the checkout at top from the commit head,
+// without looking at the files. It only reads: git takes no lock and does not
+// refresh the index, and it starts no program that the repository names.
+func listChanges(ctx context.Context, top, head string) (files []ChangedFile, filters bool, err error) {
+	env, drivers, err := gitfilter.Off(func(args ...string) (string, bool, error) { return gitQuery(ctx, top, args...) })
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// A core.worktree in the configuration could name another directory.
 	env = append(env, "GIT_WORK_TREE="+top)
@@ -83,21 +81,33 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 	out, _, err := gitRun(ctx, top, env, "status", "--porcelain=v2", "--branch", "-z",
 		"--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	files, commit, err := parseStatus(out)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if commit != head {
-		return nil, fmt.Errorf("%w: the checkout moved to another commit meanwhile", ErrConflict)
+		return nil, false, fmt.Errorf("%w: the checkout moved to another commit meanwhile", ErrConflict)
+	}
+	return files, len(drivers) > 0, nil
+}
+
+// readChanges lists what differs in the checkout at top from the commit head, and
+// what is there now.
+func readChanges(ctx context.Context, top, head string) (*Changes, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	files, filters, err := listChanges(ctx, top, head)
+	if err != nil {
+		return nil, err
 	}
 	root, err := os.OpenRoot(top)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	changes := &Changes{Files: []ChangedFile{}, Filters: len(filters) > 0}
+	changes := &Changes{Files: []ChangedFile{}, Filters: filters}
 	room, left := maxChanges, maxHashed
 	for i, f := range files {
 		if err := ctx.Err(); err != nil {
@@ -106,10 +116,7 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		if err := f.identify(ctx, root, top, &left); err != nil {
 			return nil, err
 		}
-		if !utf8.ValidString(f.Path) {
-			f.Raw = []byte(f.Path)
-			f.Path = strings.ToValidUTF8(f.Path, "\uFFFD")
-		}
+		f.Path, f.Raw = readableName(f.Path)
 		data, err := encode(f)
 		if err != nil {
 			return nil, err
@@ -121,6 +128,15 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		changes.Files = append(changes.Files, f)
 	}
 	return changes, nil
+}
+
+// readableName returns the name of a file as valid text, and its exact bytes when
+// that is not the same.
+func readableName(name string) (path string, raw []byte) {
+	if utf8.ValidString(name) {
+		return name, nil
+	}
+	return strings.ToValidUTF8(name, "\uFFFD"), []byte(name)
 }
 
 // parseStatus reads the output of git status --porcelain=v2 --branch -z without

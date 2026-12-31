@@ -1,0 +1,288 @@
+package handoff
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Reasons why the changed files of a result are not known.
+const (
+	NoFilesOutsideGit = "outside_git"  // at the start or now
+	NoFilesNoCommit   = "start_commit" // the repository does not have the commit of the start
+)
+
+// ResultFiles compares the checkout with how it was when the work started.
+type ResultFiles struct {
+	Base string `json:"base,omitempty"` // the commit of the start, empty before the first one
+	// Changed are the files that differ from the start, those outside the paths of
+	// the design first.
+	Changed []ResultFile `json:"changed"`
+	// Earlier are files that were changed before the start and, as far as can be
+	// told, not since.
+	Earlier []ResultFile `json:"earlier"`
+	// NotListed is how many more there are in both lists than there is room for.
+	NotListed int `json:"not_listed,omitempty"`
+	// Outside counts all files that are marked so, also those not listed.
+	Outside int `json:"outside,omitempty"`
+	// EarlierUnknown is how many files that were changed before the start were not
+	// recorded then. They may be among Changed.
+	EarlierUnknown int `json:"earlier_unknown,omitempty"`
+	// Filters is as in Changes.
+	Filters bool `json:"filters,omitempty"`
+}
+
+// ResultFile is one file of a result. Its content is never stored.
+type ResultFile struct {
+	Path string `json:"path"` // as in ChangedFile, like Raw, Kind, Hash and Secret
+	Raw  []byte `json:"raw,omitempty"`
+	// State is added, modified, deleted or conflict, compared with the start. In
+	// ResultFiles.Earlier it is what the file was at the start.
+	State  ChangeState `json:"state"`
+	Kind   string      `json:"kind,omitempty"`
+	Hash   string      `json:"hash,omitempty"` // of what is in the checkout now
+	Secret bool        `json:"secret,omitempty"`
+	// Committed is set when the commit that is checked out differs here from the
+	// one of the start, Uncommitted when the checkout differs from its commit.
+	Committed   bool `json:"committed,omitempty"`
+	Uncommitted bool `json:"uncommitted,omitempty"`
+	// Before is set when the file was changed before the start already.
+	Before bool `json:"before,omitempty"`
+	// Unknown is set when it cannot be told whether such a file changed since,
+	// because there is no hash to compare.
+	Unknown bool `json:"unknown,omitempty"`
+	// Outside is set when the design does not allow this file to change.
+	Outside bool `json:"outside,omitempty"`
+}
+
+// treeChange is how a file differs between two commits.
+type treeChange struct {
+	before, after, submodule bool // it exists
+}
+
+// treeChanges compares two commits, each "" before the first one. It reads trees
+// only, so no file of the checkout and no filter is involved.
+func treeChanges(ctx context.Context, top, base, head string) (map[string]treeChange, error) {
+	changes := map[string]treeChange{}
+	if base == head {
+		return changes, nil
+	}
+	if base == "" || head == "" {
+		out, _, err := gitQuery(ctx, top, "ls-tree", "-r", "-z", "--full-tree", base+head)
+		for _, entry := range splitNames(out) {
+			info, name, ok := strings.Cut(entry, "\t")
+			if !ok {
+				return nil, errors.New("git ls-tree: unexpected output")
+			}
+			changes[name] = treeChange{before: base != "", after: head != "", submodule: strings.HasPrefix(info, "160000 ")}
+		}
+		return changes, err
+	}
+	// An ignored submodule of the configuration would be left out.
+	out, _, err := gitQuery(ctx, top, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", base, head)
+	if err != nil {
+		return nil, err
+	}
+	parts := splitNames(out)
+	for i := 0; i < len(parts); i += 2 { // ":mode mode hash hash status", name
+		info := strings.Fields(strings.TrimPrefix(parts[i], ":"))
+		if len(info) != 5 || i+1 == len(parts) {
+			return nil, errors.New("git diff-tree: unexpected output")
+		}
+		changes[parts[i+1]] = treeChange{before: info[4] != "A", after: info[4] != "D", submodule: info[0] == "160000" || info[1] == "160000"}
+	}
+	return changes, nil
+}
+
+func splitNames(out string) []string {
+	if out == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+}
+
+// changedName is all that one list of changes says about a name. A file that was
+// only removed from the index has two entries, one deleted and one untracked.
+type changedName struct {
+	ChangedFile
+	exists   bool // now
+	inCommit bool // in the commit that the list compares with
+}
+
+func (c changedName) with(f ChangedFile) changedName {
+	if c.Path == "" || f.State != ChangeDeleted {
+		c.ChangedFile = f
+	}
+	c.exists = c.exists || f.State != ChangeDeleted
+	c.inCommit = c.inCommit || f.State != ChangeAdded && f.State != ChangeUntracked
+	return c
+}
+
+// resultFiles lists what is different in the checkout at top, on the commit head,
+// from the start. paths are those of the design. A reason instead of a list says
+// why there is none. The names and hashes take at most room bytes as JSON.
+func resultFiles(ctx context.Context, top, head string, start Start, paths []string, room int) (*ResultFiles, string, error) {
+	if start.Git == nil || start.Changes == nil {
+		return nil, NoFilesOutsideGit, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	base := start.Git.Commit
+	if base != "" {
+		known := false
+		if commitPattern.MatchString(base) { // it comes from a record and must not be an option
+			var err error
+			if _, known, err = gitQuery(ctx, top, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+				return nil, "", err
+			}
+		}
+		if !known {
+			return nil, NoFilesNoCommit, nil
+		}
+	}
+	committed, err := treeChanges(ctx, top, base, head)
+	if err != nil {
+		return nil, "", err
+	}
+	status, filters, err := listChanges(ctx, top, head)
+	if err != nil {
+		return nil, "", err
+	}
+	now := map[string]changedName{}
+	for _, f := range status {
+		now[f.Path] = now[f.Path].with(f)
+	}
+	then := map[string]changedName{}
+	for _, f := range start.Changes.Files {
+		name := f.Path
+		if f.Raw != nil {
+			name = string(f.Raw)
+		}
+		f.Path = name
+		then[name] = then[name].with(f)
+	}
+	names := map[string]bool{}
+	for name := range committed {
+		names[name] = true
+	}
+	for name := range now {
+		names[name] = true
+	}
+	for name := range then {
+		names[name] = true
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	list := &ResultFiles{Base: base, EarlierUnknown: start.Changes.NotListed, Filters: filters}
+	left := maxHashed
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		tree, inTree := committed[name]
+		dirty, isDirty := now[name]
+		old, wasDirty := then[name]
+		f := ChangedFile{Path: name, Kind: cmp.Or(dirty.Kind, old.Kind)}
+		if f.Kind == "link" { // identify finds out what it is now
+			f.Kind = ""
+		}
+		if tree.submodule {
+			f.Kind = "submodule"
+		}
+		existed, exists := tree.before, tree.after
+		switch {
+		case wasDirty:
+			// It may be ignored by now, which git does not tell.
+			_, err := root.Lstat(name)
+			existed, exists = old.exists, !errors.Is(err, fs.ErrNotExist)
+		case isDirty:
+			exists = dirty.exists
+			if !inTree {
+				existed = dirty.inCommit
+			}
+		}
+		if f.State = ChangeModified; !exists {
+			f.State = ChangeDeleted // identify does not look for it
+		}
+		if err := f.identify(ctx, root, top, &left); err != nil {
+			return nil, "", err
+		}
+		r := ResultFile{Kind: f.Kind, Hash: f.Hash, Secret: f.Secret, Committed: inTree, Uncommitted: isDirty, Before: wasDirty}
+		r.Path, r.Raw = readableName(name)
+		same := false // as at the start
+		if wasDirty && existed == exists {
+			r.Unknown = exists && (old.Hash == "" || f.Hash == "")
+			same = r.Unknown || !exists || old.Hash == f.Hash && old.Kind == f.Kind
+		}
+		switch {
+		case same:
+			r.State = old.State
+		case dirty.State == ChangeConflict:
+			r.State = ChangeConflict
+		case !exists:
+			r.State = ChangeDeleted
+		case !existed:
+			r.State = ChangeAdded
+		default:
+			r.State = ChangeModified
+		}
+		if !same || r.Unknown || r.Committed {
+			r.Outside = len(OutsidePaths(paths, []string{name})) > 0
+		}
+		if r.Outside {
+			list.Outside++
+		}
+		if same {
+			list.Earlier = append(list.Earlier, r)
+		} else {
+			list.Changed = append(list.Changed, r)
+		}
+	}
+	slices.SortStableFunc(list.Changed, outsideFirst)
+	slices.SortStableFunc(list.Earlier, outsideFirst)
+	total := len(list.Changed) + len(list.Earlier)
+	if list.Changed, room, err = fitting(list.Changed, room); err != nil {
+		return nil, "", err
+	}
+	if list.Earlier, _, err = fitting(list.Earlier, room); err != nil {
+		return nil, "", err
+	}
+	list.NotListed = total - len(list.Changed) - len(list.Earlier)
+	return list, "", nil
+}
+
+func outsideFirst(a, b ResultFile) int {
+	switch {
+	case a.Outside && !b.Outside:
+		return -1
+	case b.Outside && !a.Outside:
+		return 1
+	}
+	return 0
+}
+
+// fitting returns the first files that fit into room bytes as JSON, and the room
+// that is left; none once a file did not fit.
+func fitting(files []ResultFile, room int) ([]ResultFile, int, error) {
+	out := []ResultFile{}
+	for _, f := range files {
+		data, err := encode(f)
+		if err != nil {
+			return nil, 0, err
+		}
+		if room -= len(data); room < 0 {
+			return out, 0, nil
+		}
+		out = append(out, f)
+	}
+	return out, room, nil
+}
