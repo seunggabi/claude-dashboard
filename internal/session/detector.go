@@ -44,6 +44,7 @@ type Detector struct {
 type seen struct {
 	panes  []string // PIDs
 	agent  string   // "" when it was not in the list
+	guess  bool     // agent is one, see Session.NoAgent
 	status Status
 }
 
@@ -102,8 +103,9 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 			now := seen{panes: panePIDs}
 			found[key] = now
 			agent := panesAgent(panePIDs, procTable, procChildren)
+			guess := false
 			if psErr != nil || err != nil && agent == "" {
-				agent = known.agent
+				agent, guess = known.agent, known.guess
 			}
 			if agent == "" {
 				// No agent executable found: keep the looser match claude has
@@ -119,14 +121,14 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 					}
 				}
 				if psErr == nil {
-					agent = tmux.AgentNames[0]
+					agent, guess = tmux.AgentNames[0], isNameMatch
 				}
 			}
 			status, err := d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState)
 			if err != nil && known.status != "" {
 				status = known.status // not idle: idle sessions can be killed all at once
 			}
-			now.agent, now.status = agent, status
+			now.agent, now.guess, now.status = agent, guess, status
 			found[key] = now
 
 			s := Session{
@@ -141,6 +143,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 				Attached:  raw.Attached,
 				Path:      raw.Path,
 				Agent:     agent,
+				NoAgent:   guess,
 				Managed:   true,
 				NoProcess: psErr != nil,
 			}

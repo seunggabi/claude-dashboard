@@ -17,6 +17,7 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/app"
 	"github.com/seunggabi/claude-dashboard/internal/config"
 	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
+	"github.com/seunggabi/claude-dashboard/internal/mcpserver"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/setup"
 )
@@ -51,6 +52,14 @@ func main() {
 	// Before the drain and first-run setup: handoff may read text on stdin.
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(handoffcli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// stdin and stdout belong to the protocol: no question, no version cache, no output.
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := mcpserver.Run(version); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 	app.DrainStdin()
 
@@ -184,6 +193,9 @@ func checkArgs(args []string) (help bool, err error) {
 	}
 	if command == "hook" && (len(args) < 2 || !slices.Contains([]string{"active", "waiting", "idle"}, args[1])) {
 		return false, errors.New("hook needs a state: active, waiting or idle")
+	}
+	if command == "mcp" && len(args) > 1 {
+		return false, fmt.Errorf("mcp takes no argument %q", args[1])
 	}
 	if command == "setup" {
 		for _, a := range args[1:] {
@@ -392,6 +404,7 @@ Usage:
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook
   claude-dashboard handoff COMMAND                     Pass designs and reviews between Codex and Claude (off by default)
+  claude-dashboard mcp                                 Tell an MCP client what the sessions do (stdio, read-only)
   claude-dashboard --version                           Show version
   claude-dashboard --help                              Show this help (also -h, and after any command)
 

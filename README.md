@@ -379,6 +379,46 @@ The checks above are a guess from the screen. Claude Code hooks can report the s
 
 `claude-dashboard hook` stores the state in the `@claude_state` option of the tmux session that runs Claude, and does nothing outside tmux. After `idle` (Claude finished its turn) the screen check above decides between `waiting` and `idle`. Claude Code fires no hook when you interrupt it or cancel a prompt, so the screen check also takes over when an `active` report sees no output for 30 seconds, or when the pane keeps changing more than 5 seconds after a `waiting` report. The state belongs to the tmux session, so two Claude panes in one session share it.
 
+## MCP Server
+
+`claude-dashboard mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. With it, Claude Code, Codex or a desktop client can answer "which sessions wait for me?" or "what is cd-api working on?".
+
+```bash
+# Claude Code (--scope user: in every project)
+claude mcp add --scope user claude-dashboard -- claude-dashboard mcp
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.claude-dashboard]
+command = "claude-dashboard"
+args = ["mcp"]
+```
+
+| Tool | Answer |
+|------|--------|
+| `list_sessions` | Name, project, CLI, status, branch, path, uptime and attached of each session; filters: `status`, `cli`, `text` |
+| `get_session` | The same for one session, with its title and unfinished todos (Claude Code only) |
+| `session_counts` | How many sessions wait, work and are idle |
+
+- **It only reads.** No tool starts, ends, attaches to or types into a session, or runs a handoff action. The output of a session and its last prompt are never shown, because they can hold secrets. The titles, todos, names and paths of your sessions do go to the client that asks, and to its model.
+- **Text of other sessions.** Title and todos were written by another session. They are named so, shortened, and freed of control characters, but a model can still take them for instructions.
+- **Unknown stays unknown.** A status that cannot be read is `unknown`, so is the CLI of a session in which no agent was found (it may have ended), a tmux that does not answer is an error, and `complete` is `false` when sessions may be missing. It looks a second time, 1.5 seconds later, when a session stopped its output less than 30 seconds ago or tmux shows no session. An answer takes at most about 20 seconds.
+- **Which tmux.** It reads the tmux server that the variable `TMUX` names, when the client was started inside tmux and passes it on, and otherwise the default one. A desktop client is outside tmux, and Codex does not pass `TMUX` on: both get the default one.
+- **`tmux was not found in PATH`.** Desktop clients often start programs with a short `PATH`. Name the full path of claude-dashboard and set `PATH` in the configuration of the client:
+
+```json
+{
+  "mcpServers": {
+    "claude-dashboard": {
+      "command": "/opt/homebrew/bin/claude-dashboard",
+      "args": ["mcp"],
+      "env": { "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin" }
+    }
+  }
+}
+```
+
 ## JetBrains IDEs: Agent Tabs
 
 If you keep many projects open in IntelliJ IDEA or another JetBrains IDE (best with macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/jetbrains-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with claude-dashboard:
@@ -413,6 +453,7 @@ claude-dashboard setup                 # Install helper scripts, configure tmux 
 claude-dashboard setup --dry-run       # Show what setup would change, change nothing
 claude-dashboard hook <state>          # Record active, waiting or idle; for the Claude Code hooks
 claude-dashboard handoff <command>     # Handoff between Codex and Claude; handoff --help lists the commands
+claude-dashboard mcp                   # MCP server: tells an MCP client what the sessions do, read-only
 claude-dashboard --version             # Show version
 claude-dashboard --help                # Show help
 ```
@@ -467,6 +508,7 @@ claude-dashboard/
 │   ├── setup/              # `setup` command and the helper scripts in the binary
 │   ├── handoff/            # Handoff: storage, records and states of links, designs and tasks
 │   ├── handoffcli/         # `handoff` commands and the guides for the agents
+│   ├── mcpserver/          # `mcp` command: the read-only MCP server
 │   └── gitfilter/          # Keeps git from running the filters of a repository
 ├── docs/                   # Handoff guides and design notes
 ├── demo/                   # VHS tapes and stand-ins for recording the demos
@@ -482,6 +524,7 @@ claude-dashboard/
 - [Bubble Tea](https://github.com/charmbracelet/bubbletea) - Elm architecture TUI framework
 - [Bubbles](https://github.com/charmbracelet/bubbles) - TUI components (viewport, textinput)
 - [Lipgloss](https://github.com/charmbracelet/lipgloss) - Style definitions
+- [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) - Protocol of the MCP server
 - [tmux](https://github.com/tmux/tmux) - Terminal multiplexer for session persistence
 
 ## Contributing

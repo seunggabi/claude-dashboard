@@ -97,6 +97,7 @@ func TestHelpIsComplete(t *testing.T) {
 	for _, want := range []string{
 		"claude-dashboard setup", "claude-dashboard new", "claude-dashboard attach", "claude-dashboard status",
 		"claude-dashboard hook", "claude-dashboard handoff COMMAND", "claude-dashboard handoff --help",
+		"claude-dashboard mcp ",
 		"docs/handoff-start.md", "handoff sessions have more keys: ?",
 	} {
 		if !strings.Contains(help, want) {
