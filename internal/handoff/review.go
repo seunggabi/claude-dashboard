@@ -270,7 +270,7 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 	unsure := out.Unknown // why the designer has to confirm even the same commit
 	var committed []string
 	if now != nil {
-		if now.HiddenDigest != result.Files.HiddenDigest || now.hiddenNoHash {
+		if !now.sameHidden(result.Files) || now.hiddenNoHash {
 			unsure, out.Unknown = "hidden_files", "hidden_files"
 		}
 		var loose []string
@@ -328,7 +328,7 @@ func whyUnknown(code string) string {
 // changedSince returns the files that differ from those of a result. The loose
 // ones are not in the commit that is checked out, or that one has not moved.
 func changedSince(then, now *ResultFiles, moved bool) (loose, committed []string, noHash bool) {
-	same := now.Digest == then.Digest
+	same := now.sameListed(then)
 	for _, f := range diffFiles(then, now) {
 		switch {
 		case f.Unknown:

@@ -2,10 +2,7 @@ package handoff
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -248,7 +245,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 	defer root.Close()
 	list := &ResultFiles{Base: base, EarlierUnknown: start.Changes.NotListed}
 	left := maxHashed
-	digest := sha256.New()
+	var all []ResultFile
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -333,7 +330,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		if r.Outside {
 			list.Outside++
 		}
-		fmt.Fprintf(digest, "%q %t %q %q\n", name, r.exists(), r.Kind, r.Hash)
+		all = append(all, r)
 		if info, err := root.Lstat(name); err == nil && !same && info.ModTime().After(list.LastChange) {
 			list.LastChange = info.ModTime().UTC()
 		}
@@ -343,7 +340,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 			list.Changed = append(list.Changed, r)
 		}
 	}
-	list.Digest = hex.EncodeToString(digest.Sum(nil))
+	list.Digest = digestOf(all)
 	slices.SortStableFunc(list.Changed, outsideFirst)
 	slices.SortStableFunc(list.Earlier, outsideFirst)
 	total := len(list.Changed) + len(list.Earlier)
@@ -364,20 +361,22 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 	}
 	looked = append(looked, notSparse(ctx, top, env, missing)...)
 	slices.Sort(looked)
-	hiddenDigest := sha256.New()
+	var hiddenNow []ResultFile
 	for _, name := range looked {
-		f := ChangedFile{Path: name}
+		f := ChangedFile{Path: name, State: ChangeModified}
 		_, err := root.Lstat(name)
-		if !isGone(err) {
+		if isGone(err) {
+			f.State = ChangeDeleted
+		} else {
 			if err := f.identify(ctx, root, top, &left); err != nil {
 				return nil, "", err
 			}
 			list.hiddenNoHash = list.hiddenNoHash || f.Hash == ""
 		}
-		fmt.Fprintf(hiddenDigest, "%s\x00%t\x00%s\x00%s\x00", name, !isGone(err), f.Kind, f.Hash)
+		hiddenNow = append(hiddenNow, ResultFile{Path: name, State: f.State, Kind: f.Kind, Hash: f.Hash})
 	}
 	if list.Hidden = len(looked); list.Hidden > 0 {
-		list.HiddenDigest = hex.EncodeToString(hiddenDigest.Sum(nil))
+		list.HiddenDigest = digestOf(hiddenNow)
 	}
 	var listed []ChangedFile
 	for _, f := range slices.Concat(list.Changed, list.Earlier) {

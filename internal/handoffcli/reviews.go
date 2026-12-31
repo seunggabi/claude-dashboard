@@ -99,6 +99,9 @@ func writeResultDiff(w io.Writer, d handoff.ResultDiff) {
 	if d.HiddenBefore+d.HiddenAfter > 0 {
 		fmt.Fprintf(w, "WARNING: the files may be incomplete: git was told not to look at %d files in the result before and %d in this one (assume-unchanged or skip-worktree).\n", d.HiddenBefore, d.HiddenAfter)
 	}
+	if d.HiddenChanged {
+		fmt.Fprintln(w, "These are other files than before, or their content has changed.")
+	}
 	if d.OtherStart {
 		fmt.Fprintln(w, "The work was started again in another checkout, so the two are not compared with the same start.")
 	}

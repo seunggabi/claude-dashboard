@@ -28,8 +28,8 @@ type Result struct {
 
 // sameFiles reports whether nothing changed between two results.
 func (d resultData) sameFiles(other resultData) bool {
-	return d.Files != nil && other.Files != nil && d.Git != nil && other.Git != nil && d.Files.Digest != "" &&
-		d.Start == other.Start && d.Git.Commit == other.Git.Commit && d.Files.Digest == other.Files.Digest
+	return d.Files != nil && other.Files != nil && d.Git != nil && other.Git != nil &&
+		d.Start == other.Start && d.Git.Commit == other.Git.Commit && d.Files.same(other.Files)
 }
 
 // resultData is the data of a KindTaskSubmit record. What the text says is stored
