@@ -145,7 +145,12 @@ func runInboxList(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	return pageResult(st.Page(who.unread(st), after, limit)), nil
+	res := pageResult(st.Page(who.unread(st), after, limit))
+	if err := lostID(st, who.caller); !who.user && err != nil {
+		res.data.(map[string]any)["warning"] = err.Error()
+		res.text = func(w io.Writer) { fmt.Fprintf(w, "Warning: %s\n", cell(err.Error())) }
+	}
+	return res, nil
 }
 
 // runInboxWait waits until an unread record of the session follows the cursor.
@@ -187,6 +192,9 @@ func runInboxWait(in invocation) (result, error) {
 			return true, nil
 		}
 		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && mine(l) }) {
+			if err := lostID(st, who.caller); err != nil {
+				return false, err
+			}
 			return false, Refused("session %s has no open link: nothing can arrive", who.caller.Name)
 		}
 		return false, nil

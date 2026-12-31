@@ -51,8 +51,8 @@ func describe(l handoff.Link, st *handoff.State, now scene, me string) linkInfo 
 		e := endInfo{Name: now.name(p), Role: p.Role, Instance: p.ID, Gone: now.gone(p), Unknown: now.server == ""}
 		if there, ok := now.lost(p); ok && !l.Closed {
 			e.Name, e.LostID = there.Name, "give it back with: "+restore(there.ID, p.ID)
-			if there.instance != "" {
-				e.LostID = "it has another one now: close this link"
+			if _, last, _ := linkedAs(st, st.Place(p.ID)); there.instance != "" || last.ID != p.ID {
+				e.LostID = "it was given another one since: close this link"
 			}
 		}
 		return e

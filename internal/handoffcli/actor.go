@@ -69,22 +69,31 @@ func genuine(ctx context.Context, st *handoff.State, caller session.Caller) erro
 	return nil
 }
 
-// lostID is the refusal for a session that was linked and lost its instance ID, or nil.
+// linkedAs returns what the tmux session at was linked as by its newest open link. One
+// that lost its instance ID and was linked again had two, and only the last one counts.
+func linkedAs(st *handoff.State, at handoff.Place) (l handoff.Link, p handoff.Party, ok bool) {
+	for _, link := range st.Links() {
+		for _, end := range []handoff.Party{link.Designer, link.Implementer} {
+			if !link.Closed && st.Place(end.ID) == at {
+				l, p, ok = link, end, true
+			}
+		}
+	}
+	return
+}
+
+// lostID is the refusal for a session that has an open link and lost its instance ID,
+// or nil.
 func lostID(st *handoff.State, caller session.Caller) error {
 	if caller.External || caller.Instance != "" {
 		return nil
 	}
-	links := st.Links()
-	slices.Reverse(links) // the newest one tells who the session was last
-	for _, l := range links {
-		for _, p := range []handoff.Party{l.Designer, l.Implementer} {
-			if st.Place(p.ID) == (handoff.Place{Server: caller.Server, Session: caller.ID}) {
-				return Refused("session %s is the %s of link %s, but does not carry its instance ID any more, so it cannot act and gets nothing; give the ID back with: %s",
-					caller.Name, p.Role, l.ID, restore(caller.ID, p.ID))
-			}
-		}
+	l, p, ok := linkedAs(st, handoff.Place{Server: caller.Server, Session: caller.ID})
+	if !ok {
+		return nil
 	}
-	return nil
+	return Refused("session %s is the %s of link %s, but does not carry its instance ID any more, so it cannot act and gets nothing; give the ID back with: %s",
+		caller.Name, p.Role, l.ID, restore(caller.ID, p.ID))
 }
 
 // claimedActor is currentActor before the instance ID of a session is checked against

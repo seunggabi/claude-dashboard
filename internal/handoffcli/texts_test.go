@@ -78,6 +78,41 @@ exec '`+real+`' "$@"
 	showsImplementer(t, task, sessionRunning)
 }
 
+type warnedReply struct {
+	Records []recordInfo `json:"records"`
+	Warning string       `json:"warning"`
+}
+
+// A session that lost its ID and was linked again had two. Only the last one of an open
+// link is given back.
+func TestSessionThatLostItsIDTwice(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	lose := func() (link, id string) {
+		link = must[linkReply](t, "link", "create", "design", "impl").Link.ID
+		id = s.instanceOption("impl")
+		s.tmux("set-option", "-u", "-t", "=impl:", "@cd_instance")
+		return
+	}
+	first, old := lose()
+	second, last := lose()
+	text := plain(t, "link", "status")
+	if strings.Count(text, "set-option") != 1 || !strings.Contains(text, "@cd_instance "+last) || !strings.Contains(text, "close this link") {
+		t.Errorf("got %s", text)
+	}
+	must[linkReply](t, "link", "close", second)
+	s.as("impl", func() { refuse(t, 4, "@cd_instance "+old, "inbox", "wait") })
+	must[linkReply](t, "link", "close", first)
+	s.as("impl", func() {
+		refuse(t, 4, "no open link", "inbox", "wait")
+		if got := must[warnedReply](t, "inbox", "list"); got.Warning != "" {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
 func TestSessionWithoutItsID(t *testing.T) {
 	if alone(t) {
 		return
@@ -93,6 +128,13 @@ func TestSessionWithoutItsID(t *testing.T) {
 		refuse(t, 4, "the implementer of link "+l.ID, "task", "wait", task)
 		refuseText(t, 4, help, "task", "progress", task)
 		refuse(t, 4, help, "task", "interrupt", task)
+		refuse(t, 4, help, "inbox", "wait")
+		if text := plain(t, "inbox", "list"); !strings.Contains(text, help) || strings.Contains(text, "No unread") {
+			t.Errorf("got %s", text)
+		}
+		if got := must[warnedReply](t, "inbox", "list"); got.Records == nil || len(got.Records) != 0 || !strings.Contains(got.Warning, help) {
+			t.Errorf("got %+v", got)
+		}
 	})
 	if text := plain(t, "link", "status"); !strings.Contains(text, "impl (no ID)") || !strings.Contains(text, help) {
 		t.Errorf("got %s", text)
