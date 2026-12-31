@@ -125,6 +125,73 @@ func TestAliasesInZsh(t *testing.T) {
 	}
 }
 
+// alias.sh updates the lines it wrote before the rename, and only those. The rc
+// file is a symlink here, as in many dotfiles setups, and must stay one.
+func TestAliasUpdate(t *testing.T) {
+	const (
+		oldCdn = "alias cdn='claude-dashboard new'\n"
+		oldCxn = "alias cxn='claude-dashboard new --cli codex'\n"
+		newCdn = "alias cdn='agent9s new'\n"
+		newCxn = "alias cxn='agent9s new --cli codex'\n"
+		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\n"
+	)
+	tests := []struct {
+		name, shell, rc, command, before, after string
+	}{
+		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + "b=2\n", "a=1\n" + newCdn + newCxn + "b=2\n"},
+		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn, newCdn + "\n" + newCxn},
+		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn},
+		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom},
+		{"fish", "fish", ".config/fish/config.fish", "agent9s",
+			"alias cdn 'claude-dashboard new'\nalias cxn 'claude-dashboard new --cli codex'\n",
+			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n"},
+	}
+	// README has people source it, in zsh as well as in bash.
+	runners := map[string][]string{
+		"bash":       {"bash", "../../alias.sh"},
+		"zsh source": {requireTool(t, "zsh"), "-f", "-c", "source ../../alias.sh"},
+	}
+	for _, tt := range tests {
+		for how, args := range runners {
+			t.Run(tt.name+"/"+how, func(t *testing.T) {
+				home := t.TempDir()
+				bin := filepath.Join(home, "bin")
+				rc, target := filepath.Join(home, tt.rc), filepath.Join(home, "dotfiles-rc")
+				for _, dir := range []string{bin, filepath.Dir(rc)} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(bin, tt.command), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(tt.before), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, rc); err != nil {
+					t.Fatal(err)
+				}
+				// The second run must change nothing.
+				for run := 1; run <= 2; run++ {
+					cmd := exec.Command(args[0], args[1:]...)
+					// Not the PATH of the tests, which may have a real agent9s.
+					cmd.Env = []string{"HOME=" + home, "SHELL=/bin/" + tt.shell, "PATH=" + bin + ":/usr/bin:/bin"}
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("run %d: %v\n%s", run, err, out)
+					}
+					got, err := os.ReadFile(target)
+					if err != nil || string(got) != tt.after {
+						t.Fatalf("run %d: got %q, %v; want %q", run, got, err, tt.after)
+					}
+				}
+				if info, err := os.Lstat(rc); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Errorf("the rc file is no longer a symlink: %v, %v", info, err)
+				}
+			})
+		}
+	}
+}
+
 // sandbox is a tmux server of its own, with fake agents. Nothing in it can
 // reach the tmux server of the person who runs the tests.
 type sandbox struct {

@@ -29,7 +29,8 @@ if [ ! -f "$RC_FILE" ]; then
 fi
 
 # cdn starts claude, cxn starts codex. Each is checked on its own, so a rerun
-# adds cxn for someone who already has cdn.
+# adds cxn for someone who already has cdn. A line this script wrote before the
+# rename is updated to agent9s; an alias of your own is left alone.
 #
 #   cxn                      codex in the current directory
 #   cxn k2                   the same, in a session named k2
@@ -45,8 +46,19 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
   ALIAS_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "${ALIAS_DEF#*|}")"
+  # shellcheck disable=SC2059
+  OLD_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "claude-dashboard ${ALIAS_DEF#*|"$COMMAND" }")"
 
-  if grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
+  # Without agent9s the old line is the one that works, so it stays.
+  if command -v agent9s >/dev/null 2>&1 && grep -qxF "$OLD_LINE" "$RC_FILE" 2>/dev/null; then
+    # Written back with cat, which keeps a symlinked rc file and its mode.
+    TMP_FILE="$(mktemp)"
+    OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C awk \
+      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" > "$TMP_FILE"
+    cat "$TMP_FILE" > "$RC_FILE"
+    rm -f "$TMP_FILE"
+    echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
+  elif grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
   else
     echo "" >> "$RC_FILE"
