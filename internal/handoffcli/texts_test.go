@@ -132,6 +132,13 @@ func TestSessionWithoutItsID(t *testing.T) {
 		if text := plain(t, "inbox", "list"); !strings.Contains(text, help) || strings.Contains(text, "No unread") {
 			t.Errorf("got %s", text)
 		}
+		for _, args := range [][]string{{"whoami"}, {"task", "reviews"}} {
+			if got := must[warnedReply](t, args...); !strings.Contains(got.Warning, help) || !strings.Contains(plain(t, args...), help) {
+				t.Errorf("%v: got %+v", args, got)
+			}
+		}
+		refuse(t, 5, help, "design", "send", handoff.NewID())
+		refuse(t, 4, help, "link", "pause", l.ID)
 		if got := must[warnedReply](t, "inbox", "list"); got.Records == nil || len(got.Records) != 0 || !strings.Contains(got.Warning, help) {
 			t.Errorf("got %+v", got)
 		}

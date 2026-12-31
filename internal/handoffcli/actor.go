@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -94,6 +95,24 @@ func lostID(st *handoff.State, caller session.Caller) error {
 	}
 	return Refused("session %s is the %s of link %s, but does not carry its instance ID any more, so it cannot act and gets nothing; give the ID back with: %s",
 		caller.Name, p.Role, l.ID, restore(caller.ID, p.ID))
+}
+
+// explainLostID adds to an error that the session lost its instance ID, which is most
+// likely the reason. A failure to find that out changes nothing.
+func explainLostID(in invocation, refused *Error) error {
+	caller, err := currentCaller(in.ctx)
+	if err != nil || caller.External || caller.Instance != "" {
+		return refused
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return refused
+	}
+	lost := lostID(st, caller)
+	if lost == nil || strings.Contains(refused.Error(), lost.Error()) {
+		return refused
+	}
+	return &Error{Exit: refused.Exit, Code: refused.Code, Message: refused.Message + "; " + lost.Error()}
 }
 
 // claimedActor is currentActor before the instance ID of a session is checked against

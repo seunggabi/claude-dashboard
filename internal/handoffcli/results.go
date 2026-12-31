@@ -96,9 +96,18 @@ func runTaskReviews(in invocation) (result, error) {
 			reviews = append(reviews, reviewInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, r.Submitted.ID, r.Submitted.Time})
 		}
 	}
+	data := map[string]any{"reviews": reviews}
+	lost := lostID(st, who.caller)
+	if !who.user && lost != nil {
+		data["warning"] = lost.Error()
+	}
 	return result{
-		data: map[string]any{"reviews": reviews},
+		data: data,
 		text: func(w io.Writer) {
+			if data["warning"] != nil {
+				fmt.Fprintf(w, "Warning: %s\n", cell(lost.Error()))
+				return
+			}
 			if len(reviews) == 0 {
 				fmt.Fprintln(w, "No result waits for a review.")
 				return
