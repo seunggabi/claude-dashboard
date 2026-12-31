@@ -183,6 +183,19 @@ func (s *testServer) tmux(args ...string) string {
 	if err != nil {
 		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
 	}
+	// The server answers this command before it has closed its socket, and drops
+	// whoever connects in between.
+	if args[0] == "kill-server" {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			text, err := exec.Command("tmux", "list-sessions").CombinedOutput()
+			if err != nil && !bytes.Contains(text, []byte("server exited")) && !bytes.Contains(text, []byte("lost server")) {
+				break
+			}
+			if time.Now().After(deadline) {
+				s.t.Fatalf("the tmux server did not end: %s", text)
+			}
+		}
+	}
 	// An agent is only seen once it runs under its own name.
 	if strings.HasPrefix(args[len(args)-1], s.agents) {
 		for deadline := time.Now().Add(10 * time.Second); ready() == before; time.Sleep(10 * time.Millisecond) {
