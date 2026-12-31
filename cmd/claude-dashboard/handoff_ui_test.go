@@ -23,7 +23,8 @@ type viewer struct {
 
 func (s *sandbox) view(width, height int) *viewer {
 	s.t.Helper()
-	v := &viewer{sandbox: s, socket: filepath.Join(filepath.Dir(s.socket), "view"), width: width}
+	// A new socket each time: a server that is about to end may still hold the old one.
+	v := &viewer{sandbox: s, socket: filepath.Join(filepath.Dir(s.socket), "view-"+handoff.NewID()), width: width}
 	v.do("new-session", "-d", "-x", strconv.Itoa(width), "-y", strconv.Itoa(height), "-s", "view",
 		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "claude-dashboard"))
 	s.t.Cleanup(func() {
