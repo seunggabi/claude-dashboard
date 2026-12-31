@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -27,7 +28,8 @@ notify: false
 const soloGolden = "testdata/solo-v0.25.1.golden"
 
 // Without handoff, one claude and one codex session are created, attached to and
-// ended as in v0.25.1: the same output, tmux commands, agents and files.
+// ended as in v0.25.1: the same output, tmux commands, agents and files. Only the command
+// that kills is a new one.
 //
 // The golden file is what v0.25.1 itself did here. To record it again:
 //
@@ -96,6 +98,8 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 			return nil
 		}
 		must(os.Remove(log))
+		// v0.25.1 did not ask for the PID of the server.
+		data = bytes.ReplaceAll(data, []byte("#{session_created}:#{pid}|"), []byte("#{session_created}|"))
 		// After a client attached, its pane is read again and again for a while, by
 		// the clock, and maybe once after the command has ended. Nothing else is left
 		// out.
@@ -206,6 +210,13 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 	shows("exit 0")
 	// How often the list is read depends on the clock.
 	used := commands()
+	for i, name := range []string{"cd-app", "cd-solo", "cd-third"} {
+		// v0.25.1 killed by name. Now the ID and the time are looked at in the same step.
+		kill := regexp.MustCompile(fmt.Sprintf(`^tmux \[-u\] \[has-session\] \[-t\] \[\$%d\] \[;\] \[if-shell\] \[-F\] \[-t\] \[\$%d\] \[#\{==:#\{session_id\} #\{session_created\} #\{pid\},\$%d \d+ \d+\}\] \[display-message -p -t '\$%d' killed ; kill-session -t '\$%d'\]$`, i, i, i, i, i))
+		for j := range used {
+			used[j] = kill.ReplaceAllLiteralString(used[j], "tmux [kill-session] [-t] [="+name+":]")
+		}
+	}
 	slices.Sort(used)
 	fmt.Fprintf(&did, "== the dashboard: create one with n, attach to and kill all\n%s\n", strings.Join(slices.Compact(used), "\n"))
 

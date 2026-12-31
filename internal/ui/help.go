@@ -6,16 +6,16 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/styles"
 )
 
-// RenderHelp renders the help overlay. handoffKeys are the keys of the
-// collaboration that work now; without any the help does not mention it.
-func RenderHelp(width int, handoffTitle string, handoffKeys []Key) string {
-	var b strings.Builder
+// HelpTitle is what stays above the text of the help.
+func HelpTitle(width int) string {
+	return styles.Title.Render(" Help - Keybindings ") + "\n" + strings.Repeat("─", width) + "\n"
+}
 
-	title := styles.Title.Render(" Help - Keybindings ")
-	b.WriteString(title)
+// HelpText is the text of the help, to scroll through. handoffKeys are the keys of the
+// collaboration that work now; without any the help does not mention it.
+func HelpText(width int, handoffTitle string, handoffKeys []Key) string {
+	var b strings.Builder
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat("─", width))
-	b.WriteString("\n\n")
 
 	sections := []struct {
 		title string
@@ -64,7 +64,6 @@ func RenderHelp(width int, handoffTitle string, handoffKeys []Key) string {
 		},
 	}
 
-	// Last, since a low screen shows the end of the help.
 	if len(handoffKeys) > 0 {
 		own := sections[0]
 		own.title, own.keys = handoffTitle, nil
@@ -88,7 +87,6 @@ func RenderHelp(width int, handoffTitle string, handoffKeys []Key) string {
 	b.WriteString(strings.Repeat("─", width))
 	b.WriteString("\n")
 	b.WriteString(styles.Help.Render("  Press esc or ? to close"))
-	b.WriteString("\n")
 
 	return b.String()
 }

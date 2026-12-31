@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // newServer points tmux at a private server that is killed after the test and
@@ -62,6 +64,28 @@ func testClient(t *testing.T) *Client {
 	return c
 }
 
+// kill ends the session that has this name now.
+func kill(t *testing.T, c *Client, name string) {
+	t.Helper()
+	raw := find(t, c, name)
+	if err := c.KillSession(context.Background(), raw.ID, raw.Created, raw.Server); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func find(t *testing.T, c *Client, name string) RawSession {
+	t.Helper()
+	raws, err := c.RawSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(raws, func(raw RawSession) bool { return raw.Name == name })
+	if i < 0 {
+		t.Fatalf("no session %s in %+v", name, raws)
+	}
+	return raws[i]
+}
+
 // cd-k2 is a prefix of cd-k22: nothing aimed at the first may reach the second.
 func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	run := newServer(t)
@@ -90,9 +114,6 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	if got, err := c.HasClaudeProcess(ctx, target("cd-k22"), children); !got || err != nil {
 		t.Errorf("no claude process: %v, %v", got, err)
 	}
-	if err := c.KillSession(ctx, "cd-k2"); err == nil {
-		t.Error("killing a missing session succeeded")
-	}
 	if got := names(run); !slices.Equal(got, []string{"cd-k22"}) {
 		t.Fatalf("sessions = %q", got)
 	}
@@ -103,9 +124,7 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 		t.Errorf("pane PIDs of cd-k2 = %v", got)
 	}
 	// Killing one of two grouped sessions leaves the other.
-	if err := c.KillSession(ctx, "cd-k2"); err != nil {
-		t.Fatal(err)
-	}
+	kill(t, c, "cd-k2")
 	if got := names(run); !slices.Equal(got, []string{"cd-k22", "cd-view"}) {
 		t.Fatalf("sessions = %q", got)
 	}
@@ -206,4 +225,126 @@ func TestNoServerIsNotAnEmptyOne(t *testing.T) {
 	run("set-option", "-g", "exit-empty", "off")
 	run("kill-session", "-t", "=a")
 	check("empty server", nil)
+}
+
+// Neither a new session with the same name nor, after a restart of the server, one with
+// the same ID is taken for the session that was chosen.
+func TestKillReachesOnlyTheChosenSession(t *testing.T) {
+	run := newServer(t)
+	c, ctx := testClient(t), context.Background()
+	run("new-session", "-d", "-s", "keep", "sleep 600")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	old := find(t, c, "a")
+	refused := func(what string, id string, created time.Time, want error) {
+		t.Helper()
+		before := names(run)
+		if err := c.KillSession(ctx, id, created, old.Server); err == nil || want != nil && !errors.Is(err, want) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if got := names(run); !slices.Equal(got, before) {
+			t.Errorf("%s: sessions = %q, before %q", what, got, before)
+		}
+	}
+	refused("another time", old.ID, old.Created.Add(-time.Second), ErrSessionEnded)
+	refused("no ID", "", old.Created, nil)
+	refused("no time", old.ID, time.Time{}, ErrSessionEnded)
+
+	run("rename-session", "-t", "=a", "b")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	if err := c.KillSession(ctx, old.ID, old.Created, old.Server); err != nil {
+		t.Errorf("a session with a new name is still the same: %v", err)
+	}
+	if got := names(run); !slices.Equal(got, []string{"a", "keep"}) {
+		t.Fatalf("sessions = %q", got)
+	}
+	refused("a new session with the name", old.ID, old.Created, ErrSessionEnded)
+
+	run("kill-server")
+	if err := c.KillSession(ctx, old.ID, old.Created, old.Server); !errors.Is(err, ErrNoServer) {
+		t.Errorf("without a server: %v", err)
+	}
+	run("new-session", "-d", "-s", "keep", "sleep 600")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	if id := find(t, c, "a").ID; id != old.ID {
+		t.Fatalf("test setup: ID %s after the restart, %s before", id, old.ID)
+	}
+	refused("the same name and ID after a restart", old.ID, old.Created, ErrSessionEnded)
+	// tmux knows the time in seconds only, so a quick restart may give the same one.
+	again := find(t, c, "a")
+	refused("the same time too", again.ID, again.Created, ErrSessionEnded)
+}
+
+// A command that comes while the server ends with its last session is run again.
+func TestServerThatIsEnding(t *testing.T) {
+	for what, call := range map[string]func(c *Client) error{
+		"list": func(c *Client) error {
+			raws, err := c.RawSessions(context.Background())
+			if len(raws) != 0 {
+				t.Errorf("sessions = %+v", raws)
+			}
+			return err
+		},
+		"new": func(c *Client) error {
+			if err := c.NewSession(context.Background(), "b", "", "sleep 600"); err != nil {
+				return err
+			}
+			find(t, c, "b")
+			return nil
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			run := newServer(t)
+			// The server writes the history when it ends, and here it waits for a reader.
+			fifo := filepath.Join(os.Getenv("HOME"), "history")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run("new-session", "-d", "-s", "last", "sleep 600")
+			run("set-option", "-g", "history-file", fifo)
+			run("kill-session", "-t", "=last")
+			time.AfterFunc(500*time.Millisecond, func() { _, _ = os.ReadFile(fifo) })
+			if err := call(testClient(t)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// A server that goes on like that is a failure, and not one without sessions.
+func TestServerThatDoesNotEnd(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\necho >> '" + dir + "/calls'\necho 'server exited unexpectedly' >&2\nexit 1\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, ctx := &Client{tmuxPath: fake}, context.Background()
+	_, listErr := c.RawSessions(ctx)
+	for what, err := range map[string]error{"list": listErr, "new": c.NewSession(ctx, "a", "", "")} {
+		if err == nil || errors.Is(err, ErrNoServer) || !strings.Contains(err.Error(), "server exited unexpectedly") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); len(calls) != 2*endingTries {
+		t.Errorf("%d calls, want %d", len(calls), 2*endingTries)
+	}
+}
+
+// The server of tmux 3.2 and 3.2a crashes on a format about the time of a session that
+// is not there. This one crashes on everything but a call that looks for it first.
+func TestKillDoesNotCrashAnOldServer(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "tmux")
+	script := `#!/bin/sh
+case "$*" in
+"-u has-session -t \$1 ; "*) echo "can't find session: \$1" >&2 ;;
+*) echo "server exited unexpectedly" >&2 ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Client{tmuxPath: fake}).KillSession(context.Background(), "$1", time.Unix(1700000000, 0), 0); !errors.Is(err, ErrSessionEnded) {
+		t.Errorf("got %v", err)
+	}
 }

@@ -66,7 +66,8 @@ func golden(t *testing.T, width int) string {
 	return string(want)
 }
 
-// The golden files were written by the version before collaboration was shown.
+// The golden files were written by the version before collaboration was shown. Newer
+// are the place of the error, and that no screen is higher than the terminal.
 func TestScreensWithoutCollaborationAreUnchanged(t *testing.T) {
 	withColors(t)
 	for _, width := range []int{80, 120, 160} {

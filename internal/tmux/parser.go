@@ -12,6 +12,7 @@ type RawSession struct {
 	ID       string
 	Name     string
 	Created  time.Time
+	Server   int // PID of the server, 0 when it is not known
 	Attached bool
 	Windows  int
 	Activity time.Time
@@ -28,7 +29,7 @@ type RawSession struct {
 // session_activity only follows client input and stays still while detached.
 const (
 	NameFormat    = "N|#{session_id}|#{session_name}"
-	SessionFormat = "S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
+	SessionFormat = "S|#{session_id}|#{session_created}:#{pid}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}"
 )
 
 // ParseSessions parses the output of listing NameFormat and then
@@ -72,7 +73,8 @@ func ParseSessions(output string) []RawSession {
 		if !ok {
 			continue
 		}
-		created := parseUnixTimestamp(parts[1])
+		created, pid, _ := strings.Cut(parts[1], ":")
+		server, _ := strconv.Atoi(pid)
 		attached := parts[2] == "1"
 		windows, _ := strconv.Atoi(parts[3])
 		activity := parseUnixTimestamp(parts[4])
@@ -80,7 +82,8 @@ func ParseSessions(output string) []RawSession {
 		raw := RawSession{
 			ID:       id,
 			Name:     name,
-			Created:  created,
+			Created:  parseUnixTimestamp(created),
+			Server:   server,
 			Attached: attached,
 			Windows:  windows,
 			Activity: activity,

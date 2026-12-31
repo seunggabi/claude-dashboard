@@ -725,7 +725,8 @@ func TestHelpShowsOnlyKeysThatWork(t *testing.T) {
 	verify(o.look(m), "f ↑/↓ v a")
 
 	// It is still there on a low screen.
-	contains(t, screen(press(resize(m, 80, 24), "?")), "Handoff: the selected session is a designer", "Press esc")
+	low, _ := press(resize(m, 80, 24), "?").Update(tea.KeyMsg{Type: tea.KeyEnd})
+	contains(t, screen(low), "Handoff: the selected session is a designer", "Press esc")
 }
 
 func TestNarrowListKeepsNameAndState(t *testing.T) {

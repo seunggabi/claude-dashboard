@@ -176,11 +176,11 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 	return nil
 }
 
-// Kill terminates a session.
-func (m *Manager) Kill(ctx context.Context, name string) error {
-	err := m.client.KillSession(ctx, name)
-	if err != nil {
-		return fmt.Errorf("failed to kill session %s: %w", name, err)
+// Kill terminates a session of List, and never a later one with the same name. The name
+// may be any: tmux only gets the ID.
+func (m *Manager) Kill(ctx context.Context, s Session) error {
+	if err := m.client.KillSession(ctx, s.ID, s.StartedAt, s.Server); err != nil {
+		return fmt.Errorf("failed to kill session %s: %w", s.Name, err)
 	}
 	return nil
 }

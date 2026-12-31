@@ -236,14 +236,16 @@ func (m Model) linked() bool {
 
 // extraLines is how many lines the view has besides the session list.
 func (m Model) extraLines() int {
-	n := 4 // title, empty line, status bar, key hints
-	for _, more := range []bool{m.err != nil, len(m.handoff.Notices) > 0, m.killTargets != nil, m.filtering} {
-		if more {
-			n++
-		}
+	n := 3 + strings.Count(m.footer(), "\n") // title, empty line, footer
+	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
+		n++
 	}
 	return n
 }
+
+// textHeight is the height of the terminal for a text to scroll through, which counts
+// on two lines for the footer.
+func (m Model) textHeight() int { return m.height + 1 - strings.Count(m.footer(), "\n") }
 
 // place is a selection to come back to.
 type place struct {
@@ -354,7 +356,7 @@ func (m *Model) chooseItem(step int) {
 
 func (m *Model) openDoc(doc ui.Doc) {
 	m.view = ViewDoc
-	m.doc = ui.NewDocView(doc, m.width, m.height)
+	m.doc = ui.NewDocView(doc, m.width, m.textHeight())
 }
 
 // refreshDoc brings the questions or the result on the screen up to date. A design

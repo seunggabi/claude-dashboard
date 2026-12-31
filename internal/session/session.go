@@ -19,9 +19,12 @@ const (
 
 // Session represents a Claude Code tmux session.
 type Session struct {
+	ID        string // of tmux ("$3"), "" for a terminal process
+	Server    int    // PID of the tmux server, 0 when it is not known
 	Name      string
 	Project   string
 	Status    Status
+	NoStatus  bool // tmux did not answer: Status is the last known one or a guess
 	StartedAt time.Time
 	Activity  time.Time // Last activity timestamp from tmux
 	Attached  bool
