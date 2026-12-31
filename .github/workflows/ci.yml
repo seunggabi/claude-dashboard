@@ -14,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # ubuntu-22.04 has tmux 3.2a, whose server crashes where newer ones do not. It
+        # only runs the tests.
+        os: [ubuntu-latest, ubuntu-22.04, macos-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,24 +33,26 @@ jobs:
       # The integration tests fail in CI without these.
       - name: Install tmux and zsh (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y tmux zsh
+        run: sudo apt-get update && sudo apt-get install -y tmux zsh && tmux -V
 
       - name: Install tmux (macOS)
         if: runner.os == 'macOS'
         run: brew install tmux
 
       - name: Vet
+        if: matrix.os != 'ubuntu-22.04'
         run: make vet
 
       - name: Test
         run: make test
 
       - name: Build
+        if: matrix.os != 'ubuntu-22.04'
         run: make build && .github/mergelocals/check.sh bin/claude-dashboard
 
       # Builds as a release does, with the check of the compiler flags in it.
       - name: Release build
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
