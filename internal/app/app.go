@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/seunggabi/claude-dashboard/internal/config"
@@ -96,6 +97,7 @@ type Model struct {
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
+	helpRow        int                // the first row of the help on the screen
 	reviewSeq      int                // of the last loadReview
 	stopReview     context.CancelFunc // nil when none is running
 	reviewPrint    string             // of the log that it was for
@@ -441,7 +443,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.startRefresh(false)
 		return m, cmd
 	case "?":
-		m.view = ViewHelp
+		m.view, m.helpRow = ViewHelp, 0
 	case "o":
 		m.view = ViewOverview
 		cmd := m.startSummaries()
@@ -582,9 +584,34 @@ func (m Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "?", "q":
 		m.view = ViewDashboard
+	default:
+		help := m.help()
+		switch msg.String() {
+		case "home":
+			help.GotoTop()
+		case "end":
+			help.GotoBottom()
+		default:
+			help, _ = help.Update(msg)
+		}
+		m.helpRow = help.YOffset
 	}
 	return m, nil
 }
+
+// help is the text of the help in the rows between its title and the footer.
+func (m Model) help() viewport.Model {
+	text := m.helpText()
+	help := viewport.New(m.width, max(1, min(lipgloss.Height(text), m.helpRows(m.footer()))))
+	help.SetContent(text)
+	help.SetYOffset(m.helpRow)
+	return help
+}
+
+func (m Model) helpText() string { return ui.HelpText(m.width, m.handoffTitle(), m.helpKeys()) }
+
+// helpRows is how many rows of the help fit: there are two titles and a rule above.
+func (m Model) helpRows(footer string) int { return m.height - 3 - lipgloss.Height(footer) }
 
 func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -682,7 +709,7 @@ func (m Model) View() string {
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
-		b.WriteString(ui.RenderHelp(m.width, m.handoffTitle(), m.helpKeys()))
+		b.WriteString(ui.HelpTitle(m.width) + m.help().View() + "\n")
 	case ViewOverview:
 		content := ui.RenderOverview(sessions, m.summaries, m.cursor, m.width, contentHeight)
 		b.WriteString(content)
@@ -697,9 +724,6 @@ func (m Model) View() string {
 func (m Model) fit(text, footer string) string {
 	lines, foot := strings.Split(text, "\n"), strings.Split(footer, "\n")
 	if room := max(1, m.height-len(foot)); len(lines) > room {
-		if m.view == ViewHelp && room > 3 { // its end has the keys for linked sessions
-			lines = append(lines[:3:3], lines[len(lines)-room+3:]...)
-		}
 		lines = lines[:room]
 	}
 	foot = foot[max(0, min(len(foot), len(lines)+len(foot)-m.height)):]
@@ -709,6 +733,19 @@ func (m Model) fit(text, footer string) string {
 // footer is what every view has at the bottom. On a narrow terminal the key hints
 // take more than one line.
 func (m Model) footer() string {
+	if m.view == ViewHelp {
+		// The keys to scroll are only shown when there is more than fits without them.
+		if short := m.footerFor("help"); lipgloss.Height(m.helpText()) <= m.helpRows(short) {
+			return short
+		}
+		return m.footerFor("long help")
+	}
+	return m.footerFor(m.viewName())
+}
+
+// footerFor is the footer with the key hints for helpContext, unless a question or the
+// filter is open.
+func (m Model) footerFor(helpContext string) string {
 	var b strings.Builder
 
 	// Confirm overlay
@@ -737,7 +774,6 @@ func (m Model) footer() string {
 	}
 	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, filter))
 	b.WriteString("\n")
-	helpContext := viewName
 	switch {
 	case m.view == ViewDoc, m.view == ViewLogs:
 		helpContext = "logs" // the same keys

@@ -208,6 +208,8 @@ func TestDashboardShowsLinkedSessions(t *testing.T) {
 			}
 		}
 		v.keys("?")
+		v.wait("3-help", "Help - Keybindings", "Navigation")
+		v.keys("End")
 		v.wait("3-help", "Handoff: the selected session is a designer", "Read the design of the task")
 		v.keys("Escape")
 		v.wait("1-list", "f:tasks")
