@@ -42,6 +42,7 @@ const (
 	ViewCreate
 	ViewHelp
 	ViewOverview
+	ViewDoc // a text of a task, opened from the detail view
 )
 
 // Model is the main Bubble Tea model.
@@ -84,6 +85,17 @@ type Model struct {
 	// true while a load runs, so slow loads never overlap.
 	summaries        map[string]conversation.Summary
 	loadingSummaries bool
+
+	// Collaboration of the sessions, see handoff.go. loader is nil in a model
+	// that never shows any.
+	handoff        ui.Handoff
+	loader         *handoffLoader
+	loadingHandoff bool
+	taskFilter     ui.TaskFilter
+	doc            ui.DocView
+	viewed         string  // session of the detail view
+	item           string  // key of the item chosen there
+	origins        []place // where the jumps to a partner started
 
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
@@ -130,19 +142,26 @@ func New() (Model, error) {
 	cfg := config.Load()
 	mgr := session.NewManager(client)
 
-	filterInput := textinput.New()
-	filterInput.Placeholder = "filter..."
-	filterInput.CharLimit = 50
-	filterInput.Width = 30
-
 	m := Model{
 		manager:    mgr,
 		cfg:        cfg,
 		view:       ViewDashboard,
-		filterText: filterInput,
+		filterText: newFilterInput(),
+		loader:     newHandoffLoader(client),
+	}
+	if m.loader != nil {
+		m.loader.tell = announcer(cfg)
 	}
 
 	return m, nil
+}
+
+func newFilterInput() textinput.Model {
+	filterInput := textinput.New()
+	filterInput.Placeholder = "filter..."
+	filterInput.CharLimit = 50
+	filterInput.Width = 30
+	return filterInput
 }
 
 // Init implements tea.Model.
@@ -161,6 +180,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		if m.view == ViewLogs {
 			m.logView.SetSize(m.width, m.height)
+		}
+		if m.view == ViewDoc {
+			m.doc.SetSize(m.width, m.height)
+		}
+		if m.linked() {
+			m.showCursor()
 		}
 		return m, nil
 
@@ -190,10 +215,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.listedAt.IsZero() {
 				m.err = nil // of queries that failed before the first list
 			}
-			m.sessions, m.listedAt = msg.Sessions, time.Now()
+			m.listedAt = time.Now()
+			m.keepSelection(func() { m.sessions = msg.Sessions })
 		case m.listedAt.IsZero():
-			m.sessions, m.err = msg.Sessions, msg.Err
+			m.err = msg.Err
+			m.keepSelection(func() { m.sessions = msg.Sessions })
 		} // else the last good list stays, and View says when it is old
+		m.clampCursor()
+		cmd := m.startHandoff()
+		return m, cmd
+
+	case HandoffMsg:
+		m.loadingHandoff = false
+		if msg.Err == nil {
+			m.keepSelection(func() { m.setHandoff(msg.Handoff) })
+			m.refreshDoc()
+		}
 		m.clampCursor()
 		return m, nil
 
@@ -267,6 +304,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHelpKey(msg)
 	case ViewOverview:
 		return m.handleOverviewKey(msg)
+	case ViewDoc:
+		return m.handleDocKey(msg)
 	}
 
 	return m, nil
@@ -340,7 +379,11 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openLogs(s)
 		}
 	case "d":
-		if _, ok := m.selected(); ok {
+		if selected, ok := m.selected(); ok {
+			if item, ok := m.currentItem(); ok {
+				m.item = item.Key()
+			}
+			m.viewed = selected.Name
 			m.view = ViewDetail
 		}
 	case "g":
@@ -371,6 +414,15 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view = ViewOverview
 		cmd := m.startSummaries()
 		return m, cmd
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
+	case "f":
+		if m.linked() {
+			m.keepSelection(func() { m.taskFilter = m.taskFilter.Next() })
+			m.clampCursor()
+		}
 	}
 	return m, nil
 }
@@ -407,7 +459,8 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
-		m.view = ViewDashboard
+		m.keepSelection(func() { m.view = ViewDashboard })
+		m.clampCursor()
 	case "q":
 		return m, tea.Quit
 	case "l":
@@ -418,6 +471,34 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			m.confirmKill(s)
 		}
+	case "up", "k":
+		m.chooseItem(-1)
+	case "down", "j":
+		m.chooseItem(1)
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
+	case "v":
+		if item, ok := m.currentItem(); ok && item.HasDesign() {
+			m.openDoc(item.DesignDoc())
+		}
+	case "a":
+		if item, ok := m.currentItem(); ok && item.HasQuestions() {
+			m.openDoc(item.QuestionsDoc())
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.view = ViewDetail
+	case "q":
+		return m, tea.Quit
+	default:
+		m.doc.Update(msg)
 	}
 	return m, nil
 }
@@ -519,12 +600,25 @@ func (m Model) View() string {
 		b.WriteString("\n")
 	}
 
+	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
+		b.WriteString(ui.HandoffNotice(m.handoff, m.width) + "\n")
+	}
+
 	// Main content
 	contentHeight := m.height - 4 // title + status + help
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
-		content := ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		content := ""
+		if m.linked() {
+			contentHeight = m.height - m.extraLines()
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, m.scrollOffset, visibleRows)
+		} else {
+			if len(m.handoff.Notices) > 0 {
+				contentHeight--
+			}
+			content = ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		}
 		b.WriteString(content)
 		lines := strings.Count(content, "\n")
 		for i := lines; i < contentHeight; i++ {
@@ -534,12 +628,18 @@ func (m Model) View() string {
 		b.WriteString(ui.RenderLogView(m.logView, m.width))
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
-			b.WriteString(ui.RenderDetail(&s, m.width))
+			if row, linked := m.handoff.Rows[s.Name]; linked {
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, m.height-m.extraLines()))
+			} else {
+				b.WriteString(ui.RenderDetail(&s, m.width))
+			}
 		}
+	case ViewDoc:
+		b.WriteString(m.doc.Render(m.width))
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
-		b.WriteString(ui.RenderHelp(m.width))
+		b.WriteString(ui.RenderHelp(m.width, m.handoffTitle(), m.helpKeys()))
 	case ViewOverview:
 		content := ui.RenderOverview(sessions, m.summaries, m.cursor, m.width, contentHeight)
 		b.WriteString(content)
@@ -561,16 +661,26 @@ func (m Model) View() string {
 	// Status bar
 	viewName := m.viewName()
 	b.WriteString("\n")
-	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, m.filterQuery))
+	filter := m.filterLabel()
+	if m.linked() {
+		filter = ui.FitFilter(m.width, len(sessions), viewName, filter)
+	}
+	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, filter))
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {
+	case m.view == ViewDoc:
+		helpContext = "logs" // the same keys
 	case m.killTargets != nil:
 		helpContext = "confirm"
 	case m.filtering:
 		helpContext = "filter"
 	}
-	b.WriteString(ui.HelpBar(m.width, helpContext))
+	if m.linked() {
+		b.WriteString(ui.HandoffHelpBar(m.width, helpContext, m.handoffKeys(m.view)))
+	} else {
+		b.WriteString(ui.HelpBar(m.width, helpContext))
+	}
 
 	return b.String()
 }
@@ -589,13 +699,15 @@ func (m Model) viewName() string {
 		return "help"
 	case ViewOverview:
 		return "overview"
+	case ViewDoc:
+		return m.doc.Doc.Name
 	default:
 		return "dashboard"
 	}
 }
 
 func (m Model) filteredSessions() []session.Session {
-	return session.FilterSessions(m.sessions, m.filterQuery)
+	return m.byTask(session.FilterSessions(m.sessions, m.filterQuery))
 }
 
 // selected returns the session under the cursor, if any.
@@ -662,6 +774,11 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 // Subtracts: title(1) + error(1) + header(1) + status(1) + help(1) + padding(1) = 6
 func (m Model) visibleSessionRows() int {
 	rows := m.height - 6
+	if m.linked() {
+		rows = m.height - m.extraLines() - 3 // header and both scroll marks
+	} else if len(m.handoff.Notices) > 0 {
+		rows--
+	}
 	if rows < 1 {
 		rows = 1
 	}
@@ -978,6 +1095,7 @@ func computeStatusSummary() string {
 		return ""
 	}
 	adjustStatusInterval(client, len(sessions))
+	announceFromStatus(client, sessions)
 	return formatStatusSummary(sessions)
 }
 

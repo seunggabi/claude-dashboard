@@ -6,15 +6,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/seunggabi/claude-dashboard/internal/config"
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/monitor"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/claude-dashboard/internal/ui"
 )
 
 // slowModel is a dashboard with one tmux session and a ps that runs the script
@@ -164,4 +167,70 @@ func TestFailureBeforeTheFirstList(t *testing.T) {
 	if got := m.(Model); got.err != nil {
 		t.Errorf("still shown: %v", got.err)
 	}
+}
+
+// The list and the mailboxes are read one after the other, each by one reader.
+func TestSlowQueryWithLinkedSessions(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	l := o.link(d, i)
+	base := Model{cfg: config.DefaultConfig(), filterText: newFilterInput(), loader: o.loader, width: 160, height: 24}
+	looks := 0
+	live := o.loader.live
+	o.loader.live = func(ctx context.Context) (ui.HandoffLive, error) { looks++; return live(ctx) }
+	var m tea.Model = base
+	send := func(msg tea.Msg) tea.Cmd {
+		var cmd tea.Cmd
+		m, cmd = m.Update(msg)
+		return cmd
+	}
+	list := func(seq int) SessionsMsg { return SessionsMsg{Sessions: slices.Clone(o.sessions), Seq: seq} }
+
+	send(refreshMsg{})
+	send(send(list(1))())
+	m = press(m, "j")
+	contains(t, row(t, m, "cd-i"), "impl", "cd-d")
+
+	// A query is slow, and a session is created meanwhile, further up in the list.
+	send(monitor.TickMsg(time.Now()))
+	old := list(2)
+	o.sessions = append([]session.Session{{Name: "cd-new", Path: o.dir, Managed: true}}, o.sessions...)
+	send(CreateMsg{})
+	for range 3 {
+		send(monitor.TickMsg(time.Now()))
+	}
+	if n := m.(Model).refreshSeq; n != 3 {
+		t.Errorf("%d queries, want 3", n)
+	}
+	if send(old) != nil {
+		t.Error("the old result started a look at the mailboxes")
+	}
+	look := send(list(3))
+	if look == nil || selectedName(m) != "cd-i" || len(m.(Model).sessions) != 3 {
+		t.Fatalf("on %q, look %v, sessions %v", selectedName(m), look != nil, names(m))
+	}
+
+	// This look is slow as well: lists that come meanwhile start no other one.
+	for seq := 4; seq < 7; seq++ {
+		send(monitor.TickMsg(time.Now()))
+		if send(list(seq)) != nil {
+			t.Error("a second look at the mailboxes")
+		}
+	}
+	o.message(l, d, i, "hello")
+	send(look())
+	if got := m.(Model).handoff.Rows["cd-i"].Unread; got != 1 || selectedName(m) != "cd-i" {
+		t.Errorf("%d unread, on %q", got, selectedName(m))
+	}
+	o.message(l, d, i, "again")
+	send(monitor.TickMsg(time.Now()))
+	look = send(list(7))
+	if look == nil {
+		t.Fatal("no look after the slow one ended")
+	}
+	send(look())
+	if got := m.(Model).handoff.Rows["cd-i"].Unread; got != 2 || looks != 3 {
+		t.Errorf("%d unread after %d looks, want 2 after 3", got, looks)
+	}
+	contains(t, row(t, m, "cd-i"), "impl", "cd-d", " 2 ")
 }
