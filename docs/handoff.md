@@ -155,8 +155,8 @@ one write. The ID of a link or task is the ID of the record that started it.
 - States: `active`, `paused`, `suspended`, `closed`; when several apply, the last
   of them is shown. Only `active` delivers: every record that one session sends to
   the other needs an active link, checked under the lock. The user's own changes
-  to a task (cancel, interrupt, assign) and read marks do not. History stays
-  readable in every state.
+  to a task (cancel, interrupt, assign), read marks and the approval of a result do
+  not. History stays readable in every state.
 - **Gone:** a session whose instance ID is not on the running tmux server has
   ended. Its link stays as it is, but nothing can be sent to that session.
   For the recovery of a task that is stricter: a session has ended only when tmux
@@ -372,8 +372,8 @@ task, whose ID both sides use.
   must be the Git base of the version that was sent. The branch does not matter.
   Otherwise the start is refused and nothing is stored; the message shows both
   commits, how many commits lie between them and which files of the design differ.
-  The implementer asks the user and then names the commit it was shown with
-  `--head`. If the checkout has moved on since, that is a conflict. The record says
+  There are two ways on: bring the checkout to the commit of the design, or ask the
+  user and then name the commit that was shown with `--head`. If the checkout has moved on since, that is a conflict. The record says
   that the start on another commit was confirmed; like `--told-by-user` this does not
   prove who did it. A version without a Git base is not compared. Starting
   again after an interruption is compared in the same way.
@@ -404,7 +404,8 @@ task, whose ID both sides use.
   designer. The task is then over and not among the open tasks of its link.
 - **Progress:** while a task is `accepted`, the implementer can say where it stands,
   with a record of kind `task.progress` that changes no state. The first line of the
-  body is the current step, the rest is what is left; both are needed.
+  body is the current step, the rest is what is left; both are needed. After a change
+  request the first report makes the task `accepted` again in the same record.
 - **Questions:** a record of kind `task.question` from the implementer pauses an
   `accepted` task: only that task becomes `waiting_answer`. While it waits, more
   questions can follow, which change no state. The ID of the record names the
@@ -418,10 +419,135 @@ task, whose ID both sides use.
   what has to be done; both are needed. Either session can say with `task.resolve`
   that it was done, and how; the task is then `accepted` again. Until then the
   blocker is shown as not resolved, also after an interruption.
+- **Result:** the implementer gives the result of an `accepted` task to the designer
+  with a record of kind `task.submit`, over an active link. The task is then
+  `submitted`. The body is a filled in form with four `##` sections, at most 64 KiB; it
+  is read like a design, and everything that is missing or wrong is reported at once.
+  What it says is stored in `data` next to the text.
+  - "Task" names the task and the design version. Another one is refused.
+  - "Summary" says what was changed.
+  - "Tests" has one list item for each command, the command in backticks and then
+    `: exit 0, 2026-01-31T10:00:00Z` or `: not run`, with an optional note after a
+    comma, or "None". A time in the future is refused. A command of the design that is
+    not there is shown as not reported. The commands of a design are the lines of the
+    code blocks in its section, and the list items that are only a text in backticks.
+  - "Evidence" has a list item for each done condition, such as `c1: ...`. A condition
+    without one, or with "None", is accepted and shown as without evidence. Where the
+    text names a reported command in backticks, its exit code is shown with it.
+  - A test that ended before the newest modification time of a file that changed since
+    the start is marked as older. This is a hint: a checkout sets these times too,
+    and a deleted file has none.
+  - The template can always be submitted when it is filled in briefly. In a very large
+    design it shortens the texts of the conditions and says how many commands had no room.
+  - This program runs no command and never says that a test passed: exit codes, times
+    and evidence are shown as reported by the implementer (`reported_tests` and
+    `reported_evidence` in JSON).
+- **Files of a result:** the checkout is compared with the start. The command has to
+  run in the checkout in which the task was started. After an interruption the first
+  start in that checkout counts, since what was done before belongs to the task.
+  When the work moved to another checkout, as with a new implementer, the commit is
+  still that of the first start of the task. If the checkout does not have that
+  commit, the result says that the changed files are not known.
+  - Both commits since the start and what is not committed count, also when the
+    commit was amended or another branch is checked out. What others committed and
+    was merged meanwhile is listed too.
+  - A file is `added`, `modified`, `deleted` or `conflict` compared with the start, or
+    `dropped`: added since, gone from the checkout, but still in its commit or index. It
+    is marked as committed, not committed, or both. A file that a commit changed is
+    listed even if the checkout has the old content again. One that was only removed
+    from the index is still there, so it is `modified`.
+  - Files that were changed before the start and have the same hash now are listed
+    apart, with their state at the start. Where there is no hash, as for a secret name,
+    the list says that it cannot be told whether the file changed since. The file mode
+    is not compared for them. One that a commit changed and that differs from the
+    commit again counts as changed since.
+  - Changes to files marked `assume-unchanged` or `skip-worktree` are not found. The
+    number of these files is shown, without those that are missing because the
+    patterns of a sparse checkout leave them out. Git before 2.41 cannot tell this, so
+    they count too.
+  - A file that git has as deleted, in a commit or only in the index, but that is
+    still in the checkout, where git ignores it, is listed as deleted with that note.
+  - The list helps the designer. It is no proof against an implementer who wants to
+    hide something. Not found are: files ignored through a new entry in
+    `.git/info/exclude`, a global exclude file or a `.gitignore` (the change of a
+    `.gitignore` is listed), a sparse checkout switched on to leave a file out, file
+    modes and links while `core.fileMode` or `core.symlinks` is off, line ends that git
+    converts, and what is not committed inside a submodule. `core.checkStat`,
+    `core.trustctime`, `core.ignoreCase`, the ignore settings of submodules, replaced
+    objects, grafts and `GIT_INDEX_FILE` have no influence.
+  - A file that the paths of the design do not allow is marked and counted. Nothing is
+    ever reverted.
+  - Names, hashes, submodules, filters and the limits are those of "Files changed
+    before the start". Files outside the design come first, so they are the last to be
+    left out when there is no room.
+  - Outside git, or when the repository does not have the commit of the start any more,
+    the result says that the changed files are not known.
+- **Submitted once:** decided under the lock. While a result waits for the review,
+  another one is a conflict, also from the same session. The list of reviews comes from
+  the state of the tasks, so a task is in it once, with its latest result, until the
+  designer has answered or the task is over.
+- **Outdated design:** a result is for the version that the task was sent with. When a
+  newer version of that design was approved since, the result cannot be approved
+  (exit code 4). The message names both versions and what kind of change there is, and
+  `task show` shows the difference. The newer version is a task of its own: the
+  way on is `task cancel <task>` and then sending that version. When a record that cannot be read may be such an
+  approval, the task is not finished either (exit code 7).
+- **Change request:** the designer answers the latest result with a record of kind
+  `task.changes`, with the result in `reply_to`. The body has a list item for each
+  file, its path in backticks and the reason, at most 64 KiB; `.` stands for the whole
+  checkout, and text around the list is allowed. The task is then `changes_requested`.
+  It goes to the current implementer over an active link. When that session has ended
+  it is refused: the user assigns a new one first. When it is only unknown whether
+  that session is there, the request is stored and waits for it.
+- **Comparing results:** a result is compared with the one before it. Only files whose
+  content differs and commands whose reported outcome (not run, or the exit code)
+  differs are shown, and how many files git did not look at for each of the two. A
+  record between them that cannot be read may be a result, so the comparison is then
+  refused as damaged (exit code 7). Where there is no hash, a file is listed as one of which it cannot
+  be told.
+- **Unchanged result:** the same commit and files can be submitted again after a
+  change request, since the answer may be an explanation. Both sides are told that
+  nothing has changed, as far as the hashes tell.
+- **Approving a result:** a record of kind `task.approve` from the current designer,
+  with the result in `reply_to`, makes the task `done`. The implementer may have ended
+  and the link may deliver nothing, since nothing is left to do there. Nothing is
+  merged, committed or changed in the checkout. Approving the same result again
+  changes nothing.
+  The data of the record names the result, the version and the commit, so it can be read
+  when the other records of the task were pruned.
+- **Only what was submitted:** before an approval the checkout of the task is compared
+  with the result, without the lock. A difference is refused (exit code 4) and named.
+  - When the checkout is on another commit, the designer can confirm the commit that
+    is shown with `--head`, after a look at it. If the checkout has moved on again,
+    that is a conflict.
+  - A file that differs and is not in that commit cannot be confirmed: the
+    designer asks for changes, and it is submitted. A new file that is not part of the
+    work, such as the output of a build, counts too; it can be moved away or ignored.
+  - When the files cannot be compared, the same confirmation is needed, also on the
+    same commit: when the checkout is gone or was never in git, when the commit of the
+    start is gone, or when the hidden files (`assume-unchanged`,
+    `skip-worktree`) are other ones, have other content or have no hash. `--head none`
+    stands for a checkout without a commit. When the checkout is gone, the commit of
+    the result is shown.
+  - When git fails, the approval fails.
+  - The record names the commit that was compared and the one of the result, whether the
+    designer confirmed another commit or files that could not be compared, and why
+    these are not known. A listed file without a hash needs no confirmation, but the
+    record and the output say so.
+  - The checkout is not locked. What changes after the comparison is not part of the
+    approval; the record says which commit was compared.
+- **The latest result only:** a change request and an approval name the result they
+  answer. If that is not the latest one of the task, it is a conflict, decided under
+  the lock.
+- **Answered is read:** a record that was answered is no longer unread, without a read
+  mark: a question by its answer, a blocker by `task resolve`, a result by a change
+  request or the end of the task. It stays in the history.
 - **Waiting for an answer:** the implementer can wait for one task. The wait ends
-  when the task is neither `waiting_answer` nor `blocked` any more, also when it is
+  when the task is neither `waiting_answer`, `blocked` nor `submitted` any more, also when it is
   over, and is refused (exit code 4) when the link of the task is closed, because
-  no answer can come then.
+  no answer can come then. A result can still be approved then, so that wait goes on.
+  It prints what the designer sent (`replies` in JSON), and `task ask` prints the ID of
+  the question.
 
 | State | Next, and who may do it |
 |---|---|
@@ -441,7 +567,8 @@ a session, so without an instance ID. One table in code holds this, checked unde
 - A task is started by a designer session for an implementer session, over a link.
 - Every record of a task, with or without a state, must come over the task's
   current link from its designer or assignee. The user only makes the changes
-  marked U and writes assignments. Anything else is refused.
+  marked U and writes assignments. Anything else is refused. The link has to be
+  active, except for the approval of a result.
 - **Assignment:** a record of kind `assign`, written by the user only, with the new
   party in `to` and the new link in `link`. It does not change the state. The task
   moves to that link; the old link and the replaced party are refused from then
@@ -449,6 +576,10 @@ a session, so without an instance ID. One table in code holds this, checked unde
   - A new implementer can be assigned while the task is `interrupted`, and then
     accepts it. When the old one is gone, one can also be assigned while the task is
     `submitted`, which it stays: a request for changes then has somebody to go to.
+    Until then there is nothing to accept, and `task accept` says so. After the
+    request `task wait` returns the task to the new implementer, who first runs
+    `task accept`, with the same check of the commit as for a first start. Before that
+    every other record that goes on with the work is refused (exit code 4).
     An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
@@ -543,6 +674,12 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task answer <question>`, answer on stdin | no | no | designer of the task |
   | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
   | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
+  | `task template <task>` | yes | yes | yes |
+  | `task submit <task>`, filled in form on stdin | no | of the task | no |
+  | `task compare <result>` | yes | yes | yes |
+  | `task revise <result>`, paths and reasons on stdin | no | no | designer of the task |
+  | `task approve <result> [--head <commit>]` | no | no | designer of the task |
+  | `task reviews` | those of all sessions | an empty list | those it is the designer of |
   | `task interrupt <task>` | yes | of the task | designer of the task |
   | `task cancel <task>` | yes | no | designer of the task |
   | `task cancel <task> --without-implementer` | yes | no | no |
@@ -554,8 +691,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
   and attachments, how it was started, how far it is, all questions with their
-  answers, all blockers, and the reason of a rejection. A newer version is only
-  named: it is not part of the task.
+  answers, all blockers, the last result, all change requests, and the reason of a
+  rejection. A newer version is only named: it is not part of the task.
 - **Messages and history:**
 
   | Command | User | Session | Others |
@@ -596,8 +733,10 @@ setup and before stdin is drained, because designs may arrive on stdin.
     never marked as read.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:
-  zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
-  `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
+  zero width, bidirectional, tags), the separators U+2028 and U+2029, the Hangul
+  fillers, the braille blank and the variation selectors from U+E0100 on, as `\x1b`,
+  `\u200b` or `\U000e0041`. This list cannot be complete: a font may show nothing for
+  other characters too. U+FE0F stays, since ordinary emoji have it. The joiner in an emoji sequence is no exception: the
   sequence is shown as its parts with `\u200d` between them. JSON output keeps the
   exact text, with the same characters escaped.
 - An error message names the task ID and the failed step, never body text. There is

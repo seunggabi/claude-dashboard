@@ -28,6 +28,9 @@ const (
 	ChangeDeleted   ChangeState = "deleted"
 	ChangeConflict  ChangeState = "conflict" // a merge has not been resolved
 	ChangeUntracked ChangeState = "untracked"
+	// ChangeDropped is only in a result: a file that was added since the start and
+	// is gone from the checkout, but still in its commit or index.
+	ChangeDropped ChangeState = "dropped"
 )
 
 // Changes are the files of a checkout that differ from its commit.
@@ -57,6 +60,8 @@ type ChangedFile struct {
 	// Secret is set for a name that is excluded from attachments. Such a file is
 	// not opened: the hash of a short secret would give it away.
 	Secret bool `json:"secret,omitempty"`
+
+	newInIndex bool // the commit does not have it
 }
 
 // maxHashed bounds how many bytes of files are read for one list. It is lowered
@@ -66,32 +71,46 @@ var maxHashed int64 = 512 << 20
 // maxChanges is the room for the files in a record, as JSON.
 const maxChanges = MaxData - 16*1024
 
-// readChanges lists what differs in the checkout at top from the commit head. It
-// only reads: git takes no lock and does not refresh the index, and it starts no
-// program that the repository names.
-func readChanges(ctx context.Context, top, head string) (*Changes, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	env, filters, err := gitfilter.Off(func(args ...string) (string, bool, error) { return gitQuery(ctx, top, args...) })
+// listChanges lists what differs in the checkout at top from the commit head,
+// without looking at the files. It only reads: git takes no lock and does not
+// refresh the index, and it starts no program that the repository names. env keeps
+// the filters off, and drivers are their names: see anyFiltered.
+func listChanges(ctx context.Context, top, head string) (files []ChangedFile, env, drivers []string, err error) {
+	env, drivers, err = gitfilter.Off(func(args ...string) (string, bool, error) { return gitQuery(ctx, top, args...) })
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	// A core.worktree in the configuration could name another directory.
 	env = append(env, "GIT_WORK_TREE="+top)
 	// Without renames, one is a deleted and an added file, whatever the
 	// configuration says. With "dirty", git compares the commit of a submodule
 	// but runs nothing inside it, where the filters would not be off.
-	out, _, err := gitRun(ctx, top, env, "status", "--porcelain=v2", "--branch", "-z",
+	// The settings of -c are those that let git overlook a change: a file with the
+	// size and time it had, or a new name that differs only in case.
+	out, _, err := gitRun(ctx, top, env, "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+		"-c", "core.ignoreCase=false", "-c", "core.untrackedCache=false", "status", "--porcelain=v2", "--branch", "-z",
 		"--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	files, commit, err := parseStatus(out)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if commit != head {
-		return nil, fmt.Errorf("%w: the checkout moved to another commit meanwhile", ErrConflict)
+		return nil, nil, nil, fmt.Errorf("%w: the checkout moved to another commit meanwhile", ErrConflict)
+	}
+	return files, env, drivers, nil
+}
+
+// readChanges lists what differs in the checkout at top from the commit head, and
+// what is there now.
+func readChanges(ctx context.Context, top, head string) (*Changes, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	files, env, filters, err := listChanges(ctx, top, head)
+	if err != nil {
+		return nil, err
 	}
 	root, err := os.OpenRoot(top)
 	if err != nil {
@@ -107,10 +126,8 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		if err := f.identify(ctx, root, top, &left); err != nil {
 			return nil, err
 		}
-		if !utf8.ValidString(f.Path) {
-			f.Raw = []byte(f.Path)
-			f.Path = strings.ToValidUTF8(f.Path, "\uFFFD")
-		}
+		f.Path, f.Raw = readableName(f.Path)
+		f.newInIndex = false // not part of the record
 		data, err := encode(f)
 		if err != nil {
 			return nil, err
@@ -126,6 +143,15 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		return nil, err
 	}
 	return changes, nil
+}
+
+// readableName returns the name of a file as valid text, and its exact bytes when
+// that is not the same.
+func readableName(name string) (path string, raw []byte) {
+	if utf8.ValidString(name) {
+		return name, nil
+	}
+	return strings.ToValidUTF8(name, "\uFFFD"), []byte(name)
 }
 
 // anyFiltered reports whether the attributes of one of the files name one of the
@@ -188,7 +214,7 @@ func parseStatus(out string) (files []ChangedFile, commit string, err error) {
 			continue
 		case "1": // XY sub mH mI mW hH hI path
 			if p := field(8); p != nil {
-				f := ChangedFile{Path: p[7], State: ChangeModified, Staged: p[0][0] != '.'}
+				f := ChangedFile{Path: p[7], State: ChangeModified, Staged: p[0][0] != '.', newInIndex: p[2] == "000000"}
 				switch {
 				case strings.Contains(p[0], "D"):
 					f.State = ChangeDeleted
@@ -222,11 +248,11 @@ func (f *ChangedFile) identify(ctx context.Context, root *os.Root, top string, l
 	if err != nil {
 		return nil // gone since, or unreadable: it is still listed, without a hash
 	}
+	if f.Kind == "submodule" && !info.IsDir() {
+		f.Kind = "" // a file took its place
+	}
 	switch {
 	case f.Kind == "submodule":
-		if !info.IsDir() {
-			return nil
-		}
 		sub := filepath.Join(top, f.Path)
 		// Without its own .git, git would answer for the outer repository.
 		if _, err := os.Lstat(filepath.Join(sub, ".git")); err != nil {
