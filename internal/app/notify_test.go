@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"math/rand"
 	"os"
@@ -8,7 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/config"
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
@@ -98,6 +103,61 @@ func TestAnnouncerIsOffUnlessAskedFor(t *testing.T) {
 	}
 }
 
+// A process that holds the lock and is stopped must not stop the others.
+func TestAnnounceDoesNotWaitForAStoppedProcess(t *testing.T) {
+	if dir := os.Getenv("CD_HOLD"); dir != "" {
+		lock, err := os.OpenFile(filepath.Join(dir, "handoff.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		check(t, err)
+		check(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+		fmt.Println("locked")
+		time.Sleep(time.Minute) // the test ends it
+		lock.Close()
+		return
+	}
+
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	task := o.task(o.link(d, i), designText)
+	dir := t.TempDir()
+	sent := make(chan string, 10)
+	o.loader.tell = func(h ui.Handoff) { announce(h, config.DefaultConfig(), dir, func(s string) { sent <- s }) }
+	look := func(want int) {
+		t.Helper()
+		done := make(chan HandoffMsg, 1)
+		go func() { done <- o.loader.load(context.Background(), o.sessions) }()
+		select {
+		case msg := <-done:
+			if msg.Handoff.Rows["cd-d"].Role != "design" {
+				t.Errorf("the look found %+v", msg)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the look waits for the lock")
+		}
+		if len(sent) != want {
+			t.Fatalf("%d notifications, want %d", len(sent), want)
+		}
+	}
+	look(0)
+	o.ask(task, "?")
+
+	holder := exec.Command(os.Args[0], "-test.run=^TestAnnounceDoesNotWaitForAStoppedProcess$")
+	holder.Env = append(os.Environ(), "CD_HOLD="+dir)
+	out, err := holder.StdoutPipe()
+	check(t, err)
+	check(t, holder.Start())
+	end := sync.OnceFunc(func() { _ = holder.Process.Kill(); _ = holder.Wait() })
+	defer end()
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "locked\n" {
+		t.Fatalf("the other process said %q, %v", line, err)
+	}
+	check(t, holder.Process.Signal(syscall.SIGSTOP))
+	look(0)
+	look(0)
+	end()
+	look(1)
+	look(1)
+}
+
 // Several processes look at the same log, each at another time. Each question is
 // told once, also when an older look comes last.
 func TestAnnounceBetweenProcesses(t *testing.T) {
@@ -139,6 +199,8 @@ func TestAnnounceBetweenProcesses(t *testing.T) {
 			}
 		}
 	}
+	// The lock may have been taken at every look at the end of the log.
+	look(dir, last, func(text string) { sent[text]++ })
 	for text, n := range sent {
 		if n != 1 {
 			t.Errorf("%q was sent %d times", text, n)

@@ -69,7 +69,9 @@ func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
 		return
 	}
 	defer lock.Close() // also releases the flock
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) != nil {
+	// Not waited for: a stopped process may hold it. Nothing is noted then, so the
+	// next look tells it.
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return
 	}
 	for _, news := range h.News {
