@@ -248,7 +248,7 @@ func TestSentTaskWithADamagedRecord(t *testing.T) {
 		}
 		corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, Task: task.ID, From: l.Designer, To: l.Implementer}).ID)
 		if relink {
-			if _, err := s.CloseLink(l.ID, user); err != nil {
+			if _, err := s.CloseLink(l.ID, l.Server, user); err != nil {
 				t.Fatal(err)
 			}
 			l = mustLink(t, s)

@@ -62,7 +62,7 @@ func TestWaiting(t *testing.T) {
 	want("interrupted again", false, false)
 	mustAppend(t, s, assign(task.ID, l.ID, l.Implementer))
 	want("given back", true, false)
-	if _, err := s.CloseLink(l.ID, user); err != nil {
+	if _, err := s.CloseLink(l.ID, l.Server, user); err != nil {
 		t.Fatal(err)
 	}
 	want("closed", false, false)
