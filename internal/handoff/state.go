@@ -3,6 +3,7 @@ package handoff
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -108,6 +109,8 @@ type Task struct {
 	Designer Party     `json:"designer"`
 	// Assignee is the implementer the task was sent or last assigned to.
 	Assignee Party `json:"assignee"`
+	// Open are the IDs of the questions that have no answer, oldest first.
+	Open []string `json:"open_questions,omitempty"`
 	// Damaged is set when a record of the task cannot be used. State is then
 	// the last one that is known, and no change is accepted.
 	Damaged bool    `json:"damaged,omitempty"`
@@ -177,6 +180,7 @@ func fold(records []Record, damaged []Damaged) *State {
 			t.State = r.State
 			delete(gap, r.Task)
 		}
+		t.track(r)
 		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State})
 	}
 	addDamaged(1 << 63)
@@ -224,13 +228,13 @@ func (s *State) Tasks() []Task {
 func (s *State) Read(id string) bool { return s.read[id] }
 
 // Unread returns the records sent to this session that it has not marked as
-// read, in sequence order. A task that is over needs no work any more, so the
-// record that sent it is left out: one that was cancelled before it was accepted
-// leaves nothing behind.
+// read, in sequence order. The record that sent a task is left out when the task
+// is over, so one that was cancelled before it was accepted leaves nothing behind,
+// and when this session has accepted it, which it cannot do unread.
 func (s *State) Unread(instance string) []Record {
 	var out []Record
 	for _, r := range s.Records {
-		if t := s.tasks[r.Task]; t != nil && r.ID == r.Task && t.State.Final() {
+		if t := s.tasks[r.Task]; t != nil && r.ID == r.Task && (t.State.Final() || t.startedBy(instance)) {
 			continue
 		}
 		if instance != "" && r.To.ID == instance && !s.read[r.ID] {
@@ -352,11 +356,11 @@ func (t *Task) admit(d Draft) error {
 	if !user && !is(t.Designer) && !is(t.Assignee) {
 		return refused("the sender is neither its designer nor its assignee")
 	}
-	if d.State == "" {
-		if user {
-			return refused("the user can only change its state")
-		}
-		return nil
+	if d.State == "" && user {
+		return refused("the user can only change its state")
+	}
+	if err := t.admitKind(d, refused, conflict); err != nil || d.State == "" {
+		return err
 	}
 	who, ok := transitions[t.State][d.State]
 	if !ok {
@@ -364,6 +368,53 @@ func (t *Task) admit(d Draft) error {
 	}
 	if !slices.Contains(who, d.From.Role) {
 		return refused(fmt.Sprintf("the %s cannot make it %s", d.From.Role, d.State))
+	}
+	return nil
+}
+
+// admitKind applies the rules of single kinds, which the table of states does
+// not hold. refused and conflict make the errors.
+func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
+	switch d.Kind {
+	case KindTaskProgress:
+		switch {
+		case d.From.Role != RoleImplementer || d.State != "":
+			return refused("only its implementer reports progress, which changes no state")
+		case t.State != StateAccepted:
+			return conflict("make progress")
+		}
+	case KindTaskBlock:
+		if d.State != StateBlocked {
+			return refused("a blocker makes it blocked")
+		}
+	case KindTaskResolve:
+		if t.State != StateBlocked || d.State != StateAccepted {
+			return conflict("have its blocker resolved")
+		}
+	case KindTaskQuestion:
+		switch {
+		case d.From.Role != RoleImplementer:
+			return refused("only its implementer asks questions")
+		case t.State == StateWaitingAnswer && d.State == "" || d.State == StateWaitingAnswer:
+			// The table decides the second case.
+		default:
+			return conflict("wait for an answer")
+		}
+	case KindTaskAnswer:
+		switch {
+		case d.From.Role != RoleDesigner:
+			return refused("only its designer answers questions")
+		case !slices.Contains(t.Open, d.ReplyTo):
+			return fmt.Errorf("%w: task %s: question %s is not open", ErrConflict, t.ID, d.ReplyTo)
+		case !slices.Contains([]TaskState{StateWaitingAnswer, StateAccepted, StateBlocked, StateInterrupted}, t.State):
+			return conflict("get an answer")
+		case d.State != t.afterAnswer(d.ReplyTo):
+			return fmt.Errorf("%w: task %s goes on with the answer to its last open question, and only then", ErrConflict, t.ID)
+		}
+		return nil
+	}
+	if t.State == StateWaitingAnswer && d.State == StateAccepted && len(t.Open) > 0 {
+		return fmt.Errorf("%w: task %s has open questions: %s", ErrConflict, t.ID, strings.Join(t.Open, ", "))
 	}
 	return nil
 }

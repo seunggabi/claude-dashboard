@@ -339,12 +339,7 @@ func (s *Store) SaveDesign(in DesignInput) (DesignVersion, error) {
 	if err := checkDesignBody(in.Body); err != nil {
 		return DesignVersion{}, err
 	}
-	if path, err := projectPath(in.Dir); err != nil {
-		return DesignVersion{}, err
-	} else if path != s.project {
-		return DesignVersion{}, fmt.Errorf("%w: the directory belongs to another project", ErrInvalid)
-	}
-	top, inGit, err := checkoutTop(in.Dir)
+	top, inGit, err := s.checkout(in.Dir)
 	if err != nil {
 		return DesignVersion{}, err
 	}
@@ -405,6 +400,17 @@ func (s *Store) SaveDesign(in DesignInput) (DesignVersion, error) {
 		return DesignVersion{}, err
 	}
 	return st.DesignVersion(r.ID)
+}
+
+// checkout returns the top of the checkout that contains dir, which must belong
+// to the project of the store.
+func (s *Store) checkout(dir string) (top string, inGit bool, err error) {
+	if path, err := projectPath(dir); err != nil {
+		return "", false, err
+	} else if path != s.project {
+		return "", false, fmt.Errorf("%w: the directory belongs to another project", ErrInvalid)
+	}
+	return checkoutTop(dir)
 }
 
 func (s *Store) designAccess(p Party) error {

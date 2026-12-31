@@ -49,11 +49,18 @@ part of the code follows. It is off by default; see "Opt-in".
   unreadable content still tells which task it belongs to.
 - This form of the file names is the same in every version, so that an older
   program always sees which sequences are used. Names that start with a dot are
-  ignored. Any other name is a leftover of an editor or a sync tool: it is reported
-  and changes nothing else, except that a name starting with 12 digits and `-`
-  keeps its sequence used: it may be a renamed record. A file with a name of this form but an unknown version
-  or above the size limit may come from a later version: it is reported, and the
-  project accepts no writes.
+  ignored. Any other name is reported as damaged. It is mostly a leftover of an
+  editor or a sync tool and then changes nothing else.
+- **Renamed records:** a name of another form that starts with 12 digits and `-` may
+  be a renamed record. What it said is not known, not even to which task or design it
+  belonged. So its sequence stays used, and whatever it could have made wrong is
+  refused with exit code 7 and the name of the file: a new version of an older design
+  (it may be a newer version), sending an older version (it may be a task with that
+  version), and accepting a task whose state last changed before it (it may be the
+  start, and the work would be done twice). Designs and tasks made after it are not
+  affected, nor is any other command.
+- A file with a name of the right form but an unknown version or above the size limit
+  may come from a later version: it is reported, and the project accepts no writes.
 - Only a missing root or project directory means "never enabled". A missing
   `log/` in a project with a `project.json` is an error, also for `enable`: a new
   log would use sequences again. A missing `tmp/` is created by the next writer.
@@ -302,13 +309,94 @@ task, whose ID both sides use.
   the same link to the same session returns that task, anything else is a conflict,
   and after a rejection or a cancellation it can be sent again. So when the link of
   a task that was not accepted is closed and a new one made, the user cancels the
-  task first. If a damaged record may be that task, a new version has to be saved,
+  task first. If a record of
+  the task is damaged, the task can neither go on nor be cancelled, and a new version
+  has to be saved and sent. If a damaged record may be that task, a new version has to be saved,
   or a new design when the record was renamed. The user approves and previews, but does not
   send: a task belongs to a designer session.
 - **Taking back:** while a task is `sent`, the designer (over an active link) or the
   user cancels it with a record of kind `task.cancel`, which has no receiver.
   What sent a task that is over is not among the unread records, so nothing is left
   in the inbox.
+- **Waiting:** an implementer session asks for the tasks that it can accept: those
+  that are `sent` to it, and interrupted ones that the user assigned to it since.
+  The wait looks at the state again and again, not at arrivals, so nothing is
+  missed between two looks. It writes nothing: a task is returned until it is
+  accepted or rejected. It uses the checks of accepting, so a task that would be
+  refused is not returned again and again:
+  - While the link of a task delivers nothing or its designer has ended, the wait
+    goes on, since the user may change that.
+  - A task that is stuck, because of a renamed record or a design that cannot be
+    read, needs the user. When there is no other task, the wait ends at once with exit
+    code 7 and names the task, the file and what the user can do.
+
+  A start on another commit is not checked here. The wait ends with exit code 3 when
+  the time is over (then it names what waits, links that deliver nothing and damaged
+  tasks), at most a second late even if the mailbox is locked; with 130 on Ctrl-C;
+  and with 4 when handoff is turned off or the last open link of the session is
+  closed.
+- **Accepting:** the implementer starts a task with a record of kind `task.accept`,
+  over an active link, while the task is `sent` or `interrupted`. That is decided
+  under the lock: of several processes, also of one session, one starts and the
+  others get a conflict. A task that is accepted already is never reported as a
+  success. The approved version must still be readable. A renamed record after the
+  last change of the state may have been the start, so the task is then not started.
+  The record that sent the task is no longer unread for the session that accepted
+  it. No read mark is written; it stays in the history.
+- **Commit of the start:** the commit of the checkout in which the command is run
+  must be the Git base of the version that was sent. The branch does not matter.
+  Otherwise the start is refused and nothing is stored; the message shows both
+  commits, how many commits lie between them and which files of the design differ.
+  The implementer asks the user and then names the commit it was shown with
+  `--head`. If the checkout has moved on since, that is a conflict. The record says
+  that the start on another commit was confirmed; like `--told-by-user` this does not
+  prove who did it. A version without a Git base is not compared. Starting
+  again after an interruption is compared in the same way.
+- **Files changed before the start:** the record of the start lists the tracked files
+  that differ from the commit and the untracked ones, so that the work can be told
+  from what was there. Ignored files are not listed, nor are changes to files marked
+  `assume-unchanged` or `skip-worktree`, which git does not report.
+  - An entry has the name, `modified`, `added`, `deleted`, `conflict` or
+    `untracked`, whether it is staged, and a SHA-256 of what is there now, never the
+    content. A link is not followed; its target is hashed. A renamed file is a
+    deleted and an added one. A name that is not UTF-8 is also stored byte for byte
+    (`raw`).
+  - A file with a name that is excluded from attachments is listed without a hash
+    and not opened.
+  - A submodule is listed when its commit differs, with that commit. Changes inside
+    it are not looked for, since git would run its filters there. An untracked
+    repository is one entry.
+  - Git only reads: it does not refresh the index, and no filter, hook or monitor
+    runs. A file that a filter converts can thus be listed without a change;
+    `filters` is set when a listed file has a filter that is configured. With any
+    filter in the git configuration, also the user's own, git 2.31 is needed.
+  - When there are more files than a record has room for (about a thousand), the
+    number of the others is stored (`not_listed`) and shown. Files beyond 512 MiB in
+    all have no hash. If git fails or needs more than a minute, the task is not
+    started.
+- **Declining:** while a task is `sent`, the implementer can reject it with a record
+  of kind `task.reject`. The reason is needed; it is the body and goes to the
+  designer. The task is then over and not among the open tasks of its link.
+- **Progress:** while a task is `accepted`, the implementer can say where it stands,
+  with a record of kind `task.progress` that changes no state. The first line of the
+  body is the current step, the rest is what is left; both are needed.
+- **Questions:** a record of kind `task.question` from the implementer pauses an
+  `accepted` task: only that task becomes `waiting_answer`. While it waits, more
+  questions can follow, which change no state. The ID of the record names the
+  question. The designer answers one question with a record of kind `task.answer`,
+  once, with the question in `reply_to`. The answer to the last open question makes
+  the task `accepted` again in the same record; no other record does while one is
+  open. This is decided under the lock, also when several answers come at once. A
+  question stays open over an interruption and can still be answered then.
+- **Blockers:** a record of kind `task.block` from the implementer makes an `accepted`
+  task `blocked`. The first line of the body is the step that failed, the rest is
+  what has to be done; both are needed. Either session can say with `task.resolve`
+  that it was done, and how; the task is then `accepted` again. Until then the
+  blocker is shown as not resolved, also after an interruption.
+- **Waiting for an answer:** the implementer can wait for one task. The wait ends
+  when the task is neither `waiting_answer` nor `blocked` any more, also when it is
+  over, and is refused (exit code 4) when the link of the task is closed, because
+  no answer can come then.
 
 | State | Next, and who may do it |
 |---|---|
@@ -376,8 +464,32 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `approve` and `preview` print the number of done conditions
   (`condition_count`): compare it with the text, because a code block outside a list
   that is not closed can hide some.
-- Control characters in stored text are made visible before they are printed to
-  a terminal. JSON output keeps the exact text, escaped.
+- **Tasks:**
+
+  | Command | User | Implementer | Others |
+  |---|---|---|---|
+  | `task wait [<task>] [--timeout <time>]` | no | of an open link, or of the task | no |
+  | `task show <task>` | yes | yes | yes |
+  | `task accept <task> [--head <commit>]` | no | of the task | no |
+  | `task reject <task>`, reason on stdin | no | of the task | no |
+  | `task progress <task>`, step and what is left on stdin | no | of the task | no |
+  | `task ask <task>`, question on stdin | no | of the task | no |
+  | `task answer <question>`, answer on stdin | no | no | designer of the task |
+  | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
+  | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
+
+  The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
+  seconds, which ends before the shell tool of an agent usually gives up.
+  `task show` prints the version that the task was sent with, its done conditions
+  and attachments, how it was started, how far it is, all questions with their
+  answers, all blockers, and the reason of a rejection. A newer version is only
+  named: it is not part of the task.
+- Characters in stored text that a terminal acts on or does not show are made
+  visible before they are printed to it: control characters, format characters (Cf:
+  zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
+  `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
+  sequence is shown as its parts with `\u200d` between them. JSON output keeps the
+  exact text, with the same characters escaped.
 - An error message names the task ID and the failed step, never body text.
 
 ## Opt-in
@@ -392,6 +504,7 @@ default. Only the user can turn handoff on or off.
 ## Packages
 
 - `internal/handoff`: storage, records, state, git snapshots. No tmux, no UI.
+- `internal/gitfilter`: keeps git from running the filters of a repository.
 - `internal/session`, `internal/tmux`: instance, server and caller lookup.
 - `internal/handoffcli`: command parsing, output, exit codes.
 - `internal/ui`, `internal/app`: display only.

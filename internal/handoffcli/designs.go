@@ -101,20 +101,20 @@ func saveArgs(args []string) (previous, key string, attach []string, err error) 
 	return previous, key, attach, nil
 }
 
-// readDesign reads stdin, but gives up on Ctrl-C.
-func readDesign(ctx context.Context, stdin io.Reader) (string, error) {
-	type read struct {
-		body string
+// readText runs read, which reads stdin, but gives up on Ctrl-C.
+func readText(ctx context.Context, read func() (string, error)) (string, error) {
+	type answer struct {
+		text string
 		err  error
 	}
-	done := make(chan read, 1)
+	done := make(chan answer, 1)
 	go func() {
-		body, err := handoff.ReadDesign(stdin)
-		done <- read{body, err}
+		text, err := read()
+		done <- answer{text, err}
 	}()
 	select {
-	case r := <-done:
-		return r.body, r.err
+	case a := <-done:
+		return a.text, a.err
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -133,7 +133,7 @@ func runDesignSave(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	body, err := readDesign(in.ctx, in.stdin)
+	body, err := readText(in.ctx, func() (string, error) { return handoff.ReadDesign(in.stdin) })
 	if err != nil {
 		return result{}, err
 	}
@@ -418,10 +418,7 @@ func runDesignPreview(in invocation) (result, error) {
 		return result{}, err
 	}
 	p.To.Name = now.name(p.To)
-	reason := l.Reason(now.server)
-	if reason == "" && now.gone(p.To) {
-		reason = "session " + p.To.Name + " has ended"
-	}
+	reason := now.blocked(l, p.To)
 	return result{
 		data: map[string]any{"preview": p, "link": l.ID, "blocked": reason, "condition_count": len(p.Version.Conditions)},
 		text: func(w io.Writer) {
@@ -474,14 +471,8 @@ func runDesignSend(in invocation) (result, error) {
 }
 
 func runTaskCancel(in invocation) (result, error) {
-	args, _, err := options(in.args)
+	id, err := oneTask(in.args)
 	if err != nil {
-		return result{}, err
-	}
-	if len(args) != 1 {
-		return result{}, Invalid("name one task by its ID")
-	}
-	if err := noEmpty(args); err != nil {
 		return result{}, err
 	}
 	who, err := currentActor(in.ctx)
@@ -496,20 +487,9 @@ func runTaskCancel(in invocation) (result, error) {
 	if !who.user {
 		by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner}
 	}
-	t, err := in.store.CancelSent(args[0], now.server, by)
+	t, err := in.store.CancelSent(id, now.server, by)
 	if err != nil {
 		return result{}, err
 	}
-	st, err := in.store.State()
-	if err != nil {
-		return result{}, err
-	}
-	version, err := st.TaskVersion(t.ID)
-	if err != nil {
-		return result{}, err
-	}
-	return result{
-		data: map[string]any{"task": sentInfo{t.ID, t.State, t.Link, version, t.Assignee}},
-		text: func(w io.Writer) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) },
-	}, nil
+	return answered(in, t, func(w io.Writer, _ *handoff.State) { fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State) })
 }

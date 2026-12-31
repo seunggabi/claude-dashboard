@@ -3,25 +3,21 @@ package handoffcli
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 // isHidden reports whether a terminal would act on r, or reorder text around
-// it, instead of showing it: C0, DEL, C1 and the bidirectional controls.
+// it, instead of showing it, or shows nothing: control characters (Cc), format
+// characters (Cf, with the bidirectional controls, zero width characters and
+// tags), and the line and paragraph separators (Zl, Zp). The joiner inside an emoji
+// sequence is one of them, without an exception: its parts are then shown apart.
 func isHidden(r rune) bool {
-	switch {
-	case r < 0x20, r >= 0x7f && r <= 0x9f:
-		return true
-	case r == 0x061c, r == 0x200e, r == 0x200f:
-		return true
-	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
-// Visible rewrites control characters in text bound for a terminal as \xNN or
-// \uNNNN. Newline and tab stay. Bytes that are not UTF-8 are shown as \xNN.
+// Visible rewrites control characters in text bound for a terminal as \xNN,
+// \uNNNN or \UNNNNNNNN. Newline and tab stay. Bytes that are not UTF-8 are shown as \xNN.
 func Visible(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -33,6 +29,8 @@ func Visible(s string) string {
 			b.WriteString(s[i : i+size])
 		case r < 0x80:
 			fmt.Fprintf(&b, `\x%02x`, r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, `\U%08x`, r)
 		default:
 			fmt.Fprintf(&b, `\u%04x`, r)
 		}
