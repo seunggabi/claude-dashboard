@@ -74,13 +74,18 @@ func (c *Client) ListSessions(ctx context.Context, format string, more ...string
 // macOS does when too many clients wait.
 var ErrNoServer = errors.New("no tmux server answered")
 
+// ErrNoSocket is the ErrNoServer of a server that was never started here, or whose
+// socket was removed, as a reboot does. A server that ended by itself leaves its socket,
+// which looks like a busy one.
+var ErrNoSocket = fmt.Errorf("%w: it has no socket", ErrNoServer)
+
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
 	msg := err.Error() // holds what tmux wrote to stderr
-	return strings.Contains(msg, "no server running") ||
-		strings.Contains(msg, "No such file or directory") || // no socket yet
-		strings.Contains(msg, "no current client")
+	return strings.Contains(msg, "no server running") || noSocket(err) || strings.Contains(msg, "no current client")
 }
+
+func noSocket(err error) bool { return strings.Contains(err.Error(), "No such file or directory") }
 
 // serverArgs are the arguments every query starts with.
 func (c *Client) serverArgs() []string {

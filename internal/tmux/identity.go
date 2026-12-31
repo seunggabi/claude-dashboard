@@ -48,7 +48,9 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		err = fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-		if noServer(err) {
+		if noSocket(err) {
+			err = fmt.Errorf("%w: %w", ErrNoSocket, err)
+		} else if noServer(err) {
 			err = fmt.Errorf("%w: %w", ErrNoServer, err)
 		}
 		return "", err
@@ -156,7 +158,8 @@ func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, er
 	return SessionRef{}, fmt.Errorf("%w: %s", ErrNoPane, paneID)
 }
 
-// ServerPID returns the pid of the running server.
+// ServerPID returns the pid of the running server. It fails with ErrNoServer when none
+// answered.
 func (c *Client) ServerPID(ctx context.Context) (string, error) {
 	return c.query(ctx, "display-message", "-p", "#{pid}")
 }

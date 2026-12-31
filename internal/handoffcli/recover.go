@@ -30,7 +30,8 @@ type sighting struct {
 	presence presence
 	Why      string      `json:"why"`
 	MaybeIt  []maybeInfo `json:"could_be"`
-	// silent is set when no server answered. That passes, so nothing is advised then.
+	// silent is set when no server answered and one may be busy. That passes, so the
+	// word of the user is not asked for then.
 	silent bool
 }
 
@@ -55,9 +56,9 @@ func (s sighting) reason() string {
 	return s.Why + ": " + s.names()
 }
 
-// lookFor looks for a session of a task. It has ended only when a tmux server
-// answered that does not have the tmux session it was linked as, nor a view of it, and that is the server it
-// was on, or that one runs no more. The caller may be on another server.
+// lookFor looks for a session of a task. It has ended only when the tmux server it was
+// on runs no more, or answered and does not have the tmux session it was linked as, nor
+// a view of it. The caller may be on another server, or there may be none.
 func (s scene) lookFor(st *handoff.State, p handoff.Party) sighting {
 	if _, ok := s.live(p); ok {
 		return sighting{presence: sessionRunning}
@@ -69,13 +70,16 @@ func (s scene) lookFor(st *handoff.State, p handoff.Party) sighting {
 		}
 		return u
 	}
-	if s.server == "" {
-		u := unknown("no tmux server answered", nil)
-		u.silent = true
-		return u
-	}
 	at := st.Place(p.ID)
 	switch {
+	case s.server == "" && at.Server != "" && !serverRuns(at.Server, ""):
+		return sighting{presence: sessionEnded}
+	case s.server == "" && s.noSocket:
+		return unknown("no tmux server runs here, and it is not known whether the one it was on has ended", nil)
+	case s.server == "":
+		u := unknown("no tmux server answered: try again, and start tmux if it is not running", nil)
+		u.silent = true
+		return u
 	case at.Server == "":
 		return unknown("no readable record says which tmux server it was on", nil)
 	case at.Server != s.server && serverRuns(at.Server, s.server):
@@ -112,12 +116,12 @@ func (s scene) views(st *handoff.State) []liveSession {
 	return slices.DeleteFunc(slices.Clone(s.sessions), func(l liveSession) bool { return l.group == "" || linked[l.group] })
 }
 
-// serverRuns reports whether the tmux server on may still run, when now is running
-// and is another one. Two servers cannot have one pid at the same time. A server can
+// serverRuns reports whether the tmux server on may still run, when now is another one
+// that is running, or "" for none. Two servers cannot have one pid at the same time. A server can
 // have any name, so whatever has its pid may be it.
 func serverRuns(on, now string) bool {
 	pid, _, _ := strings.Cut(on, "-")
-	if p, _, _ := strings.Cut(now, "-"); p == pid {
+	if p, _, _ := strings.Cut(now, "-"); p == pid && now != "" {
 		return false
 	}
 	n, err := strconv.Atoi(pid)

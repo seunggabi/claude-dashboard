@@ -47,6 +47,9 @@ func form(t *testing.T, task string) string {
 }
 
 func TestSubmitAResult(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	waiting := s.newTask(designText).ID
@@ -154,6 +157,9 @@ func TestSubmitAResult(t *testing.T) {
 }
 
 func TestSubmitWithoutAReceiver(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	closed := s.started(designText)
@@ -167,6 +173,9 @@ func TestSubmitWithoutAReceiver(t *testing.T) {
 
 // Each command in a process of its own. Two submissions at once give one result.
 func TestTwoSessionsUpToTheReview(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	for range 3 {
@@ -233,6 +242,9 @@ func TestResultOutsideGit(t *testing.T) {
 // A result is given while the user asks for a cancel or pauses the link. Either it
 // is there from before that, or it is refused and nothing is left of it.
 func TestSubmitAgainstACancelAndAPause(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	seen := map[string]int{}

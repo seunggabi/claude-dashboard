@@ -16,7 +16,8 @@ import (
 // scene is what tmux looks like now, gathered before the store takes its lock.
 type scene struct {
 	client   *tmux.Client
-	server   string // "" when no server is running
+	server   string // "" when no server answered
+	noSocket bool   // no server answered since there is no socket, so none is busy
 	st       *handoff.State
 	sessions []liveSession
 }
@@ -31,7 +32,7 @@ type liveSession struct {
 
 // errNoAnswer is for a caller that is in tmux, or needs it: no server there says
 // nothing about any session.
-var errNoAnswer = errors.New("tmux does not answer: try again")
+var errNoAnswer = errors.New("tmux does not answer: try again, and start tmux if it is not running")
 
 var errForeign = errors.New("it carries the instance ID of another session")
 
@@ -64,6 +65,8 @@ func look(ctx context.Context) (scene, error) {
 		if os.Getenv("TMUX") != "" {
 			return scene{}, errNoAnswer
 		}
+		_, err = client.ServerPID(ctx)
+		now.noSocket = errors.Is(err, tmux.ErrNoSocket)
 		return now, nil
 	}
 	refs, err := client.AnsweredSessions(ctx)

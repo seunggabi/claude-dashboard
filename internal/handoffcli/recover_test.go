@@ -86,6 +86,9 @@ func TestServerRuns(t *testing.T) {
 		if got := serverRuns(on, "7-2"); got != want {
 			t.Errorf("%q: %v", on, got)
 		}
+		if got := serverRuns(on, ""); got != want && on != "7-1" { // whoever has pid 7 may be it
+			t.Errorf("%q, and no server answers: %v", on, got)
+		}
 	}
 }
 
