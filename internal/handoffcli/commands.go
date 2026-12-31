@@ -7,6 +7,8 @@ var commands = map[string]command{
 	"enable":   {summary: "Turn handoff on for this project", withoutEnable: true, run: runEnable},
 	"disable":  {summary: "Turn handoff off and keep the records", withoutEnable: true, run: runDisable},
 
+	"guide": {args: "<role>", summary: "Print the instructions for an agent: designer or implementer", run: runGuide},
+
 	"design template": {summary: "Print an empty design to fill in", run: runDesignTemplate},
 	"design save": {args: "[<previous>] [--attach <file>] [--key <key>]", summary: "Save the design on stdin, as the next version of <previous>",
 		run: runDesignSave},
