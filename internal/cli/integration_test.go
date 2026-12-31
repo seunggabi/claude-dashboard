@@ -141,15 +141,20 @@ func TestAliasUpdate(t *testing.T) {
 		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + "b=2\n", "a=1\n" + newCdn + newCxn + "b=2\n"},
 		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn, newCdn + "\n" + newCxn},
 		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn},
+		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn},
 		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom},
 		{"fish", "fish", ".config/fish/config.fish", "agent9s",
 			"alias cdn 'claude-dashboard new'\nalias cxn 'claude-dashboard new --cli codex'\n",
 			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n"},
 	}
-	// README has people source it, in zsh as well as in bash.
+	// README has people source it, in zsh as well as in bash, where their own
+	// aliases and options apply to it.
+	const sourced = "alias cat='cat -n'\nset -o noclobber\nsource ../../alias.sh\necho alive"
 	runners := map[string][]string{
 		"bash":       {"bash", "../../alias.sh"},
-		"zsh source": {requireTool(t, "zsh"), "-f", "-c", "source ../../alias.sh"},
+		"zsh source": {requireTool(t, "zsh"), "-f", "-c", sourced},
+		// From a file: bash 3.2 of macOS cannot source <(...), but this it can.
+		"bash source": {"bash", "-O", "expand_aliases", "-c", sourced},
 	}
 	for _, tt := range tests {
 		for how, args := range runners {
@@ -176,8 +181,12 @@ func TestAliasUpdate(t *testing.T) {
 					cmd := exec.Command(args[0], args[1:]...)
 					// Not the PATH of the tests, which may have a real agent9s.
 					cmd.Env = []string{"HOME=" + home, "SHELL=/bin/" + tt.shell, "PATH=" + bin + ":/usr/bin:/bin"}
-					if out, err := cmd.CombinedOutput(); err != nil {
+					out, err := cmd.CombinedOutput()
+					if err != nil || strings.HasSuffix(how, "source") && !strings.Contains(string(out), "alive") {
 						t.Fatalf("run %d: %v\n%s", run, err, out)
+					}
+					if updates := run == 1 && tt.before != tt.after; strings.Contains(string(out), "Updated") != updates {
+						t.Errorf("run %d: says updated: %v, want %v\n%s", run, !updates, updates, out)
 					}
 					got, err := os.ReadFile(target)
 					if err != nil || string(got) != tt.after {
@@ -186,6 +195,9 @@ func TestAliasUpdate(t *testing.T) {
 				}
 				if info, err := os.Lstat(rc); err != nil || info.Mode()&os.ModeSymlink == 0 {
 					t.Errorf("the rc file is no longer a symlink: %v, %v", info, err)
+				}
+				if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("the mode of the rc file changed: %v, %v", info, err)
 				}
 			})
 		}

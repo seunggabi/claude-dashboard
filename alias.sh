@@ -51,13 +51,18 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
 
   # Without agent9s the old line is the one that works, so it stays.
   if command -v agent9s >/dev/null 2>&1 && grep -qxF "$OLD_LINE" "$RC_FILE" 2>/dev/null; then
-    # Written back with cat, which keeps a symlinked rc file and its mode.
-    TMP_FILE="$(mktemp)"
-    OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C awk \
-      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" > "$TMP_FILE"
-    cat "$TMP_FILE" > "$RC_FILE"
-    rm -f "$TMP_FILE"
-    echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
+    # Written back with cat, which keeps a symlinked rc file and its mode. When
+    # sourced, this runs with the aliases and options of the user's shell:
+    # "command" skips an alias such as cat='bat', and >| works under noclobber.
+    TMP_FILE="$(command mktemp)"
+    OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C command awk \
+      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" >| "$TMP_FILE"
+    if command cat "$TMP_FILE" >| "$RC_FILE"; then
+      command rm -f "$TMP_FILE"
+      echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
+    else
+      echo "Could not write $RC_FILE. Its full content is in $TMP_FILE" >&2
+    fi
   elif grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
   else
