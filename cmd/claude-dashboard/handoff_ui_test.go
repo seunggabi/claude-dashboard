@@ -198,3 +198,69 @@ func TestDashboardShowsLinkedSessions(t *testing.T) {
 		t.Errorf("%d records in the log, want 8", n)
 	}
 }
+
+// "status", which the tmux status bar runs, tells about a new question once.
+func TestStatusNotifiesAboutANewQuestion(t *testing.T) {
+	s := newSandbox(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(s.home, "notified")
+	for _, name := range []string{"osascript", "notify-send"} {
+		must(os.WriteFile(filepath.Join(s.bin, name), []byte("#!/bin/sh\necho \"$*\" >> \"$HOME/notified\"\n"), 0o755))
+	}
+	must(os.MkdirAll(filepath.Join(s.home, ".claude-dashboard"), 0o700))
+	must(os.WriteFile(filepath.Join(s.home, ".claude-dashboard", "config.yaml"), []byte("notify: true\n"), 0o600))
+
+	ends := handoff.LinkEnds{Designer: handoff.Party{ID: handoff.NewID(), Name: "cd-d", Role: handoff.RoleDesigner},
+		Implementer: handoff.Party{ID: handoff.NewID(), Name: "cd-i", Role: handoff.RoleImplementer}}
+	for _, p := range []handoff.Party{ends.Designer, ends.Implementer} {
+		for _, args := range [][]string{{"new-session", "-d", "-s", p.Name, "-c", s.work, filepath.Join(s.bin, "claude")}, {"set-option", "-t", "=" + p.Name + ":", "@cd_instance", p.ID}} {
+			_, err := s.tmux(args...)
+			must(err)
+		}
+	}
+	var err error
+	ends.Server, err = s.tmux("display-message", "-p", "#{pid}-#{start_time}")
+	must(err)
+	store, err := handoff.Open(filepath.Join(s.home, ".claude-dashboard", "handoff"), s.work)
+	must(err)
+	must(store.Enable())
+	user := handoff.Party{Role: handoff.RoleUser}
+	link, _, err := store.CreateLink(user, ends)
+	must(err)
+	version, err := store.SaveDesign(handoff.DesignInput{From: ends.Designer, Dir: s.work,
+		Body: "# T\n## Goal\nx\n## Out of scope\nNone\n## Files to change\n- `a.go`\n## Done conditions\n- A\n## Verification commands\nNone\n"})
+	must(err)
+	_, err = store.ApproveDesign(version.ID, user, false)
+	must(err)
+	task, _, err := store.SendDesign(version.ID, link.ID, ends.Server, ends.Designer, ends.Implementer)
+	must(err)
+	_, err = store.AcceptTask(context.Background(), handoff.AcceptInput{Task: task.ID, Server: ends.Server, By: ends.Implementer, Dir: s.work})
+	must(err)
+
+	status := func() {
+		// The result of a run serves the next ones for a while.
+		old := time.Now().Add(-time.Minute)
+		for _, dir := range []string{"Library/Caches", ".cache"} {
+			_ = os.Chtimes(filepath.Join(s.home, dir, "claude-dashboard", "status"), old, old)
+		}
+		s.run("status")
+	}
+	status()
+	_, _, err = store.AskQuestion(task.ID, ends.Server, ends.Implementer, "the secret text")
+	must(err)
+	status()
+	status()
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); got == "" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		data, _ := os.ReadFile(log)
+		got = string(data)
+	}
+	if strings.Count(got, "cd-i has a question for cd-d") != 1 || strings.Count(got, "\n") != 1 || strings.Contains(got, "secret") {
+		t.Errorf("notified: %q", got)
+	}
+}
