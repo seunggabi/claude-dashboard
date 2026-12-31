@@ -53,8 +53,8 @@ func TestOldNameKeepsWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("claude-dashboard", "hook", "waiting")
-	cmd.Path, cmd.Env = filepath.Join(s.bin, "claude-dashboard"), append(slices.Clone(s.env), "TMUX_PANE="+pane)
+	cmd := exec.Command(filepath.Join(s.bin, "claude-dashboard"), "hook", "waiting")
+	cmd.Env = append(slices.Clone(s.env), "TMUX_PANE="+pane)
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
 		t.Errorf("hook: %v, %s", err, out)
 	}
