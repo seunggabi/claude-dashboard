@@ -84,9 +84,13 @@ part of the code follows. It is off by default; see "Opt-in".
   are not part of the content. A key is forgotten when its record is pruned.
 - **Read mark:** a record of kind `read` from the receiver, with the message in
   `reply_to`. Listing never writes one.
-- **Prune:** removes finished tasks with all their records, and plain messages
-  that were read or had no receiver, each task or thread as a whole and only when
-  its newest record is old enough. One with more than 10000 records stays, since
+- **Prune:** removes finished tasks, and plain messages that were read or had no
+  receiver, each task or thread in one step and only when its newest record is old
+  enough. Unread records of a finished task go with it. A task that was rejected or cancelled goes
+  as a whole, since its version may be sent again anyway. Of a task that is `done`,
+  the record that sent it and the one that ended it stay, with their read marks:
+  without them the same version could be sent and built twice. `task show`, `task
+  history` and `thread` say that records between them were removed. One with more than 10000 records stays, since
   it cannot go in one step. Tasks in progress, unread messages, damaged
   files and other kinds (links, designs) stay. The list of files is stored in
   `pruning` first; from then on readers skip them, and the next writer finishes
@@ -443,8 +447,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
 - A session is named by its name, its instance ID or its tmux ID (`$3`), never by a
   part of the name. A session gets its instance ID when it is linked, so the first
   link is made by name. A refused `link create` or `link confirm` gives no IDs.
-- After `--` nothing is an option. An empty argument of a `design` or `task`
-  command is invalid input, never one that was left out.
+- After `--` nothing is an option. An empty argument of a command other than
+  `link` is invalid input, never one that was left out.
 - Exit codes: 0 success, 1 other failure, 2 invalid input, 3 wait timed out,
   4 refused (role, approval, not enabled, link not active), 5 not found,
   6 conflict (state or request key), 7 storage failure, 130 interrupted.
@@ -478,12 +482,50 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
   | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
 
-  The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
+  The time is written as `90s` or `10m`, at most `24h`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
   and attachments, how it was started, how far it is, all questions with their
   answers, all blockers, and the reason of a rejection. A newer version is only
   named: it is not part of the task.
+- **Messages and history:**
+
+  | Command | User | Session | Others |
+  |---|---|---|---|
+  | `inbox list [--after <cursor>] [--limit <n>]` | those of all sessions | those sent to it | no |
+  | `inbox show <record>` | yes | the receiver | no |
+  | `inbox ack <record>` | no | the receiver | no |
+  | `inbox wait [--after <cursor>] [--timeout <time>]` | no | of an open link | no |
+  | `thread <record>` | yes | sender, receiver, and the sessions of its task | no |
+  | `task history <task>` | yes | yes | yes |
+  | `prune preview [--older <time>]` | yes | no | no |
+  | `prune run <plan>` | yes | no | no |
+
+  - "Others" are callers that are neither the user nor a session.
+  - `inbox list` shows unread records, oldest first and without their text, 50 on a
+    page. `next` is the cursor for `--after`. What arrives meanwhile is on a later
+    page, and reading or marking a record moves no other one. No command that reads
+    marks a record. `inbox ack` does, also over a link that is paused, suspended or
+    closed. The record that sent a task also counts as read, without a mark, once the
+    session has accepted the task or the task is over.
+  - `inbox wait` returns what `inbox list` would, as soon as there is a record. One
+    that is not marked is returned again: mark it, or go on behind it with `--after`.
+    The time and the exit codes are those of `task wait`. Without an open link it
+    still returns what is unread, and is refused only when there is nothing. Damaged
+    records do not end the wait, since they cannot be marked.
+  - `thread` shows the record and every reply below it in order: for a question its
+    answer, for a task all its records.
+  - `task history` shows the time, the role and the change of state of each record of
+    the task. It comes from the log alone, so it is the same after a restart, and it
+    is shown up to the last valid state when a record is damaged, also the first one.
+  - Damaged records are named by ID, or by file name when that has none, with the
+    reason, such as a newer format version. `inbox list` names all of them to every
+    caller, because the receiver is not known.
+  - `prune preview` prints a plan: the time limit and a digest of the IDs it shows.
+    `prune run` removes exactly these. If anything else would be removed by now, or
+    less, it is a conflict and nothing is removed. The time is written as `30d` or
+    `12h`; without it, it is 30 days. The preview also counts the records that were
+    never marked as read.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:
   zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
