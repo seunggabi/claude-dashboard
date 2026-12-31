@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -197,4 +200,92 @@ func TestMCPArguments(t *testing.T) {
 			t.Errorf("mcp %s: %s", arg, out)
 		}
 	}
+}
+
+// The end of the built program, and its answer to a line that is no JSON.
+func TestMCPEnd(t *testing.T) {
+	s := newSandbox(t)
+	s.buildInto()
+	pidFile := filepath.Join(s.home, "tmux.pid")
+	for name, text := range map[string]string{
+		"tmux": `echo $$ >"$HOME/pid.new"; mv "$HOME/pid.new" "$HOME/tmux.pid"; exec sleep 60`,
+		"ps":   "echo PID PPID TTY CPU MEM ARGS",
+	} {
+		if err := os.WriteFile(filepath.Join(s.bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const hello = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+`
+	start := func(t *testing.T) (cmd *exec.Cmd, send func(string), read func() string) {
+		cmd = exec.Command(filepath.Join(s.bin, "claude-dashboard"), "mcp")
+		cmd.Env, cmd.Dir = s.env, s.work
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		limit := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+		t.Cleanup(func() { limit.Stop(); _ = cmd.Process.Kill() })
+		out := bufio.NewReader(stdout)
+		send = func(text string) {
+			if _, err := io.WriteString(stdin, text); err != nil {
+				t.Error(err)
+			}
+		}
+		read = func() string { line, _ := out.ReadString('\n'); return line }
+		send(hello)
+		if line := read(); !strings.Contains(line, `"id":1`) {
+			t.Fatalf("initialize: %q", line)
+		}
+		return cmd, send, read
+	}
+
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			_ = os.Remove(pidFile)
+			cmd, send, _ := start(t)
+			send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session_counts","arguments":{}}}` + "\n")
+			pid := 0
+			for begin := time.Now(); pid == 0 && time.Since(begin) < 4*time.Second; time.Sleep(10 * time.Millisecond) {
+				b, _ := os.ReadFile(pidFile)
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			if pid == 0 {
+				t.Fatal("tmux was not started")
+			}
+			signalled := time.Now()
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Errorf("the end: %v", err)
+			}
+			if took := time.Since(signalled); took > time.Second {
+				t.Errorf("the server ended after %s", took)
+			}
+			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Errorf("tmux still runs: %v", err)
+			}
+		})
+	}
+
+	t.Run("broken JSON", func(t *testing.T) {
+		_, send, read := start(t)
+		send("{\"jsonrpc\":\n")
+		if line := read(); !strings.Contains(line, `"id":null`) || !strings.Contains(line, "-32700") {
+			t.Errorf("a broken line: %q", line)
+		}
+		send(`{"jsonrpc":"2.0","id":2,"method":"ping"}` + "\n")
+		if line := read(); !strings.Contains(line, `"id":2`) || !strings.Contains(line, `"result"`) {
+			t.Errorf("the next request: %q", line)
+		}
+	})
 }

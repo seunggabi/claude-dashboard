@@ -81,6 +81,12 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 	return m.detector.Detect(ctx)
 }
 
+// ListAnswered is List that also tells whether a tmux server answered. Without one the
+// list has only sessions outside tmux, and a busy tmux can look like none.
+func (m *Manager) ListAnswered(ctx context.Context) (sessions []Session, answered bool, err error) {
+	return m.detector.detect(ctx)
+}
+
 // SessionPaths returns the directory of every tmux session, by session name.
 // Unlike List it fails when tmux does: an empty result means no session exists.
 func (m *Manager) SessionPaths(ctx context.Context) (map[string]string, error) {

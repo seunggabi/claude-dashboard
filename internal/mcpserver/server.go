@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/signal"
 	"slices"
 	"strings"
@@ -28,12 +29,26 @@ func Run(version string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	r := &reader{}
-	err := newServer(version, r).Run(ctx, &mcp.StdioTransport{})
+	s := newServer(version, r)
+	s.AddReceivingMiddleware(endWith(ctx))
+	err := s.Run(ctx, &mcp.IOTransport{Reader: newLineReader(os.Stdin, os.Stdout), Writer: os.Stdout})
 	r.close()
 	if ctx.Err() != nil {
 		return nil
 	}
 	return err
+}
+
+// endWith cancels the calls in progress when ctx ends. The SDK does not: it waits for them.
+func endWith(ctx context.Context) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(callCtx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			callCtx, cancel := context.WithCancel(callCtx)
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)()
+			return next(callCtx, method, req)
+		}
+	}
 }
 
 func newServer(version string, r *reader) *mcp.Server {
@@ -171,7 +186,7 @@ func (r *reader) getSession(ctx context.Context, _ *mcp.CallToolRequest, in getI
 	for _, o := range all {
 		if o.Name == s.Name {
 			same++
-		} else if o.Path == s.Path && o.Agent == s.Agent {
+		} else if o.Path == s.Path && (o.Agent == s.Agent || o.Agent == unknownCLI) {
 			neighbours++
 		}
 	}

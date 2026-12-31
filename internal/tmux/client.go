@@ -133,14 +133,15 @@ func (c *Client) serverArgs() []string {
 
 // RawSessions lists the sessions with their names and directories.
 func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
-	raws, err := c.answeredSessions(ctx)
+	raws, err := c.AnsweredRawSessions(ctx)
 	if errors.Is(err, ErrNoServer) {
 		return nil, nil
 	}
 	return raws, err
 }
 
-func (c *Client) answeredSessions(ctx context.Context) ([]RawSession, error) {
+// AnsweredRawSessions is RawSessions that fails with ErrNoServer when no server answered.
+func (c *Client) AnsweredRawSessions(ctx context.Context) ([]RawSession, error) {
 	// One invocation: the server runs both commands with nothing in between,
 	// so it cannot restart and give an ID to another session in the middle.
 	output, err := c.query(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)

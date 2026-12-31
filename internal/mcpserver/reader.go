@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -39,6 +38,7 @@ type look struct {
 	cancel   context.CancelFunc
 	callers  int
 	sessions []session.Session
+	answered bool // by a tmux server
 	err      error
 }
 
@@ -53,7 +53,7 @@ func (r *reader) read(ctx context.Context) ([]session.Session, report, error) {
 		r.running.Add(1)
 		go func() {
 			defer r.running.Done()
-			l.sessions, l.err = r.look(lookCtx)
+			l.sessions, l.answered, l.err = r.look(lookCtx)
 			cancel()
 			r.mu.Lock()
 			if r.current == l { // the next call starts a new look
@@ -88,6 +88,12 @@ func (r *reader) read(ctx context.Context) ([]session.Session, report, error) {
 	case l.err != nil:
 		return nil, report{}, l.err
 	}
+	if !l.answered {
+		// Not complete: two looks do not tell a busy tmux, or one with its socket in
+		// another place, from none.
+		rep.Complete = false
+		rep.Notes = append(rep.Notes, "No tmux server was found, so no session in tmux is listed. A very busy tmux can answer in the same way: ask again if there should be one.")
+	}
 	unknown := 0
 	for _, s := range l.sessions {
 		if s.Status == session.StatusUnknown {
@@ -118,21 +124,21 @@ func (r *reader) close() {
 // look lists the sessions, and does it again when the first list may be wrong: a session
 // that works can be silent for a moment, and a busy tmux can look like none. The dashboard
 // corrects itself with its next refresh, but an answer here is final.
-func (r *reader) look(ctx context.Context) ([]session.Session, error) {
+func (r *reader) look(ctx context.Context) (sessions []session.Session, answered bool, err error) {
 	m, err := r.sessionManager()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	first, err := list(ctx, m)
+	first, answered, err := list(ctx, m)
 	if err != nil && !errors.Is(err, session.ErrNoProcesses) || !unsure(first) {
-		return withUnknown(first), err
+		return withUnknown(first), answered, err
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	case <-time.After(secondLook):
 	}
-	second, err := list(ctx, m)
+	second, answered, err := list(ctx, m)
 	for i, s := range second {
 		for _, f := range first {
 			if s.ID == "" || f.ID != s.ID || !f.StartedAt.Equal(s.StartedAt) || f.NoStatus {
@@ -143,18 +149,18 @@ func (r *reader) look(ctx context.Context) ([]session.Session, error) {
 			}
 		}
 	}
-	return withUnknown(second), err
+	return withUnknown(second), answered, err
 }
 
-func list(ctx context.Context, m *session.Manager) ([]session.Session, error) {
-	sessions, err := m.List(ctx)
+func list(ctx context.Context, m *session.Manager) (sessions []session.Session, answered bool, err error) {
+	sessions, answered, err = m.ListAnswered(ctx)
 	switch {
 	case err == nil || errors.Is(err, session.ErrNoProcesses):
-		return sessions, err
+		return sessions, answered, err
 	case errors.Is(err, tmux.ErrHangs) || errors.Is(err, context.DeadlineExceeded):
-		return nil, errors.New("tmux did not answer in time, so the sessions are not known")
+		return nil, false, errors.New("tmux did not answer in time, so the sessions are not known")
 	}
-	return nil, fmt.Errorf("tmux failed, so the sessions are not known: %s", clean(oneLine(err.Error()), maxPath))
+	return nil, false, fmt.Errorf("tmux failed, so the sessions are not known: %s", clean(oneLine(err.Error()), maxPath))
 }
 
 // unsure reports whether a second look may show something else.
@@ -198,7 +204,7 @@ func (r *reader) sessionManager() (*session.Manager, error) {
 	}
 	client, err := tmux.NewClient()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, fmt.Errorf("tmux was not found in PATH (%s): install tmux, or set PATH for this server in the configuration of the MCP client, with the directory that `which tmux` shows in a terminal", clean(os.Getenv("PATH"), maxPath))
+		return nil, errors.New("tmux was not found in PATH: install tmux, or set PATH for this server in the configuration of the MCP client, with the directory that `which tmux` shows in a terminal")
 	}
 	if err != nil {
 		return nil, err

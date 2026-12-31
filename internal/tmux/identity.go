@@ -100,7 +100,7 @@ func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
 // without an answer it fails with ErrNoServer. An empty list is a server that has no
 // session.
 func (c *Client) AnsweredSessions(ctx context.Context) ([]SessionRef, error) {
-	raws, err := c.answeredSessions(ctx)
+	raws, err := c.AnsweredRawSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
