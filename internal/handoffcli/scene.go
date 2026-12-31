@@ -70,8 +70,16 @@ func look(ctx context.Context) (scene, error) {
 	if err != nil {
 		return scene{}, err
 	}
-	if len(refs) == 0 { // as when the server ended after its first answer
-		return scene{}, errNoAnswer
+	if len(refs) == 0 {
+		// A server can run without a session (exit-empty off): all have ended then. Or
+		// it ended itself after its first answer, which says nothing.
+		again, err := client.ServerID(ctx)
+		if err != nil {
+			return scene{}, err
+		}
+		if again != now.server {
+			return scene{}, errNoAnswer
+		}
 	}
 	groups, err := client.Groups(ctx)
 	if err != nil {

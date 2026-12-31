@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -313,7 +314,8 @@ func TestCopiedIDWithoutARecordedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("ends after the first answer", func(t *testing.T) {
-		shadow(t, "tmux", `case "$*" in *list-sessions*) echo "no server running" >&2; exit 1 ;; esac`+"\nexec '"+real+`' "$@"`+"\n")
+		ended := filepath.Join(t.TempDir(), "ended")
+		shadow(t, "tmux", `case "$*" in *list-sessions*) touch '`+ended+`' ;; esac`+"\n[ -e '"+ended+`' ] && { echo "no server running" >&2; exit 1; }`+"\nexec '"+real+`' "$@"`+"\n")
 		silent("no list", "tmux does not answer")
 	})
 	socket := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
