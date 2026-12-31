@@ -30,6 +30,7 @@ var commands = map[string]command{
 	"inbox show": {args: "<record>", summary: "Show one record in full, without marking it", run: runInboxShow},
 	"inbox ack":  {args: "<record>", summary: "Mark a record sent to this session as read", run: runInboxAck},
 	"inbox wait": {args: "[--after <cursor>] [--timeout <time>]", summary: "Wait for an unread record; 90s by default", run: runInboxWait},
+	"thread":     {args: "<record>", summary: "Show a record and all replies to it, in order", run: runThread},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},
 	"link status":  {args: "[<link>] [--all]", summary: "Show the links (--all: closed ones too)", run: runLinkStatus},
