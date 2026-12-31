@@ -79,6 +79,10 @@ var ErrNoServer = errors.New("no tmux server answered")
 // which looks like a busy one.
 var ErrNoSocket = fmt.Errorf("%w: it has no socket", ErrNoServer)
 
+// ErrHangs is returned when tmux did not end in time. It is no ErrNoServer: something is
+// there, so nothing may take it for an empty server.
+var ErrHangs = errors.New("tmux did not answer in time")
+
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
 	msg := err.Error() // holds what tmux wrote to stderr

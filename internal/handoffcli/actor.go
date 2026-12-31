@@ -69,6 +69,24 @@ func genuine(ctx context.Context, st *handoff.State, caller session.Caller) erro
 	return nil
 }
 
+// lostID is the refusal for a session that was linked and lost its instance ID, or nil.
+func lostID(st *handoff.State, caller session.Caller) error {
+	if caller.External || caller.Instance != "" {
+		return nil
+	}
+	links := st.Links()
+	slices.Reverse(links) // the newest one tells who the session was last
+	for _, l := range links {
+		for _, p := range []handoff.Party{l.Designer, l.Implementer} {
+			if st.Place(p.ID) == (handoff.Place{Server: caller.Server, Session: caller.ID}) {
+				return Refused("session %s is the %s of link %s, but does not carry its instance ID any more, so it cannot act and gets nothing; give the ID back with: %s",
+					caller.Name, p.Role, l.ID, restore(caller.ID, p.ID))
+			}
+		}
+	}
+	return nil
+}
+
 // claimedActor is currentActor before the instance ID of a session is checked against
 // the log. A wait does that itself, since it must not hang on a locked mailbox.
 func claimedActor(ctx context.Context) (actor, error) {
