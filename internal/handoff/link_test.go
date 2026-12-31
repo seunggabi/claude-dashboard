@@ -849,3 +849,20 @@ func TestPlaceOfASession(t *testing.T) {
 		t.Errorf("err = %v, want ErrInvalid", err)
 	}
 }
+
+func TestPlaceFromAPause(t *testing.T) {
+	s := newStore(t)
+	ends := LinkEnds{Server: "1-1", Designer: designer, Implementer: implementer, DesignerSession: "$1", ImplementerSession: "$2"}
+	l, _, err := s.CreateLink(user, ends)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PauseLink(l.ID, user); err != nil {
+		t.Fatal(err)
+	}
+	st := mustState(t, s)
+	st.Records = slices.DeleteFunc(st.Records, func(r Record) bool { return r.Kind == KindLink })
+	if got := st.Place(implementer.ID); got != (Place{Server: "1-1", Session: "$2"}) {
+		t.Errorf("got %+v", got)
+	}
+}

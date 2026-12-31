@@ -1,6 +1,7 @@
 package handoffcli
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/claude-dashboard/internal/session"
 )
 
 type recoverReply struct {
@@ -243,4 +245,65 @@ func TestLinkWithoutSessionIDs(t *testing.T) {
 	s.tmux("set-option", "-t", "=design:", "@cd_instance", l.Designer.Instance)
 	s.tmux("kill-session", "-t", "=impl")
 	showsImplementer(t, task, sessionUnknown)
+}
+
+// Two sessions carry one ID, and no record says whose it is.
+func TestCopiedIDWithoutARecordedSession(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	const refusal = "carries the instance ID of another session"
+	s.session("copy", "claude", repo)
+	carry := func(session, id string) { s.tmux("set-option", "-t", "="+session+":", "@cd_instance", id) }
+
+	// Not linked: a unique ID passes, a copied one does not.
+	carry("impl", "0123456789abcdef")
+	s.as("impl", func() { must[inboxReply](t, "inbox", "list") })
+	carry("copy", "0123456789abcdef")
+	for _, session := range []string{"impl", "copy"} {
+		s.as(session, func() { refuse(t, 4, refusal, "inbox", "list") })
+	}
+	s.tmux("set-option", "-u", "-t", "=copy:", "@cd_instance")
+
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	sent, started := s.newTask(designText).ID, s.started(other("C"))
+	record := message(t, l.ID, handoff.RoleDesigner, "", "text")
+	refused := func(session string) {
+		t.Helper()
+		size := logSize(t)
+		s.as(session, func() {
+			t.Helper()
+			refuse(t, 4, refusal, "task", "accept", sent)
+			refuseText(t, 4, refusal, "task", "ask", started)
+			refuse(t, 4, refusal, "inbox", "show", record.ID)
+		})
+		if logSize(t) != size {
+			t.Error("a record was stored")
+		}
+	}
+	carry("copy", l.Implementer.Instance)
+	refused("copy")
+	s.as("impl", func() { must[struct{}](t, "inbox", "show", record.ID) }) // its tmux ID is recorded
+
+	damage(t, l.ID)
+	refused("copy")
+	refused("impl")
+	s.tmux("set-option", "-u", "-t", "=copy:", "@cd_instance")
+	s.as("impl", func() { must[struct{}](t, "inbox", "show", record.ID) })
+
+	// Without an answer of tmux nobody passes.
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := session.Caller{Instance: "0123456789abcdef"}
+	s.tmux("kill-server")
+	if err := genuine(context.Background(), st, caller); err == nil {
+		t.Error("passed without a tmux server")
+	}
+	shadow(t, "tmux", "echo broken >&2; exit 1\n")
+	if err := genuine(context.Background(), st, caller); err == nil {
+		t.Error("passed with a broken tmux")
+	}
 }

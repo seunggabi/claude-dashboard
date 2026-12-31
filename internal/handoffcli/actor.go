@@ -46,8 +46,10 @@ func genuine(ctx context.Context, st *handoff.State, caller session.Caller) erro
 		return nil
 	}
 	foreign := foreignID(st, caller.Instance, caller.Server, caller.ID)
-	if at := st.Place(caller.Instance); !foreign && at.Server != "" && at.Session == "" {
-		now, err := look(ctx) // only the other sessions can tell
+	if !foreign && st.Place(caller.Instance).Session == "" {
+		// Not linked yet, or the record is damaged: only the other sessions can tell.
+		// A tmux that does not answer now shows no session, which refuses as well.
+		now, err := look(ctx)
 		if err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -17,10 +18,11 @@ type Place struct{ Server, Session string }
 
 // Place returns where the session with this instance ID was linked. The first record
 // of a server counts: another session may carry the ID later. A confirmed link no
-// longer names its earlier sessions.
+// longer names its earlier sessions. A pause names the ends too, which helps when the
+// other record is damaged.
 func (s *State) Place(instance string) (p Place) {
 	for _, r := range s.Records {
-		if instance == "" || r.Kind != KindLink && r.Kind != KindLinkConfirm {
+		if instance == "" || !slices.Contains([]string{KindLink, KindLinkConfirm, KindLinkPause}, r.Kind) {
 			continue
 		}
 		ends, err := decodeEnds(r.Data)
