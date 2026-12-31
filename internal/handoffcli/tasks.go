@@ -294,6 +294,7 @@ type taskDetail struct {
 	// Oldest first.
 	Progress  []handoff.Progress `json:"progress"`
 	Questions []handoff.Question `json:"questions"`
+	Blockers  []handoff.Blocker  `json:"blockers"`
 }
 
 // list makes a missing list an empty one in JSON.
@@ -371,7 +372,7 @@ func runTaskShow(in invocation) (result, error) {
 		return result{}, fmt.Errorf("task %s: %w", id, err)
 	}
 	data := map[string]any{
-		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events, list(st.Progress(id)), list(st.Questions(id))},
+		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events, list(st.Progress(id)), list(st.Questions(id)), list(st.Blockers(id))},
 		"version":         p.Version,
 		"newest":          p.Newest,
 		"condition_count": len(p.Version.Conditions),
@@ -403,6 +404,15 @@ func runTaskShow(in invocation) (result, error) {
 					writeQuoted(w, "Answer", q.Answer.Text)
 				}
 			}
+			for _, b := range st.Blockers(id) {
+				fmt.Fprintf(w, "Blocked at: %s\n", cell(b.Step))
+				writeQuoted(w, "Needed", b.Needed)
+				if b.Resolved == nil {
+					fmt.Fprintln(w, "Not resolved.")
+				} else {
+					writeQuoted(w, "Resolved by the "+string(b.Resolved.By), b.Resolved.Text)
+				}
+			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
@@ -412,7 +422,8 @@ func runTaskShow(in invocation) (result, error) {
 	}, nil
 }
 
-// answering finds out which session acts on the task, in this role, and refuses
+// answering finds out which session acts on the task, in this role or with "" in
+// the one it has there, and refuses
 // when the other one is not there to get what it sends. The rest is checked by the
 // store under its lock.
 func answering(in invocation, id string, role handoff.Role) (by handoff.Party, now scene, err error) {
@@ -421,7 +432,11 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 		return
 	}
 	if who.user {
-		err = Refused("only the %s session of task %s can do this", role, id)
+		only := "a"
+		if role != "" {
+			only = "the " + string(role)
+		}
+		err = Refused("only %s session of task %s can do this", only, id)
 		return
 	}
 	if now, err = look(in.ctx); err != nil {
@@ -431,8 +446,14 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 	if err != nil {
 		return
 	}
-	by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: role}
 	t, _ := st.Task(id)
+	if role == "" {
+		role = handoff.RoleImplementer
+		if who.caller.Instance == t.Designer.ID {
+			role = handoff.RoleDesigner
+		}
+	}
+	by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: role}
 	self, peer := t.Assignee, t.Designer
 	if role == handoff.RoleDesigner {
 		self, peer = peer, self
@@ -485,6 +506,14 @@ func runTaskReject(in invocation) (result, error) {
 
 func runTaskProgress(in invocation) (result, error) {
 	return tell(in, handoff.RoleImplementer, in.store.ReportProgress, "The progress")
+}
+
+func runTaskBlock(in invocation) (result, error) {
+	return tell(in, handoff.RoleImplementer, in.store.ReportBlocker, "The reason")
+}
+
+func runTaskResolve(in invocation) (result, error) {
+	return tell(in, "", in.store.ResolveBlocker, "The answer")
 }
 
 func runTaskAsk(in invocation) (result, error) {

@@ -242,3 +242,51 @@ func TestAnswersLetTheTaskGoOn(t *testing.T) {
 		t.Errorf("a cancel was requested: %v", err)
 	}
 }
+
+func TestBlocker(t *testing.T) {
+	s, l, _, task := startedTask(t)
+	block := func(by Party, body string) error {
+		_, err := s.ReportBlocker(task.ID, l.Server, by, body)
+		return err
+	}
+	resolve := func(by Party, body string) error {
+		_, err := s.ResolveBlocker(task.ID, l.Server, by, body)
+		return err
+	}
+	check := func(what string, err, want error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", what, err, want)
+		}
+	}
+	const body = "npm install\nopen the proxy"
+	check("nothing to resolve", resolve(l.Designer, "done"), ErrConflict)
+	check("only a step", block(l.Implementer, "npm install"), ErrInvalid)
+	check("by the designer", block(l.Designer, body), ErrRefused)
+	check("by the user", block(user, body), ErrRefused)
+	for _, by := range []Party{l.Designer, l.Implementer} {
+		check("blocked", block(l.Implementer, body), nil)
+		check("blocked twice", block(l.Implementer, body), ErrConflict)
+		if _, _, err := s.AskQuestion(task.ID, l.Server, l.Implementer, "?"); !errors.Is(err, ErrConflict) {
+			t.Errorf("a question while it is blocked: %v", err)
+		}
+		all := mustState(t, s).Blockers(task.ID)
+		if b := all[len(all)-1]; b.Step != "npm install" || b.Needed != "open the proxy" || b.Resolved != nil {
+			t.Errorf("got %+v", b)
+		}
+		check("no text", resolve(by, "\n"), ErrInvalid)
+		check("by the user", resolve(user, "done"), ErrRefused)
+		check("resolved", resolve(by, "done"), nil)
+		all = mustState(t, s).Blockers(task.ID)
+		if b := all[len(all)-1]; b.Resolved == nil || b.Resolved.By != by.Role || b.Resolved.Text != "done" {
+			t.Errorf("got %+v", b)
+		}
+	}
+	got, _ := mustState(t, s).Task(task.ID)
+	if got.State != StateAccepted || got.Damaged || len(got.Events) != 6 {
+		t.Errorf("got %+v", got)
+	}
+	// Not a way around the end of an open question or an interruption.
+	enter(t, s, l, task.ID, StateInterrupted, l.Designer, l.Implementer)
+	check("interrupted", resolve(l.Implementer, "done"), ErrConflict)
+}

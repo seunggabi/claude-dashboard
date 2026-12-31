@@ -28,12 +28,25 @@ type background struct {
 
 func (s *testServer) start(session string, args ...string) *background {
 	s.t.Helper()
+	b := s.prepare(args...)
+	s.launch(session, b)
+	return b
+}
+
+func (s *testServer) prepare(args ...string) *background {
+	s.t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	b := &background{t: s.t, cmd: exec.Command(self, args...)}
 	b.cmd.Stdout, b.cmd.Stderr = &b.out, &b.err
+	return b
+}
+
+func (s *testServer) launch(session string, b *background) {
+	s.t.Helper()
+	var err error
 	s.as(session, func() {
 		b.cmd.Env = append(os.Environ(), runEnv+"=1")
 		err = b.cmd.Start()
@@ -42,7 +55,6 @@ func (s *testServer) start(session string, args ...string) *background {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = b.cmd.Process.Kill() })
-	return b
 }
 
 // end returns the exit code and the --json answer.
@@ -637,6 +649,179 @@ func TestAnswerAndGoOn(t *testing.T) {
 	damage(t, question)
 	s.as("design", func() { refuseText(t, 7, question, "task", "answer", question) })
 	s.as("impl", func() { refuse(t, 7, task, "task", "wait", task) })
+}
+
+func TestBlockAndResolve(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.session("other", "claude", repo)
+	must[linkReply](t, "link", "create", "design", "other")
+	task := s.started(designText)
+	block, resolve := []string{"task", "block", task}, []string{"task", "resolve", task}
+	refuseText(t, 4, "only the implementer session", block...)
+	refuseText(t, 4, "only a session of task", resolve...)
+	s.as("design", func() {
+		refuseText(t, 4, "only its implementer", block...)
+		refuseText(t, 6, "is accepted", resolve...)
+	})
+	s.as("impl", func() {
+		for _, verb := range []string{"block", "resolve"} {
+			refuseText(t, 2, "empty", "task", verb, "")
+			refuseText(t, 5, "", "task", verb, handoff.NewID())
+		}
+		if code, _ := say(t, "only a step", block...); code != 2 {
+			t.Errorf("exit %d", code)
+		}
+		mustSay(t, "npm install\x1b[1m\nopen the proxy", block...)
+		refuse(t, 3, "is still blocked", "task", "wait", task, "--timeout", "0s")
+	})
+	s.as("other", func() { refuseText(t, 4, "only its implementer", resolve...) })
+	if text := plain(t, "task", "show", task); !strings.Contains(text, `Blocked at: npm install\x1b[1m`+"\nNeeded:\n| open the proxy\nNot resolved.\n") {
+		t.Errorf("got %s", text)
+	}
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("design", func() { refuseText(t, 4, "paused", resolve...) })
+	must[linkReply](t, "link", "resume", l.ID)
+	s.as("design", func() { mustSay(t, "it is open", resolve...) })
+	s.as("impl", func() {
+		if text := plain(t, "task", "wait", task); !strings.Contains(text, "is accepted") {
+			t.Errorf("got %s", text)
+		}
+	})
+	got := must[showReply](t, "task", "show", task).Task
+	if len(got.Blockers) != 1 || got.Blockers[0].Resolved == nil || got.Blockers[0].Resolved.By != handoff.RoleDesigner {
+		t.Errorf("got %+v", got.Blockers)
+	}
+	s.tmux("kill-session", "-t", "=design")
+	s.as("impl", func() {
+		for _, verb := range []string{"block", "ask", "progress"} {
+			refuseText(t, 4, "session design has ended", "task", verb, task)
+		}
+	})
+}
+
+// A damaged record stops every command that adds to its task.
+func TestDamagedTaskTakesNoReports(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(designText)
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage(t, st.Records[len(st.Records)-1].ID)
+	s.as("impl", func() {
+		for _, verb := range []string{"block", "resolve", "ask", "progress"} {
+			refuseText(t, 7, task, "task", verb, task)
+		}
+	})
+	if got := must[showReply](t, "task", "show", task).Task; !got.Damaged {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// The designer sends and takes back while the implementer accepts, all as real
+// processes: one version is never worked on twice.
+func TestSendCancelAndAcceptAtOnce(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	v := approved(t, designText)
+	seen := map[handoff.TaskState]int{}
+	for i := range 8 {
+		sends := []*background{s.start("design", "design", "send", v.ID, "--json"), s.start("design", "design", "send", v.ID, "--json")}
+		ids := map[string]bool{}
+		made := 0
+		for _, b := range sends {
+			code, r := b.end()
+			var got taskReply
+			if code != 0 || json.Unmarshal(r.Data, &got) != nil {
+				t.Fatalf("send: exit %d, %+v", code, r.Error)
+			}
+			ids[got.Task.ID] = true
+			if got.Created {
+				made++
+			}
+		}
+		if len(ids) != 1 || made != 1 {
+			t.Fatalf("%d tasks, %d made", len(ids), made)
+		}
+		var id string
+		for id = range ids {
+		}
+		run := []*background{s.start("impl", "task", "accept", id, "--json"), s.start("impl", "task", "accept", id, "--json")}
+		// Accepting asks git first: without a delay the cancel always wins.
+		time.Sleep(time.Duration(i) * 40 * time.Millisecond)
+		run = append(run, s.start("design", "task", "cancel", id, "--json"))
+		won := 0
+		for _, b := range run {
+			switch code, r := b.end(); code {
+			case 0:
+				won++
+			case 6:
+			default:
+				t.Errorf("exit %d, %+v", code, r.Error)
+			}
+		}
+		got := must[showReply](t, "task", "show", id).Task
+		seen[got.State]++
+		if won != 1 || len(got.Events) != 2 {
+			t.Fatalf("%d won, %+v", won, got)
+		}
+		if got.State == handoff.StateAccepted {
+			s.as("design", func() {
+				if again := must[taskReply](t, "design", "send", v.ID); again.Created || again.Task.ID != id {
+					t.Errorf("sent again: %+v", again)
+				}
+			})
+			break
+		}
+	}
+	t.Log(seen)
+}
+
+// The way of a task from the sender to the work after an answer, each command in
+// a process of its own.
+func TestTwoSessionsFromSendToResume(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	v := approved(t, designText)
+	run := func(session, text string, data any, args ...string) {
+		t.Helper()
+		b := s.prepare(args...)
+		b.cmd.Stdin = strings.NewReader(text)
+		s.launch(session, b)
+		if code, r := b.end(); code != 0 || json.Unmarshal(r.Data, data) != nil {
+			t.Fatalf("%s %v: exit %d, %+v", session, args, code, r.Error)
+		}
+	}
+	var sent taskReply
+	var waiting waitReply
+	var started acceptReply
+	var asked askReply
+	var shown showReply
+	wait := s.start("impl", "task", "wait", "--timeout", "60s", "--json")
+	run("design", "", &sent, "design", "send", v.ID, "--json")
+	if code, r := wait.end(); code != 0 || json.Unmarshal(r.Data, &waiting) != nil {
+		t.Fatalf("wait: exit %d, %+v", code, r.Error)
+	}
+	id := waiting.Tasks[0].ID
+	run("impl", "", &started, "task", "accept", id, "--json")
+	run("impl", "parser\ntests", &started, "task", "progress", id, "--json")
+	run("impl", "Which port?", &asked, "task", "ask", id, "--json")
+	wait = s.start("impl", "task", "wait", id, "--timeout", "60s", "--json")
+	run("design", "", &shown, "task", "show", id, "--json")
+	if shown.Task.State != handoff.StateWaitingAnswer || len(shown.Task.Questions) != 1 || shown.Task.Questions[0].ID != asked.Question || shown.Task.Progress[0].Left != "tests" {
+		t.Errorf("got %+v", shown.Task)
+	}
+	run("design", "8080", &started, "task", "answer", asked.Question, "--json")
+	if code, r := wait.end(); code != 0 || !strings.Contains(string(r.Data), `"state":"accepted"`) {
+		t.Errorf("wait: exit %d, %+v", code, r.Error)
+	}
+	run("impl", "", &shown, "task", "show", id, "--json")
+	if a := shown.Task.Questions[0].Answer; shown.Task.State != handoff.StateAccepted || a == nil || a.Text != "8080" || shown.Task.Damaged {
+		t.Errorf("got %+v", shown.Task)
+	}
+	run("impl", "tests\nNone", &started, "task", "progress", id, "--json")
 }
 
 // refuseAnswers tries to accept and to reject a task.

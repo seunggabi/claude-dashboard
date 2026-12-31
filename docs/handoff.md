@@ -340,6 +340,11 @@ task, whose ID both sides use.
   the task `accepted` again in the same record; no other record does while one is
   open. This is decided under the lock, also when several answers come at once. A
   question stays open over an interruption and can still be answered then.
+- **Blockers:** a record of kind `task.block` from the implementer makes an `accepted`
+  task `blocked`. The first line of the body is the step that failed, the rest is
+  what has to be done; both are needed. Either session can say with `task.resolve`
+  that it was done, and how; the task is then `accepted` again. Until then the
+  blocker is shown as not resolved, also after an interruption.
 - **Waiting for an answer:** the implementer can wait for one task. The wait ends
   when the task is neither `waiting_answer` nor `blocked` any more, also when it is
   over, and is refused (exit code 4) when the link of the task is closed, because
@@ -422,12 +427,15 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task progress <task>`, step and what is left on stdin | no | of the task | no |
   | `task ask <task>`, question on stdin | no | of the task | no |
   | `task answer <question>`, answer on stdin | no | no | designer of the task |
+  | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
+  | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
-  and attachments, how it was started, how far it is, all questions with their answers, and
-  the reason of a rejection. A newer version is only named: it is not part of the task.
+  and attachments, how it was started, how far it is, all questions with their
+  answers, all blockers, and the reason of a rejection. A newer version is only
+  named: it is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

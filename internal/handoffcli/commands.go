@@ -22,6 +22,8 @@ var commands = map[string]command{
 	"task progress":  {args: "<task>", summary: "Report the current step (first line of stdin) and what is left", run: runTaskProgress},
 	"task ask":       {args: "<task>", summary: "Pause the task with a question on stdin", run: runTaskAsk},
 	"task answer":    {args: "<question>", summary: "Answer a question, with the text on stdin", run: runTaskAnswer},
+	"task block":     {args: "<task>", summary: "Stop: the failed step (first line of stdin) and what is needed", run: runTaskBlock},
+	"task resolve":   {args: "<task>", summary: "Go on after a blocker, with what was done on stdin", run: runTaskResolve},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},
