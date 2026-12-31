@@ -100,4 +100,4 @@ the commit: tell Claude to commit it and to submit again before the approval.
 
 End the Claude session (`K` in the dashboard) before you remove its worktree with
 `git worktree remove ../app-impl`. In a session whose directory is gone, handoff commands
-fail.
+are refused and name that directory: go to one that exists with `cd`.

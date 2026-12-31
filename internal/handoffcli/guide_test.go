@@ -52,7 +52,8 @@ func TestGuidesNameRealCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files = append(files, docs...); len(files) == 0 {
+	files = append(files, docs...)
+	if len(files) == 0 {
 		t.Fatal("no guides")
 	}
 	for _, file := range files {
@@ -85,4 +86,21 @@ func TestGuide(t *testing.T) {
 	}
 	must[map[string]any](t, "disable")
 	refuse(t, 4, "not enabled", "guide", "designer")
+}
+
+func TestRemovedDirectory(t *testing.T) {
+	_, repo := newProject(t)
+	gone := filepath.Join(filepath.Dir(repo), "gone\x1b[1m")
+	if err := os.Mkdir(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(gone) // sets $PWD too, as a shell does
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"enable"}, {"task", "list"}, {"guide", "designer"}} {
+		refuse(t, 5, `gone\x1b[1m): go to a checkout that exists`, args...)
+	}
+	t.Setenv("PWD", "")
+	refuse(t, 5, "the current directory was removed (", "task", "list")
 }
