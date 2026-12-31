@@ -98,6 +98,7 @@ type Model struct {
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
 	helpRow        int                // the first row of the help on the screen
+	detailField    int                // the first field of the detail view on the screen
 	reviewSeq      int                // of the last loadReview
 	stopReview     context.CancelFunc // nil when none is running
 	reviewPrint    string             // of the log that it was for
@@ -417,7 +418,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.item = item.Key()
 			}
 			m.viewed = selected.Name
-			m.view = ViewDetail
+			m.view, m.detailField = ViewDetail, 0
 		}
 	case "g":
 		if s, ok := m.selected(); ok {
@@ -506,9 +507,17 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmKill(s)
 		}
 	case "up", "k":
-		m.chooseItem(-1)
+		if !m.chooseItem(-1) {
+			m.scrollDetail(-1)
+		}
 	case "down", "j":
-		m.chooseItem(1)
+		if !m.chooseItem(1) {
+			m.scrollDetail(1)
+		}
+	case "pgup":
+		m.scrollDetail(-m.detailFields())
+	case "pgdown":
+		m.scrollDetail(m.detailFields())
 	case "p":
 		m.jump()
 	case "b":
@@ -529,6 +538,23 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// contentHeight is how many lines a view has between the title and the footer.
+func (m Model) contentHeight() int { return max(1, m.height-m.extraLines()) }
+
+// detailFields is how many fields of the session the detail view shows at once.
+func (m Model) detailFields() int {
+	s, _ := m.selected()
+	return ui.VisibleFields(len(m.handoff.Rows[s.Name].Items), m.contentHeight())
+}
+
+// firstField is detailField on the screen as it is now, which may show more fields.
+func (m Model) firstField() int { return min(m.detailField, ui.DetailFields-m.detailFields()) }
+
+func (m *Model) scrollDetail(step int) {
+	m.detailField = max(0, m.firstField()+step)
+	m.detailField = m.firstField()
 }
 
 func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -677,7 +703,7 @@ func (m Model) View() string {
 	}
 
 	// Main content
-	contentHeight := max(1, m.height-m.extraLines())
+	contentHeight := m.contentHeight()
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
@@ -699,9 +725,9 @@ func (m Model) View() string {
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
 			if row, linked := m.handoff.Rows[s.Name]; linked {
-				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, contentHeight))
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, contentHeight, m.firstField()))
 			} else {
-				b.WriteString(ui.RenderDetail(&s, m.width))
+				b.WriteString(ui.RenderDetail(&s, m.width, contentHeight, m.firstField()))
 			}
 		}
 	case ViewDoc:

@@ -346,12 +346,16 @@ func (m *Model) leaveEnded() {
 	}
 }
 
-func (m *Model) chooseItem(step int) {
+// chooseItem reports whether the session has tasks or links to choose from.
+func (m *Model) chooseItem(step int) bool {
 	s, ok := m.selected()
-	if row, linked := m.handoff.Rows[s.Name]; ok && linked {
-		i := m.itemIndex(row) + step
-		m.item = row.Items[min(max(i, 0), len(row.Items)-1)].Key()
+	row, linked := m.handoff.Rows[s.Name]
+	if !ok || !linked {
+		return false
 	}
+	i := m.itemIndex(row) + step
+	m.item = row.Items[min(max(i, 0), len(row.Items)-1)].Key()
+	return true
 }
 
 func (m *Model) openDoc(doc ui.Doc) {
@@ -431,7 +435,7 @@ func (m Model) canJumpBack() bool {
 
 // showSession selects a session that is in the list, if need be without filters.
 func (m *Model) showSession(name string) {
-	m.viewed = name
+	m.viewed, m.detailField = name, 0
 	if !m.selectSession(name) {
 		m.filterQuery, m.taskFilter = "", ui.AllTasks
 		m.selectSession(name)

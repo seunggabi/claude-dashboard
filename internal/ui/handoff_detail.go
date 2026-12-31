@@ -14,14 +14,22 @@ import (
 // first.
 var detailOrder = []string{"Name", "Status", "Path", "Branch", "Agent", "Uptime", "Project", "Attached", "Started", "PID", "CPU", "Memory"}
 
-// RenderHandoffDetail is RenderDetail for a linked session, in at most height
-// lines. selected is the item that the keys act on, or -1 when the chosen one is gone.
-func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, height int) string {
+// detailRoom is how many lines a linked session has for its fields and items.
+func detailRoom(height int) int {
 	const around = 7 // title, heading, note and keys, two rules, an empty line
-	// The items come first up to four of them, then the fields, then more items.
-	room := max(2, height-around)
-	items := min(len(r.Items), max(4, room-len(detailOrder)), room-1)
-	fields := detailOrder[:min(len(detailOrder), room-items)]
+	return max(2, height-around)
+}
+
+// visibleItems is how many of the items fit into room. They come first up to four of
+// them, then the fields, then more items.
+func visibleItems(items, room int) int { return min(items, max(4, room-DetailFields), room-1) }
+
+// RenderHandoffDetail is RenderDetail for a linked session. The fields come in the
+// order of detailOrder, and the items stay when they scroll. selected is the item that the keys act on, or -1 when the chosen one is gone.
+func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, height, first int) string {
+	items := visibleItems(len(r.Items), detailRoom(height))
+	visible := VisibleFields(len(r.Items), height)
+	fields := detailOrder[first : first+visible]
 
 	var b strings.Builder
 	rule := strings.Repeat("─", width) + "\n"
@@ -55,7 +63,7 @@ func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, heig
 		note = styles.Waiting.Render(cut("    the link delivers nothing: "+reason, width))
 	}
 	b.WriteString(note + "\n" + rule)
-	b.WriteString(styles.Help.Render(cut("  Press 'l' for logs, 'K' to kill, 'esc' to go back", width)) + "\n")
+	b.WriteString(styles.Help.Render(cut(detailHint(visible), width)) + "\n")
 	return b.String()
 }
 

@@ -178,3 +178,84 @@ func TestHelpScrolls(t *testing.T) {
 		}
 	}
 }
+
+// On a low terminal the fields of the detail view scroll. The title, the keys and the
+// chosen task stay.
+func TestDetailScrolls(t *testing.T) {
+	const more = "PgUp/PgDn for more"
+	down, up := tea.KeyMsg{Type: tea.KeyPgDown}, tea.KeyMsg{Type: tea.KeyPgUp}
+	send := func(m tea.Model, k tea.KeyMsg, n int) tea.Model {
+		for range n {
+			m, _ = m.Update(k)
+		}
+		return m
+	}
+	fields := []string{"Name:", "Project:", "Agent:", "Status:", "Uptime:", "PID:", "CPU:", "Memory:", "Path:", "Branch:", "Attached:", "Started:"}
+	// all goes through the pages and returns the last one.
+	all := func(m tea.Model, stays ...string) tea.Model {
+		t.Helper()
+		seen := ""
+		for range len(fields) {
+			contains(t, screen(m), append(stays, "Session Detail: ", "'esc' to go back", more)...)
+			seen += screen(m)
+			m = send(m, down, 1)
+		}
+		contains(t, seen, fields...)
+		return m
+	}
+
+	alone, _ := resize(Model{cfg: config.DefaultConfig()}, 80, 16).Update(SessionsMsg{Sessions: managed("cd-a", "cd-b")})
+	open := send(alone, key("d"), 1)
+	contains(t, screen(open), "Name:")
+	lacks(t, screen(open), "Started:")
+	end := all(open)
+	contains(t, screen(end), "Attached:", "Started:")
+	lacks(t, screen(end), "Name:")
+	for _, k := range []tea.KeyMsg{key("j"), {Type: tea.KeyDown}} {
+		if send(open, k, 1).View() == open.View() || send(open, k, 40).View() != end.View() {
+			t.Errorf("%s does not scroll to the end", k)
+		}
+	}
+	for _, k := range []tea.KeyMsg{up, key("k"), {Type: tea.KeyUp}} {
+		if send(end, k, 1).View() == end.View() || send(end, k, 40).View() != open.View() {
+			t.Errorf("%s does not scroll to the top", k)
+		}
+	}
+	if send(send(end, tea.KeyMsg{Type: tea.KeyEsc}, 1), key("d"), 1).View() != open.View() {
+		t.Error("it does not open at the top")
+	}
+	tall := resize(end, 80, 24)
+	contains(t, screen(tall), fields...)
+	lacks(t, screen(tall), more)
+	if send(tall, up, 1).View() != tall.View() || send(tall, down, 1).View() != tall.View() {
+		t.Error("it scrolls although all of it is on the screen")
+	}
+
+	// With tasks ↑ and ↓ choose one, and PgUp and PgDn leave it where it is.
+	o := newOffice(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	link := o.link(designer, implementer)
+	for i := range 6 {
+		o.task(link, strings.Replace(designText, "# ", fmt.Sprintf("# T%d ", i), 1))
+	}
+	first := send(o.model(80, 16), key("d"), 1)
+	chosen := func(m tea.Model) string {
+		t.Helper()
+		for _, line := range strings.Split(screen(m), "\n") {
+			if strings.HasPrefix(line, "  > ") {
+				return strings.TrimSpace(line)
+			}
+		}
+		t.Fatalf("nothing is chosen in\n%s", screen(m))
+		return ""
+	}
+	last := send(first, tea.KeyMsg{Type: tea.KeyDown}, 5)
+	if chosen(first) == chosen(last) {
+		t.Errorf("↓ chooses nothing: %s", chosen(last))
+	}
+	for _, m := range []tea.Model{first, last} {
+		if back := send(all(m, chosen(m)), up, 40); back.View() != m.View() {
+			t.Errorf("PgUp does not lead to the top:\n%s", screen(back))
+		}
+	}
+}
