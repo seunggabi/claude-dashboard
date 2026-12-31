@@ -160,6 +160,17 @@ Sessions run inside tmux - close your terminal, shut your laptop, and come back 
 | `esc`     | Go back / cancel                           |
 | `q`       | Quit                                       |
 
+With [handoff](docs/handoff.md) turned on for a project (`claude-dashboard handoff enable`) and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
+
+| Key       | View         | Action                                                                                 |
+|-----------|--------------|----------------------------------------------------------------------------------------|
+| `f`       | List         | Only sessions waiting for an answer, then only those waiting for a review, then all    |
+| `p`       | List, detail | Go to the partner                                                                      |
+| `b`       | List, detail | Return to where you came from                                                          |
+| `↑` / `↓` | Detail       | Choose a task or link                                                                  |
+| `v`       | Detail       | Read the design of the task                                                            |
+| `a`       | Detail       | Read the questions and answers of the task, open ones first                            |
+
 ### Detail View
 
 | Key   | Action                           |
@@ -203,7 +214,7 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 - **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from claude-dashboard, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
 - **Git Changes** (`g`) - `git status` and `git diff HEAD` of the session's directory, so you can see what an agent changed without attaching. New (untracked) files are listed by name only, and output over 2 MB is cut. No program that git config names is run for this (fsmonitor, external diff, textconv, filters such as git-lfs), so a file a filter converts can show as changed.
 - **CLI Column** - Shows whether a session runs `claude` or `codex`. The filter matches it too. Hidden when the terminal is narrower than 124 columns.
-- **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`.
+- **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`. With `notify: true` and linked [handoff](docs/handoff.md) sessions there is also one for each new question and each review request between them. It names the two sessions and never holds any text of a message. The dashboard sends it while it is open, and otherwise `claude-dashboard status`, so it needs one of the two; `notify_questions: false` and `notify_reviews: false` turn them off separately.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 
 ### Create Session
@@ -236,6 +247,8 @@ If a session with the same name already exists, `new` attaches to it instead. Wi
 #### Claude CLI Pass-through Options
 
 Flags other than `--name`, `--path`, `--cli`, `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
+
+`-h` and `--help` before `--` print the help of claude-dashboard and start nothing; for the help of the agent write `new -- --help`. The other commands refuse an option they do not know with exit status 2 (`hook` with 1, because Claude Code takes 2 from a hook as an order to stop). A name or directory that starts with a dash is written as `new --name=-x`, `attach -- -x` and `new --path ./-dir`.
 
 `--args` is put into the shell command as it is, so `--args "--model opus"` becomes two arguments; the characters `` ` ; | & ( ) { } $ < > `` are refused there.
 
@@ -319,6 +332,8 @@ default_dir: ""            # Directory pre-filled in the new session form (defau
 log_history: 1000          # Number of pane lines shown in the log viewer
 cli: claude                # Agent CLI that new sessions run: claude or codex
 notify: false              # Desktop notification when a session starts waiting for you
+notify_questions: true     # With notify: also for questions between linked sessions
+notify_reviews: true       # With notify: also for review requests between linked sessions
 ```
 
 ## Usage

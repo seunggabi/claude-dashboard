@@ -1,10 +1,12 @@
 package monitor
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ProcessInfo holds CPU and memory usage for a process.
@@ -27,10 +29,13 @@ type ProcessTableEntry struct {
 // ProcessTable is a map from PID to ProcessTableEntry.
 type ProcessTable map[string]ProcessTableEntry
 
+// psTimeout bounds the wait for ps. It may be slow on a busy machine.
+var psTimeout = 15 * time.Second
+
 // GetProcessTable runs ps once and returns a full process table, empty when ps
 // fails.
-func GetProcessTable() ProcessTable {
-	table, err := ReadProcessTable()
+func GetProcessTable(ctx context.Context) ProcessTable {
+	table, err := ReadProcessTable(ctx)
 	if err != nil {
 		return ProcessTable{}
 	}
@@ -38,10 +43,17 @@ func GetProcessTable() ProcessTable {
 }
 
 // ReadProcessTable is GetProcessTable for callers that must not take a failed
-// ps for a machine without processes.
-func ReadProcessTable() (ProcessTable, error) {
-	cmd := exec.Command("ps", "-eo", "pid,ppid,tty,%cpu,%mem,args")
+// ps for a machine without processes. When ps took too long, the error is that of
+// the context.
+func ReadProcessTable(ctx context.Context) (ProcessTable, error) {
+	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-eo", "pid,ppid,tty,%cpu,%mem,args")
+	cmd.WaitDelay = time.Second // a child of ps could keep the pipe open
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("ps did not answer: %w", ctx.Err())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}

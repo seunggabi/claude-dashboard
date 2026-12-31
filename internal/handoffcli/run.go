@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"sort"
 	"strings"
 
@@ -42,8 +41,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func dispatch(ctx context.Context, table map[string]command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// --json is accepted anywhere before "--".
-	asJSON := false
+	// --json and --help are accepted anywhere before "--".
+	asJSON, help := false, false
 	rest := make([]string, 0, len(args))
 	for i, a := range args {
 		if a == "--" {
@@ -54,10 +53,11 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 			asJSON = true
 			continue
 		}
+		help = help || a == "--help" || a == "-h"
 		rest = append(rest, a)
 	}
 
-	if len(rest) > 0 && slices.Contains([]string{"help", "--help", "-h"}, rest[0]) {
+	if help || len(rest) > 0 && rest[0] == "help" {
 		text := usage(table)
 		return emit(stdout, stderr, asJSON, result{
 			data: map[string]string{"usage": text},

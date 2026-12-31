@@ -42,6 +42,7 @@ const (
 	ViewCreate
 	ViewHelp
 	ViewOverview
+	ViewDoc // a text of a task, opened from the detail view
 )
 
 // Model is the main Bubble Tea model.
@@ -50,6 +51,13 @@ type Model struct {
 	manager  *session.Manager
 	sessions []session.Session
 	cfg      *config.Config
+
+	// Only one query for the sessions runs at a time. stopRefresh ends it and is nil
+	// while none runs, refreshSeq counts them, and listedAt is when the list was read.
+	stopRefresh context.CancelFunc
+	refreshSeq  int
+	listedAt    time.Time
+	noProcesses bool // the list was made without ps
 
 	// UI state
 	view         View
@@ -79,6 +87,17 @@ type Model struct {
 	summaries        map[string]conversation.Summary
 	loadingSummaries bool
 
+	// Collaboration of the sessions, see handoff.go. loader is nil in a model
+	// that never shows any.
+	handoff        ui.Handoff
+	loader         *handoffLoader
+	loadingHandoff bool
+	taskFilter     ui.TaskFilter
+	doc            ui.DocView
+	viewed         string  // session of the detail view
+	item           string  // key of the item chosen there
+	origins        []place // where the jumps to a partner started
+
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
 }
@@ -87,7 +106,11 @@ type Model struct {
 type SessionsMsg struct {
 	Sessions []session.Session
 	Err      error
+	Seq      int // query it is the result of
 }
+
+// refreshMsg asks for a query unless one is running.
+type refreshMsg struct{}
 
 // KillMsg signals session was killed.
 type KillMsg struct {
@@ -120,25 +143,32 @@ func New() (Model, error) {
 	cfg := config.Load()
 	mgr := session.NewManager(client)
 
-	filterInput := textinput.New()
-	filterInput.Placeholder = "filter..."
-	filterInput.CharLimit = 50
-	filterInput.Width = 30
-
 	m := Model{
 		manager:    mgr,
 		cfg:        cfg,
 		view:       ViewDashboard,
-		filterText: filterInput,
+		filterText: newFilterInput(),
+		loader:     newHandoffLoader(client),
+	}
+	if m.loader != nil {
+		m.loader.tell = announcer(cfg)
 	}
 
 	return m, nil
 }
 
+func newFilterInput() textinput.Model {
+	filterInput := textinput.New()
+	filterInput.Placeholder = "filter..."
+	filterInput.CharLimit = 50
+	filterInput.Width = 30
+	return filterInput
+}
+
 // Init implements tea.Model.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
-		m.refreshSessions,
+		func() tea.Msg { return refreshMsg{} },
 		monitor.TickCmd(m.cfg.RefreshInterval),
 	)
 }
@@ -152,10 +182,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.view == ViewLogs {
 			m.logView.SetSize(m.width, m.height)
 		}
+		if m.view == ViewDoc {
+			m.doc.SetSize(m.width, m.height)
+		}
+		if m.linked() {
+			m.showCursor()
+		}
 		return m, nil
 
 	case monitor.TickMsg:
-		cmds := []tea.Cmd{m.refreshSessions, monitor.TickCmd(m.cfg.RefreshInterval)}
+		cmds := []tea.Cmd{m.startRefresh(false), monitor.TickCmd(m.cfg.RefreshInterval)}
 		if m.view == ViewOverview {
 			cmds = append(cmds, m.startSummaries())
 		}
@@ -166,11 +202,39 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingSummaries = false
 		return m, nil
 
+	case refreshMsg:
+		cmd := m.startRefresh(false)
+		return m, cmd
+
 	case SessionsMsg:
-		if msg.Err != nil {
+		if msg.Seq < m.refreshSeq {
+			return m, nil // a newer query was started since
+		}
+		m.stopRefresh = nil
+		noProcesses := errors.Is(msg.Err, session.ErrNoProcesses)
+		if noProcesses {
+			msg.Err = nil // the list is good, and View says what is missing
+		}
+		switch {
+		case msg.Err == nil:
+			if m.listedAt.IsZero() {
+				m.err = nil // of queries that failed before the first list
+			}
+			m.listedAt, m.noProcesses = time.Now(), noProcesses
+			m.keepSelection(func() { m.sessions = msg.Sessions })
+		case m.listedAt.IsZero():
 			m.err = msg.Err
-		} else {
-			m.sessions = msg.Sessions
+			m.keepSelection(func() { m.sessions = msg.Sessions })
+		} // else the last good list stays, and View says when it is old
+		m.clampCursor()
+		cmd := m.startHandoff()
+		return m, cmd
+
+	case HandoffMsg:
+		m.loadingHandoff = false
+		if msg.Err == nil {
+			m.keepSelection(func() { m.setHandoff(msg.Handoff) })
+			m.refreshDoc()
 		}
 		m.clampCursor()
 		return m, nil
@@ -179,7 +243,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.err = msg.Err
 		}
-		return m, m.refreshSessions
+		cmd := m.startRefresh(true)
+		return m, cmd
 
 	case CreateMsg:
 		if msg.Err != nil {
@@ -187,7 +252,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.view = ViewDashboard
-		return m, m.refreshSessions
+		cmd := m.startRefresh(true)
+		return m, cmd
 
 	case LogsMsg:
 		// A slow load must not land in a log view opened after it.
@@ -243,6 +309,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHelpKey(msg)
 	case ViewOverview:
 		return m.handleOverviewKey(msg)
+	case ViewDoc:
+		return m.handleDocKey(msg)
 	}
 
 	return m, nil
@@ -316,7 +384,11 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openLogs(s)
 		}
 	case "d":
-		if _, ok := m.selected(); ok {
+		if selected, ok := m.selected(); ok {
+			if item, ok := m.currentItem(); ok {
+				m.item = item.Key()
+			}
+			m.viewed = selected.Name
 			m.view = ViewDetail
 		}
 	case "g":
@@ -339,13 +411,23 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterText.SetValue(m.filterQuery)
 		return m, m.filterText.Focus()
 	case "r":
-		return m, m.refreshSessions
+		cmd := m.startRefresh(false)
+		return m, cmd
 	case "?":
 		m.view = ViewHelp
 	case "o":
 		m.view = ViewOverview
 		cmd := m.startSummaries()
 		return m, cmd
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
+	case "f":
+		if m.linked() {
+			m.keepSelection(func() { m.taskFilter = m.taskFilter.Next() })
+			m.clampCursor()
+		}
 	}
 	return m, nil
 }
@@ -359,8 +441,8 @@ func (m Model) handleOverviewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "k", "down", "j", "enter", "q":
 		return m.handleDashboardKey(msg)
 	case "r":
-		cmd := m.startSummaries()
-		return m, tea.Batch(m.refreshSessions, cmd)
+		refresh, summaries := m.startRefresh(false), m.startSummaries()
+		return m, tea.Batch(refresh, summaries)
 	}
 	return m, nil
 }
@@ -382,7 +464,8 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
-		m.view = ViewDashboard
+		m.keepSelection(func() { m.view = ViewDashboard })
+		m.clampCursor()
 	case "q":
 		return m, tea.Quit
 	case "l":
@@ -393,6 +476,34 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			m.confirmKill(s)
 		}
+	case "up", "k":
+		m.chooseItem(-1)
+	case "down", "j":
+		m.chooseItem(1)
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
+	case "v":
+		if item, ok := m.currentItem(); ok && item.HasDesign() {
+			m.openDoc(item.DesignDoc())
+		}
+	case "a":
+		if item, ok := m.currentItem(); ok && item.HasQuestions() {
+			m.openDoc(item.QuestionsDoc())
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.view = ViewDetail
+	case "q":
+		return m, tea.Quit
+	default:
+		m.doc.Update(msg)
 	}
 	return m, nil
 }
@@ -486,7 +597,7 @@ func (m Model) View() string {
 	// Title bar
 	title := styles.Title.Render(" claude-dashboard ")
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
-	b.WriteString(title + " " + ver + "\n")
+	b.WriteString(title + " " + ver + m.listNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
 	// Error
 	if m.err != nil {
@@ -494,12 +605,25 @@ func (m Model) View() string {
 		b.WriteString("\n")
 	}
 
+	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
+		b.WriteString(ui.HandoffNotice(m.handoff, m.width) + "\n")
+	}
+
 	// Main content
 	contentHeight := m.height - 4 // title + status + help
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
-		content := ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		content := ""
+		if m.linked() {
+			contentHeight = m.height - m.extraLines()
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, m.scrollOffset, visibleRows)
+		} else {
+			if len(m.handoff.Notices) > 0 {
+				contentHeight--
+			}
+			content = ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		}
 		b.WriteString(content)
 		lines := strings.Count(content, "\n")
 		for i := lines; i < contentHeight; i++ {
@@ -509,12 +633,18 @@ func (m Model) View() string {
 		b.WriteString(ui.RenderLogView(m.logView, m.width))
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
-			b.WriteString(ui.RenderDetail(&s, m.width))
+			if row, linked := m.handoff.Rows[s.Name]; linked {
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, m.height-m.extraLines()))
+			} else {
+				b.WriteString(ui.RenderDetail(&s, m.width))
+			}
 		}
+	case ViewDoc:
+		b.WriteString(m.doc.Render(m.width))
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
-		b.WriteString(ui.RenderHelp(m.width))
+		b.WriteString(ui.RenderHelp(m.width, m.handoffTitle(), m.helpKeys()))
 	case ViewOverview:
 		content := ui.RenderOverview(sessions, m.summaries, m.cursor, m.width, contentHeight)
 		b.WriteString(content)
@@ -536,16 +666,26 @@ func (m Model) View() string {
 	// Status bar
 	viewName := m.viewName()
 	b.WriteString("\n")
-	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, m.filterQuery))
+	filter := m.filterLabel()
+	if m.linked() {
+		filter = ui.FitFilter(m.width, len(sessions), viewName, filter)
+	}
+	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, filter))
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {
+	case m.view == ViewDoc:
+		helpContext = "logs" // the same keys
 	case m.killTargets != nil:
 		helpContext = "confirm"
 	case m.filtering:
 		helpContext = "filter"
 	}
-	b.WriteString(ui.HelpBar(m.width, helpContext))
+	if m.linked() {
+		b.WriteString(ui.HandoffHelpBar(m.width, helpContext, m.handoffKeys(m.view)))
+	} else {
+		b.WriteString(ui.HelpBar(m.width, helpContext))
+	}
 
 	return b.String()
 }
@@ -564,13 +704,15 @@ func (m Model) viewName() string {
 		return "help"
 	case ViewOverview:
 		return "overview"
+	case ViewDoc:
+		return m.doc.Doc.Name
 	default:
 		return "dashboard"
 	}
 }
 
 func (m Model) filteredSessions() []session.Session {
-	return session.FilterSessions(m.sessions, m.filterQuery)
+	return m.byTask(session.FilterSessions(m.sessions, m.filterQuery))
 }
 
 // selected returns the session under the cursor, if any.
@@ -637,6 +779,11 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 // Subtracts: title(1) + error(1) + header(1) + status(1) + help(1) + padding(1) = 6
 func (m Model) visibleSessionRows() int {
 	rows := m.height - 6
+	if m.linked() {
+		rows = m.height - m.extraLines() - 3 // header and both scroll marks
+	} else if len(m.handoff.Notices) > 0 {
+		rows--
+	}
 	if rows < 1 {
 		rows = 1
 	}
@@ -645,9 +792,53 @@ func (m Model) visibleSessionRows() int {
 
 // Commands
 
-func (m Model) refreshSessions() tea.Msg {
-	sessions, err := m.manager.List(context.Background())
-	return SessionsMsg{Sessions: sessions, Err: err}
+// refreshTimeout ends a query that hangs. The next tick starts another one.
+var refreshTimeout = 20 * time.Second
+
+// startRefresh starts a query for the sessions unless one is running. After a
+// change (now) that one is given up instead: it may not have seen the change.
+func (m *Model) startRefresh(now bool) tea.Cmd {
+	if m.stopRefresh != nil {
+		if !now {
+			return nil
+		}
+		m.stopRefresh()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	m.stopRefresh = cancel
+	m.refreshSeq++
+	manager, seq := m.manager, m.refreshSeq
+	return func() tea.Msg {
+		defer cancel()
+		sessions, err := manager.List(ctx)
+		return SessionsMsg{Sessions: sessions, Err: err, Seq: seq}
+	}
+}
+
+// listNotice says what is wrong with the list: that ps did not answer, and how old
+// it is when the queries take long or fail. used is how much of the title line is
+// taken.
+func (m Model) listNotice(used int) string {
+	if m.listedAt.IsZero() {
+		return ""
+	}
+	var texts []string
+	if m.noProcesses {
+		texts = append(texts, "no process data (ps failed): sessions may be missing", "no process data")
+	}
+	if age := time.Since(m.listedAt); age >= max(10*time.Second, 3*m.cfg.RefreshInterval) {
+		old := fmt.Sprintf("list is %s old", age.Truncate(time.Second))
+		for i := range texts {
+			texts[i] += ", " + old
+		}
+		texts = append(texts, old)
+	}
+	for _, text := range texts { // the longest one that fits
+		if used+2+len(text) <= m.width {
+			return styles.Waiting.Render("  " + text)
+		}
+	}
+	return ""
 }
 
 func (m Model) killSessions(names []string) tea.Cmd {
@@ -773,6 +964,9 @@ func Run() error {
 		}
 
 		model := result.(Model)
+		if model.stopRefresh != nil {
+			model.stopRefresh()
+		}
 		if model.attachTarget == "" {
 			return nil // Normal quit
 		}
@@ -910,11 +1104,15 @@ func computeStatusSummary() string {
 	if err != nil {
 		return ""
 	}
-	sessions, err := session.NewManager(client).List(context.Background())
-	if err != nil {
+	// The other status lines wait for this one, see StatusSummary.
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	defer cancel()
+	sessions, err := session.NewManager(client).List(ctx)
+	if err != nil && !errors.Is(err, session.ErrNoProcesses) {
 		return ""
 	}
 	adjustStatusInterval(client, len(sessions))
+	announceFromStatus(client, sessions)
 	return formatStatusSummary(sessions)
 }
 

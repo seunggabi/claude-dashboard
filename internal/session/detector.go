@@ -1,7 +1,10 @@
 package session
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
 	"path"
 	"slices"
@@ -30,7 +33,19 @@ var (
 // Detector discovers Claude Code sessions from tmux.
 type Detector struct {
 	client *tmux.Client
+
+	// What ps told last, for the times when it does not.
+	mu       sync.Mutex
+	agents   map[string]string // by tmux session, see agentKey
+	terminal []Session
 }
+
+// ErrNoProcesses comes with a list that was made without ps: a session outside tmux
+// or under a name of its own is only in it if it was in the list before.
+var ErrNoProcesses = errors.New("no process data")
+
+// agentKey tells a session from a later one with the same ID on a new server.
+func agentKey(raw tmux.RawSession) string { return raw.ID + " " + raw.Created.String() }
 
 // NewDetector creates a new session detector.
 func NewDetector(client *tmux.Client) *Detector {
@@ -38,21 +53,38 @@ func NewDetector(client *tmux.Client) *Detector {
 }
 
 // Detect finds all Claude sessions: tmux sessions first, then Claude processes
-// running in plain terminals.
+// running in plain terminals. With an error the list may lack sessions, see also
+// ErrNoProcesses.
 func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	// One process table per refresh, shared by every step below.
-	procTable := monitor.GetProcessTable()
+	psCtx, cancel := ctx, context.CancelFunc(func() {})
+	if end, ok := ctx.Deadline(); ok { // leave some time for tmux
+		psCtx, cancel = context.WithTimeout(ctx, time.Until(end)*3/4)
+	}
+	procTable, psErr := monitor.ReadProcessTable(psCtx)
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	agents, terminal := d.agents, d.terminal
+	d.mu.Unlock()
+	found := map[string]string{}
 
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
-	if raws, err := d.client.RawSessions(ctx); err == nil && len(raws) > 0 {
+	raws, listErr := d.client.RawSessions(ctx)
+	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
 
 		for _, raw := range raws {
 			// A session that ended meanwhile has no panes.
 			panePIDs, _ := d.client.PanePIDs(ctx, raw.ID)
 			agent := panesAgent(panePIDs, procTable, procChildren)
+			if psErr != nil {
+				agent = agents[agentKey(raw)]
+			}
 			if agent == "" {
 				// No agent executable found: keep the looser match claude has
 				// always had (managed prefix, "claude" in the name or in a command).
@@ -60,8 +92,11 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.ID, procChildren) {
 					continue
 				}
-				agent = tmux.AgentNames[0]
+				if psErr == nil {
+					agent = tmux.AgentNames[0]
+				}
 			}
+			found[agentKey(raw)] = agent
 
 			s := Session{
 				Name:      raw.Name,
@@ -73,6 +108,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 				Path:      raw.Path,
 				Agent:     agent,
 				Managed:   true,
+				NoProcess: psErr != nil,
 			}
 			if len(panePIDs) > 0 {
 				s.PID = panePIDs[0]
@@ -88,7 +124,13 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 			panePIDs[s.PID] = true
 		}
 	}
-	sessions = append(sessions, terminalSessions(procTable, panePIDs)...)
+	if psErr == nil {
+		terminal = terminalSessions(ctx, procTable, panePIDs)
+	}
+	for _, s := range terminal {
+		s.NoProcess = psErr != nil
+		sessions = append(sessions, s)
+	}
 
 	for i := range sessions {
 		sessions[i].Branch = gitBranch(sessions[i].Path)
@@ -99,12 +141,22 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		}
 	}
 
+	// Calls that were cut short above left something out.
+	if err := cmp.Or(ctx.Err(), listErr); err != nil {
+		return sessions, err
+	}
+	if psErr != nil {
+		return sessions, fmt.Errorf("%w: %w", ErrNoProcesses, psErr)
+	}
+	d.mu.Lock()
+	d.agents, d.terminal = found, terminal
+	d.mu.Unlock()
 	return sessions, nil
 }
 
 // terminalSessions finds Claude processes running outside the tmux sessions
 // identified by panePIDs.
-func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Session {
+func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs map[string]bool) []Session {
 	var sessions []Session
 	for _, p := range table {
 		agent := agentOf(p.Args)
@@ -129,7 +181,7 @@ func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Se
 		}
 
 		// Get working directory via lsof
-		cwd := getProcessCWD(p.PID)
+		cwd := getProcessCWD(ctx, p.PID)
 		project := ""
 		if cwd != "" {
 			project = path.Base(cwd)
@@ -171,7 +223,7 @@ func hasAncestorIn(pid string, table monitor.ProcessTable, set map[string]bool) 
 
 // getProcessCWD gets the current working directory of a process.
 // Results are cached with a 10-second TTL to avoid repeated lsof calls.
-func getProcessCWD(pid string) string {
+func getProcessCWD(ctx context.Context, pid string) string {
 	cwdCacheMu.Lock()
 	if entry, ok := cwdCache[pid]; ok && time.Now().Before(entry.expires) {
 		cwdCacheMu.Unlock()
@@ -179,8 +231,12 @@ func getProcessCWD(pid string) string {
 	}
 	cwdCacheMu.Unlock()
 
-	cmd := exec.Command("lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")
+	cmd := exec.CommandContext(ctx, "lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "" // not known, so not cached
+	}
 	result := ""
 	if err == nil {
 		for _, line := range strings.Split(string(out), "\n") {

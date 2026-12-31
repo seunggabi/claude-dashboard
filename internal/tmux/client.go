@@ -13,6 +13,10 @@ import (
 
 const defaultTimeout = 5 * time.Second
 
+// pipeDelay ends the wait for output after tmux itself has ended: the tmux in PATH
+// may be a wrapper, whose child would keep the pipe open.
+const pipeDelay = time.Second
+
 // validSessionNameRe matches only safe tmux session name characters.
 var validSessionNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
@@ -175,6 +179,7 @@ func (c *Client) CaptureTarget(ctx context.Context, target string, historyLines 
 		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
 	}
 	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+	cmd.WaitDelay = pipeDelay
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("capture-pane failed: %w", err)
@@ -224,7 +229,9 @@ func orderPanePIDs(out string) []string {
 func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) bool {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}").Output()
+	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}")
+	cmd.WaitDelay = pipeDelay
+	out, err := cmd.Output()
 	if err != nil {
 		return false
 	}

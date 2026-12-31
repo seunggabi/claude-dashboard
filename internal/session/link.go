@@ -23,7 +23,7 @@ func ListLinkable(ctx context.Context, client *tmux.Client) ([]Linkable, error) 
 	if err != nil {
 		return nil, err
 	}
-	table, err := monitor.ReadProcessTable()
+	table, err := monitor.ReadProcessTable(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -209,3 +209,20 @@ func TestConfigPath_endsWithConfigYAML(t *testing.T) {
 		t.Errorf("expected file name to be 'config.yaml', got %q", filepath.Base(path))
 	}
 }
+
+func TestLoad_handoffNotificationsAreTurnedOffSeparately(t *testing.T) {
+	for _, tt := range []struct {
+		yaml               string
+		questions, reviews bool
+	}{
+		{"notify: true\n", true, true},
+		{"notify_questions: false\n", false, true},
+		{"notify_reviews: false\n", true, false},
+	} {
+		restore := writeTempConfig(t, tt.yaml)
+		if c := Load(); c.NotifyQuestions != tt.questions || c.NotifyReviews != tt.reviews {
+			t.Errorf("%q: questions %v, reviews %v", tt.yaml, c.NotifyQuestions, c.NotifyReviews)
+		}
+		restore()
+	}
+}
