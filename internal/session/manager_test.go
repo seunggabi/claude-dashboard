@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
 // ---------------------------------------------------------------------------
@@ -298,5 +301,25 @@ func TestFilterSessions_partialMatchWorks(t *testing.T) {
 	result := FilterSessions(sessions, "cd-")
 	if len(result) != 3 {
 		t.Errorf("expected 3 matches for 'cd-' prefix, got %d", len(result))
+	}
+}
+
+// tmux gets the ID, so a session that the user named can be killed too.
+func TestKill_anyName(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho \"$*\" > '" + dir + "/call'\necho killed\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	client, err := tmux.NewClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewManager(client).Kill(context.Background(), Session{ID: "$7", Name: "my 'work; x", StartedAt: time.Unix(1700000000, 0)}); err != nil {
+		t.Error(err)
+	}
+	if call, _ := os.ReadFile(filepath.Join(dir, "call")); !strings.Contains(string(call), "kill-session -t '$7'") || strings.Contains(string(call), "work") {
+		t.Errorf("tmux got %q", call)
 	}
 }
