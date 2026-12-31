@@ -94,9 +94,12 @@ type Model struct {
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
-	viewed         string  // session of the detail view
-	item           string  // key of the item chosen there
-	origins        []place // where the jumps to a partner started
+	reviewSeq      int                // of the last loadReview
+	stopReview     context.CancelFunc // nil when none is running
+	reviewPrint    string             // of the log that it was for
+	viewed         string             // session of the detail view
+	item           string             // key of the item chosen there
+	origins        []place            // where the jumps to a partner started
 
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
@@ -227,6 +230,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.keepSelection(func() { m.sessions = msg.Sessions })
 		} // else the last good list stays, and View says when it is old
 		m.clampCursor()
+		m.leaveEnded()
 		cmd := m.startHandoff()
 		return m, cmd
 
@@ -234,9 +238,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingHandoff = false
 		if msg.Err == nil {
 			m.keepSelection(func() { m.setHandoff(msg.Handoff) })
-			m.refreshDoc()
+			cmd := m.refreshDoc()
+			m.clampCursor()
+			return m, cmd
 		}
 		m.clampCursor()
+		return m, nil
+
+	case reviewMsg:
+		m.showReview(msg)
 		return m, nil
 
 	case KillMsg:
@@ -385,6 +395,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if selected, ok := m.selected(); ok {
+			m.item = ""
 			if item, ok := m.currentItem(); ok {
 				m.item = item.Key()
 			}
@@ -492,6 +503,12 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if item, ok := m.currentItem(); ok && item.HasQuestions() {
 			m.openDoc(item.QuestionsDoc())
 		}
+	case "w":
+		if item, ok := m.currentItem(); ok && item.HasResult() {
+			m.item = item.Key()
+			m.openDoc(item.ReviewLoading())
+			return m, m.loadReview(item)
+		}
 	}
 	return m, nil
 }
@@ -500,8 +517,18 @@ func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.view = ViewDetail
+		m.leaveEnded()
 	case "q":
 		return m, tea.Quit
+	case "r":
+		if m.doc.Doc.Name != ui.ReviewDocName {
+			break
+		}
+		if item, ok := m.currentItem(); !ok {
+			m.endReview()
+		} else if item.HasResult() && m.stopReview == nil {
+			return m, m.loadReview(item)
+		}
 	default:
 		m.doc.Update(msg)
 	}

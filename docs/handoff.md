@@ -551,6 +551,13 @@ task, whose ID both sides use.
 - **The latest result only:** a change request and an approval name the result they
   answer. If that is not the latest one of the task, it is a conflict, decided under
   the lock.
+- **Review in the dashboard:** the detail view of a session shows the last result of a
+  task (`w`), with everything that is wrong, unknown or not reported at the top. It
+  only shows, and names the commands for the answer. While the result waits for the
+  review, the checkout is compared with it by the same code as in an approval, without
+  storing anything: the view names the files that changed since and says whether the
+  approval would be refused or needs `--head`. That happens when the view opens, with
+  `r`, and when the task or a design has a new record. The time is shown.
 - **Answered is read:** a record that was answered is no longer unread, without a read
   mark: a question by its answer, a blocker by `task resolve`, a result by a change
   request or the end of the task. It stays in the history.

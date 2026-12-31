@@ -84,6 +84,9 @@ not have yet:
 git -C ~/app-impl diff 85c9c709bf969763b3257391c84369ca01fb893d
 ```
 
+In the dashboard, `w` in the detail view (`d`) of one of the sessions shows the same result,
+and whether the worktree is still as it was submitted. `r` compares again.
+
 ## 5. Take over the work
 
 An approval merges nothing. It is refused when the worktree is not as it was submitted, for

@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,14 +296,17 @@ func (s *Store) readLog() (records []Record, damaged []Damaged, err error) {
 // one for ever. Under the lock no writer is between choosing a sequence and the
 // rename, so every sequence up to the highest one seen is final. It also keeps a
 // prune from running halfway through a read.
-func (s *Store) view(fn func() error) error {
+func (s *Store) view(fn func() error) error { return s.viewWithin(context.Background(), fn) }
+
+// viewWithin is view that waits for the lock no longer than ctx lasts.
+func (s *Store) viewWithin(ctx context.Context, fn func() error) error {
 	if ok, err := s.exists(); err != nil || !ok {
 		return err
 	}
 	if err := checkDir(s.path("log")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	unlock, err := s.lock(syscall.LOCK_SH)
+	unlock, err := s.lockWithin(ctx, syscall.LOCK_SH)
 	if err != nil {
 		return err
 	}
@@ -311,10 +315,12 @@ func (s *Store) view(fn func() error) error {
 }
 
 // State restores the current state from the log.
-func (s *Store) State() (*State, error) {
+func (s *Store) State() (*State, error) { return s.stateWithin(context.Background()) }
+
+func (s *Store) stateWithin(ctx context.Context) (*State, error) {
 	var records []Record
 	var damaged []Damaged
-	err := s.view(func() (err error) {
+	err := s.viewWithin(ctx, func() (err error) {
 		records, damaged, err = s.readLog()
 		return err
 	})

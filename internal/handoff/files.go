@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -144,7 +145,10 @@ func (s *Store) cleanTmp() error {
 // lock takes the project lock, shared for reading and exclusive for writing,
 // and returns the function that releases it. The kernel releases it as well
 // when the process dies.
-func (s *Store) lock(how int) (func(), error) {
+func (s *Store) lock(how int) (func(), error) { return s.lockWithin(context.Background(), how) }
+
+// lockWithin is lock that also gives up when ctx is done.
+func (s *Store) lockWithin(ctx context.Context, how int) (func(), error) {
 	f, err := openPrivate(s.path("lock"), os.O_RDWR|os.O_CREATE, false)
 	if err != nil {
 		return nil, err
@@ -157,6 +161,10 @@ func (s *Store) lock(how int) (func(), error) {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			f.Close()
 			return nil, fmt.Errorf("lock %s: %w", s.path("lock"), err)
+		}
+		if err := ctx.Err(); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("%w: %w", ErrBusy, err)
 		}
 		if time.Now().After(deadline) {
 			f.Close()

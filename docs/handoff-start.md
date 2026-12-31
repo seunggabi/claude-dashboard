@@ -98,6 +98,10 @@ claude-dashboard handoff task list
 claude-dashboard handoff task history 4yhum2p2lm7niw6a
 ```
 
+To look at a result yourself, open the dashboard, press `d` on one of the two sessions and
+then `w`: the review view shows the files, the reported tests and what stands out. It only
+shows; Codex gives the answer.
+
 When Codex has approved the result, the task is `done` and the changes are in your
 checkout. Look at them and commit them yourself.
 

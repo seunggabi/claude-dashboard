@@ -126,7 +126,7 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 			continue
 		}
 		before := l.last[id]
-		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: before.state, Err: err}
+		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: before.state, Store: store, Err: err}
 		if err == nil {
 			print := logPrint(filepath.Join(l.root, id), time.Now())
 			if print != "" && l.skip != nil && l.skip(id, print) {
@@ -287,6 +287,9 @@ func (m *Model) keepSelection(change func()) {
 	linked := m.linked()
 	s, ok := m.selected()
 	change()
+	if m.view == ViewDoc && m.item != "" {
+		s.Name = m.viewed // it may have been gone for a while
+	}
 	if ok && (linked || m.linked()) {
 		m.selectSession(s.Name)
 	}
@@ -302,13 +305,21 @@ func (m *Model) setHandoff(h ui.Handoff) {
 }
 
 // itemIndex returns the item that the keys act on: the one chosen in the detail
-// view, or the first if that is gone.
+// view, or -1 if that is gone. Another one must not take its place unseen. Only a
+// link that was chosen before it had a task gives way to its first one.
 func (m Model) itemIndex(row ui.HandoffRow) int {
-	return max(0, slices.IndexFunc(row.Items, func(i ui.HandoffItem) bool { return i.Key() == m.item }))
+	if m.item == "" {
+		return 0 // the session was not linked when the view was opened
+	}
+	i := slices.IndexFunc(row.Items, func(i ui.HandoffItem) bool { return i.Key() == m.item })
+	if i < 0 {
+		i = slices.IndexFunc(row.Items, func(i ui.HandoffItem) bool { return i.Link == m.item })
+	}
+	return i
 }
 
 // currentItem returns the item of the selected session, if it is linked. The list
-// shows the first one, the detail view the chosen one.
+// shows the first one, the detail view the chosen one, if it is still there.
 func (m Model) currentItem() (ui.HandoffItem, bool) {
 	s, ok := m.selected()
 	row, linked := m.handoff.Rows[s.Name]
@@ -316,9 +327,21 @@ func (m Model) currentItem() (ui.HandoffItem, bool) {
 	case !ok || !linked:
 		return ui.HandoffItem{}, false
 	case m.view == ViewDetail || m.view == ViewDoc:
-		return row.Items[m.itemIndex(row)], true
+		if i := m.itemIndex(row); i >= 0 && s.Name == m.viewed {
+			return row.Items[i], true
+		}
+		return ui.HandoffItem{}, false
 	}
 	return row.First(m.taskFilter), true
+}
+
+// leaveEnded goes back to the list when the session of the detail view is gone.
+// Otherwise the view would show the next one in its place.
+func (m *Model) leaveEnded() {
+	if s, ok := m.selected(); m.view == ViewDetail && m.item != "" && (!ok || s.Name != m.viewed) {
+		m.view = ViewDashboard
+		m.err = fmt.Errorf("session %q has ended or is not in the list", m.viewed)
+	}
 }
 
 func (m *Model) chooseItem(step int) {
@@ -334,12 +357,28 @@ func (m *Model) openDoc(doc ui.Doc) {
 	m.doc = ui.NewDocView(doc, m.width, m.height)
 }
 
-// refreshDoc brings the questions on the screen up to date. A design never changes.
-func (m *Model) refreshDoc() {
+// refreshDoc brings the questions or the result on the screen up to date. A design
+// never changes.
+func (m *Model) refreshDoc() tea.Cmd {
 	item, ok := m.currentItem()
-	if m.view == ViewDoc && m.doc.Doc.Name == "questions" && ok && item.Key() == m.item && item.HasQuestions() && !m.doc.Doc.Shows(item) {
-		m.doc.SetDoc(item.QuestionsDoc())
+	if m.view != ViewDoc {
+		return nil
 	}
+	if !ok {
+		m.endReview()
+		return nil
+	}
+	switch m.doc.Doc.Name {
+	case "questions":
+		if item.HasQuestions() && !m.doc.Doc.Shows(item) {
+			m.doc.SetDoc(item.QuestionsDoc())
+		}
+	case ui.ReviewDocName:
+		if item.HasResult() && item.ReviewPrint() != m.reviewPrint {
+			return m.loadReview(item)
+		}
+	}
+	return nil
 }
 
 func (m Model) listed(name string) bool {
@@ -417,6 +456,9 @@ func (m *Model) showCursor() {
 // selected session in this view.
 func (m Model) handoffKeys(view View) []ui.Key {
 	var keys []ui.Key
+	if view == ViewDoc && m.doc.Doc.Name == ui.ReviewDocName {
+		return []ui.Key{{Name: "r", Short: "compare again"}}
+	}
 	if view != ViewDashboard && view != ViewDetail {
 		return nil
 	}
@@ -427,11 +469,12 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		}
 		keys = append(keys, ui.Key{Name: "f", Short: "tasks", Desc: next})
 	}
-	if item, ok := m.currentItem(); ok {
-		s, _ := m.selected()
-		if view == ViewDetail && len(m.handoff.Rows[s.Name].Items) > 1 {
-			keys = append(keys, ui.Key{Name: "↑/↓", Short: "choose", Desc: "Choose a task or link"})
-		}
+	item, ok := m.currentItem()
+	s, _ := m.selected()
+	if n := len(m.handoff.Rows[s.Name].Items); view == ViewDetail && (n > 1 || n > 0 && !ok) {
+		keys = append(keys, ui.Key{Name: "↑/↓", Short: "choose", Desc: "Choose a task or link"})
+	}
+	if ok {
 		if m.listed(item.Session) {
 			keys = append(keys, ui.Key{Name: "p", Short: "partner", Desc: "Go to the partner, " + item.Partner})
 		}
@@ -440,6 +483,9 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		}
 		if item.HasQuestions() && view == ViewDetail {
 			keys = append(keys, ui.Key{Name: "a", Short: "questions", Desc: "Read the questions and answers of the task"})
+		}
+		if item.HasResult() && view == ViewDetail {
+			keys = append(keys, ui.Key{Name: "w", Short: "result", Desc: "Review the last result of the task"})
 		}
 	}
 	if m.canJumpBack() {

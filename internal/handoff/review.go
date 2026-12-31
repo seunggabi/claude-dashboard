@@ -189,7 +189,7 @@ func (s *Store) ApproveResult(ctx context.Context, in ApproveInput) (Task, Resul
 	if in.By.Role != RoleDesigner || in.By.ID == "" || in.By.ID != t.Designer.ID {
 		return Task{}, none, fmt.Errorf("%w: only its designer can approve a result of task %s", ErrRefused, task)
 	}
-	d := Draft{Kind: KindTaskApprove, Link: t.Link, Task: task, State: StateDone, From: in.By, To: t.Assignee, ReplyTo: in.Result}
+	d := approvalDraft(t, in)
 	check := func(st *State) error { return st.approvable(in.Result) }
 	if done := st.Approved(task); done != nil && done.Result == in.Result {
 		return t, *done, nil
@@ -222,10 +222,11 @@ func (s *Store) ApproveResult(ctx context.Context, in ApproveInput) (Task, Resul
 // NoCommit stands for the commit of a checkout that has none in ApproveInput.Head.
 const NoCommit = "none"
 
-// asSubmitted compares the checkout with the result that is approved. What is in
+// compareSubmitted compares the checkout with the result that is approved. What is in
 // no commit has to be as it was submitted. Another commit has to be confirmed, and
-// so has a checkout that cannot be compared.
-func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (ResultApproval, error) {
+// so has a checkout that cannot be compared. seen takes the files that differ and
+// what has to be confirmed.
+func (s *Store) compareSubmitted(ctx context.Context, st *State, in ApproveInput, seen *CheckoutDiff) (ResultApproval, error) {
 	r, _ := st.Record(in.Result)
 	result, _ := readResultRecord(r) // approvable has read it
 	out := ResultApproval{Result: in.Result, Version: result.Version}
@@ -275,6 +276,7 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 		}
 		var loose []string
 		loose, committed, out.NoHash = changedSince(result.Files, now, moved)
+		seen.Changed, seen.Committed = loose, committed
 		if len(loose) > 0 {
 			var added []string
 			for _, f := range diffFiles(result.Files, now) {
@@ -308,6 +310,7 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 	default:
 		text += ", with the same files"
 	}
+	seen.Head = shown
 	return out, fmt.Errorf("%w: %s; if you have reviewed it as it is, repeat the command with --head %s", ErrRefused, text, shown)
 }
 

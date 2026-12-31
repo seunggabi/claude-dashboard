@@ -60,7 +60,7 @@ func HandoffHelpBar(width int, context string, keys []Key) string {
 		full = "esc:back  " + own + "l:logs  K:kill  q:quit"
 		short = "esc:back  " + own + "q:quit"
 	default:
-		full = hints(context)
+		full = own + hints(context)
 		short = full
 	}
 	if lipgloss.Width(full) > width {
