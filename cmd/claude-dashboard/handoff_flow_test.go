@@ -308,7 +308,6 @@ func TestFlowWithAQuestionAndRework(t *testing.T) {
 	waiting := f.wait(f.task)
 	question := f.next(handoff.KindTaskQuestion, "hello or Hello?")
 	f.do(f.designer, nil, "hello", "task", "answer", question)
-	f.do(f.designer, nil, "", "inbox", "ack", question)
 	var answered struct{ Replies []handoff.Reply }
 	waiting(&answered)
 	if len(answered.Replies) != 1 || answered.Replies[0].Text != "hello" || answered.Replies[0].ReplyTo != question {
