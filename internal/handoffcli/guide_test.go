@@ -74,7 +74,7 @@ func TestGuidesNameRealCommands(t *testing.T) {
 
 func TestGuide(t *testing.T) {
 	newProject(t)
-	for role, want := range map[string]string{"designer": "design save"} {
+	for role, want := range map[string]string{"designer": "design save", "implementer": "task accept"} {
 		text := plain(t, "guide", role)
 		if data := must[map[string]string](t, "guide", role); data["guide"] != text || data["role"] != role || !strings.Contains(text, "claude-dashboard handoff "+want) {
 			t.Errorf("%s: got %s", role, text)
