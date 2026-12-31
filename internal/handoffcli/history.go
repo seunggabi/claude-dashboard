@@ -16,6 +16,10 @@ type historyEvent struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// prunedNote says why a task that is done has no more records than its first and
+// last one.
+const prunedNote = "The older records between its start and its end were removed by \"handoff prune\"."
+
 // runTaskHistory shows what happened to a task, from the log alone. It also works
 // when the first record is damaged, which "task show" needs.
 func runTaskHistory(in invocation) (result, error) {
@@ -49,7 +53,7 @@ func runTaskHistory(in invocation) (result, error) {
 	}
 	return result{
 		data: map[string]any{
-			"task":   map[string]any{"id": t.ID, "state": t.State, "link": t.Link, "designer": t.Designer, "assignee": t.Assignee, "damaged": t.Damaged},
+			"task":   map[string]any{"id": t.ID, "state": t.State, "link": t.Link, "designer": t.Designer, "assignee": t.Assignee, "damaged": t.Damaged, "pruned": t.Pruned},
 			"events": events,
 		},
 		text: func(w io.Writer) {
@@ -60,6 +64,9 @@ func runTaskHistory(in invocation) (result, error) {
 			fmt.Fprintf(w, "Task %s is %s\n", t.ID, state)
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
+			}
+			if t.Pruned {
+				fmt.Fprintln(w, prunedNote)
 			}
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "TIME\tBY\tEVENT\tSTATE\tRECORD")

@@ -41,10 +41,13 @@ func runThread(in invocation) (result, error) {
 		}
 	}
 	return result{
-		data: map[string]any{"records": records, "damaged": list(damaged)},
+		data: map[string]any{"records": records, "damaged": list(damaged), "pruned": t.Pruned},
 		text: func(w io.Writer) {
 			for _, r := range records {
 				writeRecord(w, r)
+			}
+			if t.Pruned {
+				fmt.Fprintln(w, prunedNote)
 			}
 			writeDamaged(w, damaged)
 			if len(damaged) > 0 {

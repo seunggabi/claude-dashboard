@@ -84,9 +84,13 @@ part of the code follows. It is off by default; see "Opt-in".
   are not part of the content. A key is forgotten when its record is pruned.
 - **Read mark:** a record of kind `read` from the receiver, with the message in
   `reply_to`. Listing never writes one.
-- **Prune:** removes finished tasks with all their records, and plain messages
-  that were read or had no receiver, each task or thread as a whole and only when
-  its newest record is old enough. One with more than 10000 records stays, since
+- **Prune:** removes finished tasks, and plain messages that were read or had no
+  receiver, each task or thread in one step and only when its newest record is old
+  enough. Unread records of a finished task go with it. A task that was rejected or cancelled goes
+  as a whole, since its version may be sent again anyway. Of a task that is `done`,
+  the record that sent it and the one that ended it stay, with their read marks:
+  without them the same version could be sent and built twice. `task show`, `task
+  history` and `thread` say that records between them were removed. One with more than 10000 records stays, since
   it cannot go in one step. Tasks in progress, unread messages, damaged
   files and other kinds (links, designs) stay. The list of files is stored in
   `pruning` first; from then on readers skip them, and the next writer finishes
@@ -493,7 +497,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task stop <task>`, what is left on stdin | no | of the task | no |
   | `task assign <task> <role> <link>` | yes | no | no |
 
-  The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
+  The time is written as `90s` or `10m`, at most `24h`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
   and attachments, how it was started, how far it is, all questions with their
@@ -535,7 +539,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   - `prune preview` prints a plan: the time limit and a digest of the IDs it shows.
     `prune run` removes exactly these. If anything else would be removed by now, or
     less, it is a conflict and nothing is removed. The time is written as `30d` or
-    `12h`; without it, it is 30 days.
+    `12h`; without it, it is 30 days. The preview also counts the records that were
+    never marked as read.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:
   zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,

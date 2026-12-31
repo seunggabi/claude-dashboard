@@ -44,4 +44,14 @@ func TestPageOfUnread(t *testing.T) {
 	if last := st.Page(st.Unread(a), second.Next, 2); last.More || last.Next != 9 || len(last.Records)+len(last.Damaged) != 0 {
 		t.Errorf("last page: %+v", last)
 	}
+
+	// A damaged file at the end is listed once, not on every page after it.
+	st = fold(records, append(damaged, Damaged{ID: NewID(), Seq: 10}))
+	end := st.Page(st.Unread(a), second.Next, 2)
+	if end.Next != 10 || len(end.Damaged) != 1 {
+		t.Errorf("damage at the end: %+v", end)
+	}
+	if again := st.Page(st.Unread(a), end.Next, 2); again.Next != 10 || len(again.Damaged) != 0 {
+		t.Errorf("listed again: %+v", again)
+	}
 }
