@@ -303,4 +303,16 @@ func TestPair_asksOnATerminal(t *testing.T) {
 	})
 	s.waitForAgents(askPrompt, waitPrompt)
 	s.wantLinks(1)
+
+	// A notice is not covered by the session, also when both sessions are new.
+	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {
+		t.Fatal(err)
+	}
+	s.run("pair") // a second link
+	if _, err := s.tmux("kill-server"); err != nil {
+		t.Fatal(err)
+	}
+	terminal("respawn-pane", "-k", "-c", s.work, run+"read end")
+	shows("Another link is open")
+	shows("Press Enter to open cd-app-codex.")
 }
