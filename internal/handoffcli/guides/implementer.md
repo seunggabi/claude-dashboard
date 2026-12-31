@@ -55,10 +55,16 @@ as above; before that everything else is refused.
 claude-dashboard handoff task ask 4yhum2p2lm7niw6a <<'EOF'
 Which text exactly: hello or Hello?
 EOF
+```
+
+It prints `The question is vibk3ilujnhzvbuj.` Only when it has done that, wait for the answer:
+
+```sh
 claude-dashboard handoff task wait 4yhum2p2lm7niw6a
 ```
 
-The wait prints the answer. `task show` has it too.
+The answer comes under `Answer to question vibk3ilujnhzvbuj:`. If another ID stands there,
+it is the answer to an earlier question. `task show` has all of them.
 
 ## 4. Do the work
 

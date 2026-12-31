@@ -123,18 +123,23 @@ claude-dashboard new --cli claude --name impl2
 claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
 claude-dashboard handoff link create cd-design cd-impl2
 claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
-claude-dashboard handoff link close wrjkgci3e7trevpf
 ```
-
-The ID behind `implementer` is that of the new link. The last command closes the old one,
-which `claude-dashboard handoff link status` shows as `(gone)`; while it is open, Codex cannot
-send its next design without naming a session. If the result was already submitted, leave
-out the second command: the new session is then only needed when Codex asks for changes. Then do step 4 in the new session. Claude accepts the
-task again before it goes on.
 
 ```text
 Task 7npw77b4m3pmn5x2 is interrupted. Its implementer is session cd-impl2, over link j4igbf75y5xzkeft.
 ```
+
+The ID behind `implementer` is that of the new link. If the result was already submitted,
+leave out the second command: the new session is then only needed when Codex asks for
+changes. When the task was assigned, close the old link:
+
+```sh
+claude-dashboard handoff link close wrjkgci3e7trevpf
+```
+
+`claude-dashboard handoff link status` shows it as `(gone)`. While it is open, Codex cannot
+send its next design without naming a session. Then do step 4 in the new session. Claude
+accepts the task again before it goes on.
 
 **tmux was restarted.** Both sessions are gone. Start them again with the same names,
 confirm the link, and give the task to both:

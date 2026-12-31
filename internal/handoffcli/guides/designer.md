@@ -105,6 +105,9 @@ them again at once.
 claude-dashboard handoff task answer vibk3ilujnhzvbuj <<'EOF'
 hello, in lower case.
 EOF
+```
+
+```sh
 claude-dashboard handoff inbox ack 4s3abr2uls4kdy5x
 ```
 
