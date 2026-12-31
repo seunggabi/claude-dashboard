@@ -343,6 +343,7 @@ func runLinkConfirm(in invocation) (result, error) {
 	default:
 		return changed(in, l, now, who) // confirmed already
 	}
+	unsure := l.Unsure // the confirmation ends that
 	designer, implementer, err := now.ends(l)
 	if err != nil {
 		return result{}, err
@@ -360,5 +361,16 @@ func runLinkConfirm(in invocation) (result, error) {
 	if now, err = look(in.ctx); err != nil {
 		return result{}, err
 	}
-	return changed(in, l, now, who)
+	res, err := changed(in, l, now, who)
+	if err != nil || !unsure {
+		return res, err
+	}
+	const warning = "a record of this link is damaged, so a pause may have been lost: \"handoff link status\" shows who has paused it; if a pause is missing there, pause the link again"
+	res.data.(map[string]any)["warning"] = warning
+	show := res.text
+	res.text = func(w io.Writer) {
+		show(w)
+		fmt.Fprintf(w, "Warning: %s.\n", warning)
+	}
+	return res, nil
 }

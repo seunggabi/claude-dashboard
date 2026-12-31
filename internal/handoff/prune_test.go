@@ -45,7 +45,7 @@ func TestPruneRemovesExactlyThePlan(t *testing.T) {
 		}
 		for _, r := range mustState(t, s).Records {
 			if r.Task == task || r.ReplyTo == note.ID {
-				keep[r.ID] = !state.Final()
+				keep[r.ID] = !state.Final() || state == StateDone && (r.ID == task || r.State == StateDone)
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func TestPruneRemovesExactlyThePlan(t *testing.T) {
 		t.Errorf("%d files, want %d", n, len(left))
 	}
 	for _, task := range after.Tasks() {
-		if task.Damaged || task.State.Final() {
+		if task.Damaged || task.State.Final() && (task.State != StateDone || !task.Pruned || len(task.Events) != 2) {
 			t.Errorf("task left as %+v", task)
 		}
 	}
@@ -171,8 +171,7 @@ func TestPruneKeepsDamagedTask(t *testing.T) {
 	}
 }
 
-// A prune that dies half-way must not bring back a finished task as one in
-// progress.
+// A prune that dies half-way must not show a finished task as one in progress.
 func TestKilledPruneIsFinishedLater(t *testing.T) {
 	s := newStore(t)
 	done := newTask(t, s, StateAccepted, StateSubmitted, StateDone)
@@ -180,16 +179,16 @@ func TestKilledPruneIsFinishedLater(t *testing.T) {
 	files := dirNames(t, s.path("log"))
 	startHelper(t, "hang-prune", s).kill()
 	// As if it had removed the newest record already.
-	if err := os.Remove(s.path("log", files[3])); err != nil {
+	if err := os.Remove(s.path("log", files[2])); err != nil {
 		t.Fatal(err)
 	}
 	st := mustState(t, s)
-	if _, ok := st.Task(done); ok || len(st.Records) != 2 {
-		t.Errorf("a reader sees %d records, want only the open task", len(st.Records))
+	if got, _ := st.Task(done); got.State != StateDone || !got.Pruned || got.Damaged || len(st.Records) != 4 {
+		t.Errorf("a reader sees %d records, and %+v", len(st.Records), got)
 	}
 	mustAppend(t, s, move(open, StateSubmitted))
-	if n := len(dirNames(t, s.path("log"))); n != 3 {
-		t.Errorf("%d files, want 3", n)
+	if n := len(dirNames(t, s.path("log"))); n != 5 {
+		t.Errorf("%d files, want 5", n)
 	}
 	if _, err := os.Lstat(s.path("pruning")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("pruning is still there: %v", err)
@@ -269,11 +268,11 @@ func TestPruneCanDieAtAnyStep(t *testing.T) {
 		groups[newTask(t, s, StateRejected)] = 2
 	}
 	open := newTask(t, s, StateAccepted)
-	big := newTask(t, s, StateAccepted, StateSubmitted, StateChangesRequested, StateSubmitted, StateDone) // more than one step can take
+	big := newTask(t, s, StateAccepted, StateSubmitted, StateChangesRequested, StateSubmitted, StateChangesRequested, StateSubmitted, StateDone) // more than one step can take
 	last := mustState(t, s).Records[len(mustState(t, s).Records)-1].Seq
 	future := time.Now().Add(time.Hour)
 	plan := mustPlan(t, s, future)
-	if len(plan.Records) != 18 || slices.ContainsFunc(plan.Records, func(r Record) bool { return r.Task == big || r.Task == open }) {
+	if len(plan.Records) != 12 || slices.ContainsFunc(plan.Records, func(r Record) bool { return r.Task == big || r.Task == open }) {
 		t.Fatalf("plan has %d records", len(plan.Records))
 	}
 
@@ -324,20 +323,23 @@ func TestPruneCanDieAtAnyStep(t *testing.T) {
 		after.root, after.dir, after.write = filepath.Dir(c.dir), c.dir, writeAll
 		st := mustState(t, &after)
 		for _, task := range st.Tasks() {
-			want := map[string]int{open: 2, big: 6}[task.ID] + groups[task.ID]
+			want := map[string]int{open: 2, big: 8}[task.ID] + groups[task.ID]
+			if task.Pruned {
+				want = 2
+			}
 			if task.Damaged || len(task.Events) != want {
 				t.Errorf("%s: a task has %d of %d records", c.what, len(task.Events), want)
 			}
 		}
 		rest := mustPlan(t, &after, future)
-		if len(rest.Records) != len(st.Records)-8 {
+		if len(rest.Records) != len(st.Records)-16 {
 			t.Errorf("%s: the new plan has %d records of %d", c.what, len(rest.Records), len(st.Records))
 		}
 		if err := after.Prune(rest); err != nil {
 			t.Errorf("%s: %v", c.what, err)
 		}
-		if n := len(dirNames(t, after.path("log"))); n != 8 {
-			t.Errorf("%s: %d files left, want 8", c.what, n)
+		if n := len(dirNames(t, after.path("log"))); n != 16 {
+			t.Errorf("%s: %d files left, want 16", c.what, n)
 		}
 		if r := mustAppend(t, &after, message("next")); r.Seq != last+1 {
 			t.Errorf("%s: sequence %d, want %d", c.what, r.Seq, last+1)
@@ -397,5 +399,56 @@ func TestNothingIsWrittenThatCannotBeRead(t *testing.T) {
 	}
 	if _, err := readPrivate(s.path("seq")); err != nil {
 		t.Errorf("a file of the largest size: %v", err)
+	}
+}
+
+// After a prune a version still counts as used by the task that is done, whoever
+// did it in the end. Nothing else of the task stays.
+func TestPrunedTaskKeepsItsVersionUsed(t *testing.T) {
+	s, l, _, v := approvedDesign(t)
+	sent, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(state TaskState, from, to Party) Record {
+		t.Helper()
+		return mustAppend(t, s, Draft{Kind: "status", Link: l.ID, Task: sent.ID, State: state, From: from, To: to})
+	}
+	step(StateAccepted, l.Implementer, l.Designer)
+	step(StateInterrupted, l.Implementer, l.Designer)
+	next := Party{ID: NewID(), Name: "next", Role: RoleImplementer}
+	mustAppend(t, s, assign(sent.ID, l.ID, next))
+	step(StateAccepted, next, l.Designer)
+	step(StateSubmitted, next, l.Designer)
+	done := step(StateDone, l.Designer, next)
+	if err := s.Ack(done.ID, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := mustState(t, s).Task(sent.ID)
+	future := time.Now().Add(time.Hour)
+	plan := mustPlan(t, s, future)
+	if len(plan.Records) != 5 || plan.Unread != 5 {
+		t.Errorf("plan: %d records, %d unread", len(plan.Records), plan.Unread)
+	}
+	if err := s.Prune(plan); err != nil {
+		t.Fatal(err)
+	}
+	st := mustState(t, s)
+	got, _ := st.Task(sent.ID)
+	if !got.Pruned || got.Damaged || got.State != StateDone || len(got.Events) != 2 || got.Link != before.Link || got.Designer != before.Designer || got.Assignee != next {
+		t.Errorf("task: %+v", got)
+	}
+	if left := st.Unread(next.ID); len(left) != 0 {
+		t.Errorf("read before, unread now: %+v", left)
+	}
+	if again := mustPlan(t, s, future); len(again.Records) != 0 {
+		t.Errorf("a second prune would remove %v", planIDs(again))
+	}
+	task, made, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+	if made || err == nil && task.ID != sent.ID || err != nil && !errors.Is(err, ErrConflict) {
+		t.Errorf("sent again: %+v, %v, %v", task, made, err)
+	}
+	if n := len(mustState(t, s).Tasks()); n != 1 {
+		t.Errorf("%d tasks", n)
 	}
 }

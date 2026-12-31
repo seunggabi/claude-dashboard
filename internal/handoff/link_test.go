@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -523,5 +524,297 @@ func TestConfirmSeesEveryOtherLink(t *testing.T) {
 	}
 	if got, err := s.ConfirmLink(first.ID, user, testEnds()); err != nil || got.State(testServerID) != LinkActive {
 		t.Errorf("confirm of the only one: %+v, %v", got, err)
+	}
+}
+
+// Without the confirmation the log no longer knows the session that closed.
+func TestCloseCountsWhenTheConfirmationIsDamaged(t *testing.T) {
+	s := newStore(t)
+	first := mustLink(t, s)
+	now := testEnds()
+	now.Server, now.Designer.ID, now.Implementer.ID = "200-1700000001", NewID(), NewID()
+	if _, err := s.ConfirmLink(first.ID, user, now); err != nil {
+		t.Fatal(err)
+	}
+	records := mustState(t, s).Records
+	if _, err := s.CloseLink(first.ID, now.Server, now.Designer); err != nil {
+		t.Fatal(err)
+	}
+	second, made, err := s.CreateLink(now.Designer, now)
+	if err != nil || !made {
+		t.Fatalf("made %v, %v", made, err)
+	}
+	corrupt(t, s, records[1].ID)
+	if got := linkNow(t, s, first.ID); got.State(now.Server) != LinkClosed {
+		t.Errorf("the closed link is %s", got.State(now.Server))
+	}
+	if got, made, err := s.CreateLink(now.Implementer, now); err != nil || made || got.ID != second.ID {
+		t.Errorf("create returned %s, made %v, %v; want %s", got.ID, made, err, second.ID)
+	}
+
+	// Only the log is trusted that far: no other session can close a link now.
+	corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: second.ID, From: now.Designer, To: now.Implementer, Body: "x"}).ID)
+	if _, err := s.ConfirmLink(second.ID, user, now); err != nil {
+		t.Fatal(err)
+	}
+	stranger := Party{ID: NewID(), Role: RoleDesigner}
+	if _, err := s.CloseLink(second.ID, now.Server, stranger); !errors.Is(err, ErrRefused) || linkNow(t, s, second.ID).Closed {
+		t.Errorf("close by another session: %v", err)
+	}
+	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: second.ID, From: Party{ID: now.Designer.ID, Role: RoleUser}})
+	if linkNow(t, s, second.ID).Closed {
+		t.Error("closed by a session that claims to be the user")
+	}
+}
+
+// A pause after the damage was confirmed holds like any other.
+func TestPauseAfterDamageHolds(t *testing.T) {
+	s := newStore(t)
+	l := mustLink(t, s)
+	damagedPause(t, s, l)
+	if _, err := s.ConfirmLink(l.ID, user, testEnds()); err != nil {
+		t.Fatal(err)
+	}
+	pausedBy(user)(t, s, l)
+	for _, by := range []Party{designer, implementer} {
+		if _, err := s.CloseLink(l.ID, testServerID, by); !errors.Is(err, ErrRefused) {
+			t.Errorf("close by the %s: %v", by.Role, err)
+		}
+		if got, made, err := s.CreateLink(by, testEnds()); err != nil || made || got.ID != l.ID || got.State(testServerID) != LinkPaused {
+			t.Errorf("create by the %s: %+v, made %v, %v", by.Role, got, made, err)
+		}
+	}
+}
+
+// Damage to the first record of a paused link does not end the pause.
+func TestPauseOutlivesTheFirstRecord(t *testing.T) {
+	lost := func(t *testing.T, change func(*testing.T, *Store, Link)) *Store {
+		s := newStore(t)
+		l := mustLink(t, s)
+		change(t, s, l)
+		if err := os.Truncate(s.path("log", mustState(t, s).Records[0].logName()), 20); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ok := func(t *testing.T, s *Store, by Party, ends LinkEnds) Link {
+		t.Helper()
+		l, made, err := s.CreateLink(by, ends)
+		if err != nil || !made {
+			t.Fatalf("create by the %s: made %v, %v", by.Role, made, err)
+		}
+		return l
+	}
+	refused := func(t *testing.T, s *Store, by Party, ends LinkEnds) {
+		t.Helper()
+		if _, _, err := s.CreateLink(by, ends); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "can link these sessions again") {
+			t.Errorf("create by the %s: %v", by.Role, err)
+		} else if own := strings.Contains(err.Error(), "the session that paused it"); own != strings.Contains(err.Error(), "paused by the designer:") {
+			t.Errorf("wrong way out: %v", err)
+		}
+	}
+	e := testEnds()
+
+	s := lost(t, pausedBy(user))
+	refused(t, s, designer, e)
+	refused(t, s, implementer, e)
+	other := e
+	other.Implementer = Party{ID: NewID(), Name: "other", Role: RoleImplementer}
+	ok(t, s, designer, other) // a link that has nothing to do with it
+	refused(t, s, designer, e)
+	l := ok(t, s, user, e)
+	if _, err := s.CloseLink(l.ID, testServerID, designer); err != nil {
+		t.Fatal(err)
+	}
+	l = ok(t, s, designer, e) // the user decided
+
+	// That still holds after a restart, for a link that was confirmed and for one
+	// that was not.
+	again := e
+	again.Server, again.Designer.ID, again.Implementer.ID = "200-1700000001", NewID(), NewID()
+	if _, err := s.CloseLink(l.ID, testServerID, user); err != nil {
+		t.Fatal(err)
+	}
+	l = ok(t, s, again.Designer, again)
+	again.Server, again.Designer.ID, again.Implementer.ID = "300-1700000002", NewID(), NewID()
+	if _, err := s.ConfirmLink(l.ID, user, again); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CloseLink(l.ID, again.Server, again.Implementer); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, s, again.Implementer, again)
+
+	// The user may also decide only after the restart, for sessions with new IDs.
+	s = lost(t, pausedBy(user))
+	refused(t, s, again.Designer, again)
+	l = ok(t, s, user, again)
+	if _, err := s.CloseLink(l.ID, again.Server, user); err != nil {
+		t.Fatal(err)
+	}
+	next := again
+	next.Server, next.Designer.ID, next.Implementer.ID = "400-1700000003", NewID(), NewID()
+	ok(t, s, next.Designer, next)
+
+	// But the user can pause the first link again after that.
+	s = lost(t, func(t *testing.T, s *Store, l Link) {
+		pausedBy(user)(t, s, l)
+		if _, err := s.ResumeLink(l.ID, user); err != nil {
+			t.Fatal(err)
+		}
+		beside := ok(t, s, user, again)
+		if _, err := s.CloseLink(beside.ID, again.Server, user); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ConfirmLink(l.ID, user, again); err != nil {
+			t.Fatal(err)
+		}
+		pausedBy(user)(t, s, l)
+	})
+	refused(t, s, again.Designer, again)
+
+	// A link from before the pause decides nothing.
+	s = newStore(t)
+	if _, err := s.CloseLink(mustLink(t, s).ID, testServerID, user); err != nil {
+		t.Fatal(err)
+	}
+	l = mustLink(t, s)
+	pausedBy(user)(t, s, l)
+	if err := os.Truncate(s.path("log", mustState(t, s).Records[2].logName()), 20); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, s, implementer, e)
+
+	s = lost(t, pausedBy(designer))
+	refused(t, s, implementer, e)
+	ok(t, s, designer, e) // its own pause
+
+	for name, change := range map[string]func(*testing.T, *Store, Link){
+		"never paused": func(*testing.T, *Store, Link) {},
+		"resumed": func(t *testing.T, s *Store, l Link) {
+			pausedBy(designer, user)(t, s, l)
+			if _, err := s.ResumeLink(l.ID, user); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"closed": func(t *testing.T, s *Store, l Link) {
+			pausedBy(user)(t, s, l)
+			if _, err := s.CloseLink(l.ID, testServerID, user); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { ok(t, lost(t, change), implementer, e) })
+	}
+
+	// The pause stays with the sessions that the link was confirmed for.
+	now := e
+	now.Server = "200-1700000001"
+	now.Designer = Party{ID: NewID(), Name: "x", Role: RoleDesigner}
+	now.Implementer = Party{ID: NewID(), Name: "y", Role: RoleImplementer}
+	s = lost(t, func(t *testing.T, s *Store, l Link) {
+		pausedBy(user)(t, s, l)
+		if _, err := s.ConfirmLink(l.ID, user, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	refused(t, s, now.Designer, now)
+	ok(t, s, designer, e)
+}
+
+// The confirmation is damaged, but the pause after it names the ends too.
+func TestPauseOutlivesTheConfirmation(t *testing.T) {
+	now := testEnds()
+	now.Server, now.Designer.ID, now.Implementer.ID = "200-1700000001", NewID(), NewID()
+	for _, by := range []Party{user, now.Designer} {
+		s := newStore(t)
+		l := mustLink(t, s)
+		if _, err := s.ConfirmLink(l.ID, user, now); err != nil {
+			t.Fatal(err)
+		}
+		pausedBy(by)(t, s, l)
+		corrupt(t, s, mustState(t, s).Records[1].ID)
+
+		renamed := now
+		renamed.Implementer.Name = "renamed"
+		if got, made, err := s.CreateLink(renamed.Implementer, renamed); err != nil || made || got.ID != l.ID || got.State(now.Server) != LinkSuspended {
+			t.Errorf("paused by the %s: create returned %+v, made %v, %v", by.Role, got, made, err)
+		}
+		if got, err := s.ConfirmLink(l.ID, user, now); err != nil || got.State(now.Server) != LinkPaused {
+			t.Errorf("paused by the %s: confirmed %+v, %v", by.Role, got, err)
+		}
+		if got, err := s.ResumeLink(l.ID, by); err != nil || got.State(now.Server) != LinkActive {
+			t.Errorf("resumed by the %s: %+v, %v", by.Role, got, err)
+		}
+	}
+}
+
+// A session closed the link rightly; its ID was in the damaged confirmation.
+func TestClosedLinkIsNoLostPause(t *testing.T) {
+	s := newStore(t)
+	l := mustLink(t, s)
+	pausedBy(designer)(t, s, l)
+	now := testEnds()
+	now.Server, now.Designer.ID, now.Implementer.ID = "200-1700000001", NewID(), NewID()
+	if _, err := s.ConfirmLink(l.ID, user, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CloseLink(l.ID, now.Server, now.Designer); err != nil {
+		t.Fatal(err)
+	}
+	records := mustState(t, s).Records
+	for _, i := range []int{0, 2} {
+		if err := os.Truncate(s.path("log", records[i].logName()), 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, made, err := s.CreateLink(now.Implementer, now); err != nil || !made {
+		t.Errorf("made %v, %v", made, err)
+	}
+}
+
+// A pause never names the ends from before a confirmation that came in between.
+func TestPauseAgainstConfirm(t *testing.T) {
+	s := newStore(t)
+	l := mustLink(t, s)
+	done := make(chan error, 1)
+	go func() {
+		for i := range 40 {
+			ends := testEnds()
+			ends.Server, ends.Designer.ID, ends.Implementer.ID = fmt.Sprintf("%d-1", 200+i), NewID(), NewID()
+			if _, err := s.ConfirmLink(l.ID, user, ends); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for running := true; running; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			running = false
+		default:
+		}
+		pausedBy(user)(t, s, l)
+		if _, err := s.ResumeLink(l.ID, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var now LinkEnds
+	for _, r := range mustState(t, s).Records {
+		if r.Kind == KindLinkResume {
+			continue
+		}
+		ends, err := decodeEnds(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Kind == KindLinkPause && ends != now {
+			t.Errorf("pause %d names %+v, the link joins %+v", r.Seq, ends, now)
+		}
+		now = ends
 	}
 }
