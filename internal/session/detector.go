@@ -64,6 +64,12 @@ func NewDetector(client *tmux.Client) *Detector {
 // running in plain terminals. With an error the list may lack sessions, see also
 // ErrNoProcesses.
 func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
+	sessions, _, err := d.detect(ctx)
+	return sessions, err
+}
+
+// detect is Detect that also tells whether a tmux server answered.
+func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ error) {
 	// One process table per refresh, shared by every step below.
 	psCtx, cancel := ctx, context.CancelFunc(func() {})
 	if end, ok := ctx.Deadline(); ok { // leave some time for tmux
@@ -72,7 +78,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	procTable, psErr := monitor.ReadProcessTable(psCtx)
 	cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	d.mu.Lock()
 	last, terminal := d.last, d.terminal
@@ -82,11 +88,19 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
-	raws, listErr := d.client.RawSessions(ctx)
+	list := func() ([]tmux.RawSession, error) {
+		raws, err := d.client.AnsweredRawSessions(ctx)
+		answered = err == nil
+		if errors.Is(err, tmux.ErrNoServer) {
+			return nil, nil
+		}
+		return raws, err
+	}
+	raws, listErr := list()
 	if listErr == nil && len(raws) == 0 && len(last) > 0 {
 		// A busy tmux says the same as none. Ask again before all sessions are gone.
 		time.Sleep(100 * time.Millisecond)
-		raws, listErr = d.client.RawSessions(ctx)
+		raws, listErr = list()
 	}
 	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
@@ -180,15 +194,15 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 
 	// Calls that were cut short above left something out.
 	if err := cmp.Or(ctx.Err(), listErr); err != nil {
-		return sessions, err
+		return sessions, answered, err
 	}
 	if psErr != nil {
-		return sessions, fmt.Errorf("%w: %w", ErrNoProcesses, psErr)
+		return sessions, answered, fmt.Errorf("%w: %w", ErrNoProcesses, psErr)
 	}
 	d.mu.Lock()
 	d.last, d.terminal = found, terminal
 	d.mu.Unlock()
-	return sessions, nil
+	return sessions, answered, nil
 }
 
 // terminalSessions finds Claude processes running outside the tmux sessions

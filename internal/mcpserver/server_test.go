@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -254,8 +255,9 @@ func TestFirstAnswer(t *testing.T) {
 			if failed || names(got) != tt.want {
 				t.Errorf("got %s, want %q", text, tt.want)
 			}
-			if tt.screen == "" && len(got.Notes) == 0 {
-				t.Error("no note about the unknown status")
+			// An empty tmux answered, so nothing is missing.
+			if !got.Complete || (tt.screen == "") != (len(got.Notes) > 0) {
+				t.Errorf("complete and notes: %s", text)
 			}
 		})
 	}
@@ -302,10 +304,29 @@ func TestNoAnswer(t *testing.T) {
 
 	t.Run("no server", func(t *testing.T) {
 		f := newFake(t)
-		f.program("tmux", `echo "no server running on /tmp/x" >&2; exit 1`)
-		var got listOutput
-		if text, failed := call(t, f.connect(), "list_sessions", nil, &got); failed || names(got) != "terminal/ttys900=terminal" || !got.Complete {
-			t.Errorf("got %s", text)
+		f.write("ps", "PID PPID TTY %CPU %MEM ARGS\n")
+		none := `{ echo "no server running on /tmp/x" >&2; exit 1; }`
+		f.program("tmux", none)
+		c := f.connect()
+		const note = "No tmux server was found"
+		var list listOutput
+		if text, failed := call(t, c, "list_sessions", nil, &list); failed || list.Sessions == nil || len(list.Sessions) > 0 || list.Complete || !strings.Contains(text, note) {
+			t.Errorf("list_sessions: %s", text)
+		}
+		var counts countOutput
+		if text, failed := call(t, c, "session_counts", nil, &counts); failed || counts.Total != 0 || counts.Complete || !strings.Contains(text, note) {
+			t.Errorf("session_counts: %s", text)
+		}
+		if text, failed := call(t, c, "get_session", map[string]any{"name": "cd-api"}, nil); !failed || !strings.Contains(text, note) {
+			t.Errorf("get_session: %s", text)
+		}
+
+		// The second look finds the server that was too busy for the first.
+		f.program("tmux", `[ -f "$D/asked" ] || { : >"$D/asked"; `+strings.Trim(none, "{}")+" }\n"+fakeTmux)
+		f.write("list", listing(row{name: "cd-api", quiet: time.Hour, path: "/w/api"}))
+		list = listOutput{}
+		if text, failed := call(t, c, "list_sessions", nil, &list); failed || names(list) != "cd-api=idle" || !list.Complete || len(list.Notes) > 0 {
+			t.Errorf("after a busy moment: %s", text)
 		}
 	})
 
@@ -314,7 +335,7 @@ func TestNoAnswer(t *testing.T) {
 		c := f.connect()
 		t.Setenv("PATH", "/nowhere/bin")
 		for tool, args := range all {
-			if text, failed := call(t, c, tool, args, nil); !failed || !strings.Contains(text, "tmux was not found in PATH (/nowhere/bin)") {
+			if text, failed := call(t, c, tool, args, nil); !failed || !strings.Contains(text, "tmux was not found in PATH: install tmux, or set PATH") || strings.Contains(text, "/nowhere") {
 				t.Errorf("%s: %s", tool, text)
 			}
 		}
@@ -420,5 +441,53 @@ func TestEndedAgent(t *testing.T) {
 	var got getOutput
 	if text, _ := call(t, c, "get_session", map[string]any{"name": "cd-rev"}, &got); got.Session.CLI != "unknown" || !strings.Contains(text, "may have ended") {
 		t.Errorf("get_session: %s", text)
+	}
+}
+
+// The log is found by directory, so a session whose CLI is not known may have written it.
+func TestNeighbours(t *testing.T) {
+	f := newFake(t)
+	work := filepath.Join(f.dir, "work")
+	project := regexp.MustCompile("[^a-zA-Z0-9]").ReplaceAllString(work, "-")
+	f.write(".claude/projects/"+project+"/a.jsonl", `{"type":"ai-title","aiTitle":"Fix the API"}`+"\n")
+	f.program("tmux", strings.Replace(fakeTmux, `*list-panes*)`, `*list-panes*'$1'*) echo "1 200" ;;`+"\n*list-panes*)", 1))
+	c := f.connect()
+	for _, tt := range []struct {
+		other, path string
+		want        bool
+	}{
+		{"claude", work, true},
+		{"sh", work, true},
+		{"codex", work, false},
+		{"sh", work + "2", false},
+	} {
+		f.write("ps", "PID PPID TTY %CPU %MEM ARGS\n100 1 ttys900 0.0 0.0 claude\n200 1 ttys901 0.0 0.0 "+tt.other+"\n")
+		f.write("list", listing(row{name: "cd-api", quiet: time.Hour, path: work}, row{name: "cd-two", quiet: time.Hour, path: tt.path}))
+		var got getOutput
+		text, failed := call(t, c, "get_session", map[string]any{"name": "cd-api"}, &got)
+		if failed || got.Conversation == nil || strings.Contains(text, "may belong to one of them") != tt.want {
+			t.Errorf("%s in %s: %s", tt.other, tt.path, text)
+		}
+	}
+}
+
+func TestLineReader(t *testing.T) {
+	long := `"` + strings.Repeat("x", 100_000) + `"`
+	for _, tt := range []struct {
+		in, want string
+		errors   int
+	}{
+		{"{}\n[1]\r\n\n \n" + long + "\n2", "{}\n[1]\n" + long + "\n2\n", 0},
+		{"{\n{} {}\nwords\n{}\n{\"a\":", "{}\n", 4},
+	} {
+		var out strings.Builder
+		got, err := io.ReadAll(newLineReader(io.NopCloser(strings.NewReader(tt.in)), &out))
+		if err != nil || string(got) != tt.want || out.String() != strings.Repeat(parseError, tt.errors) {
+			t.Errorf("%.40q: got %.80q, %v, errors %q", tt.in, got, err, out.String())
+		}
+	}
+	tooLong := strings.NewReader(strings.Repeat("x", mcp.DefaultMaxLineLength+1))
+	if _, err := io.ReadAll(newLineReader(io.NopCloser(tooLong), io.Discard)); err == nil {
+		t.Error("a line without an end is read forever")
 	}
 }
