@@ -39,9 +39,10 @@ with `--head` on your own.
 If you cannot do the task at all, decline it instead:
 `claude-dashboard handoff task reject 4yhum2p2lm7niw6a`, with the reason on stdin.
 
-If `task show` says that the task is `interrupted`, it was started before, perhaps by
-another session. Read what was reported and look at the files that are there. Then run
-`accept` as above, before anything else.
+A task can come to you after another session has worked on it. `task show` then says that it
+is `interrupted`, or `Its new implementer has not started yet` when the designer has asked
+for changes. Read what was reported and look at the files that are there. Then run `accept`
+as above; before that everything else is refused.
 
 ## 3. Ask when something is not clear
 

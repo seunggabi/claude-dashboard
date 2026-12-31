@@ -125,7 +125,8 @@ claude-dashboard handoff link create cd-design cd-impl2
 claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
 ```
 
-The last ID is that of the new link. Then do step 4 in the new session. Claude accepts the
+The last ID is that of the new link. If the result was already submitted, leave out the
+second command: the new session is then only needed when Codex asks for changes. Then do step 4 in the new session. Claude accepts the
 task again before it goes on.
 
 ```text

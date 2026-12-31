@@ -84,16 +84,19 @@ claude-dashboard handoff inbox show vibk3ilujnhzvbuj
 
 Look at the KIND of each record.
 
+- `task.accept` and `task.progress`: the work has started or goes on. Nothing to answer.
 - `task.question`: answer it with the ID of the record, as below. If the answer changes
   what the user approved, ask the user first.
 - `task.block`: the implementer cannot go on. Clear it with the user, then say what was
   done with `claude-dashboard handoff task resolve <task>`.
 - `task.reject`: the task is over. Its reason is in the record.
 - `task.submit`: go on with step 5.
+- `task.cancel` and `task.interrupt`: the work has stopped. Tell the user.
+- `assign`: the user gave you this task. Read it with `task show`.
 
 An answer marks its question as read. Mark every other record as read yourself, with
-`inbox ack` and its ID, also those that need no answer, such as `task.accept` and
-`task.progress`. Otherwise the next wait returns them again at once.
+`inbox ack` and its ID, also those that need no answer. Otherwise the next wait returns
+them again at once.
 
 ```sh
 claude-dashboard handoff task answer vibk3ilujnhzvbuj <<'EOF'
