@@ -145,7 +145,10 @@ func (l Link) closeRefused() error {
 // errNoChange stops an Append that would change nothing.
 var errNoChange = errors.New("no change")
 
-// apply makes the change of one record, or says why it is not allowed. Append
+// errEndsChanged stops a pause that names ends from before a confirmation.
+var errEndsChanged = errors.New("the ends of the link have changed")
+
+// apply makes the change of one record, or says why it is not allowed. changeLink
 // and the fold share it, so a record that the rules refuse has no effect even
 // if it is in the log.
 func (l *Link) apply(d Draft) error {
@@ -200,6 +203,18 @@ func (l *Link) apply(d Draft) error {
 	return nil
 }
 
+// replay is apply for a record that is in the log. After damage a pause tells
+// which ends the link had: that may be all that is left of a confirmation or of
+// the start.
+func (l *Link) replay(d Draft) error {
+	if d.Kind == KindLinkPause && l.doubtful {
+		if ends, err := decodeEnds(d.Data); err == nil {
+			l.LinkEnds = ends
+		}
+	}
+	return l.apply(d)
+}
+
 func decodeEnds(data json.RawMessage) (LinkEnds, error) {
 	var ends LinkEnds
 	if json.Unmarshal(data, &ends) != nil {
@@ -240,7 +255,7 @@ func (s *State) Links() []Link {
 			}
 		case KindLinkConfirm, KindLinkPause, KindLinkResume, KindLinkClose:
 			if i, ok := at[r.Link]; ok {
-				_ = out[i].apply(r.Draft) // a refused record changes nothing
+				_ = out[i].replay(r.Draft) // a refused record changes nothing
 			}
 		}
 	}
@@ -332,35 +347,42 @@ func (s *State) CheckNewLink(by Party, ends LinkEnds) error {
 	if _, ok := s.joined(ends, ""); ok || by.Role == RoleUser {
 		return nil
 	}
-	same := func(a, b Party) bool { return a.ID != "" && a.ID == b.ID || a.Name == b.Name }
-	sameTwo := func(l Link) bool {
-		return same(l.Designer, ends.Designer) && same(l.Implementer, ends.Implementer) ||
-			same(l.Designer, ends.Implementer) && same(l.Implementer, ends.Designer)
-	}
 	for _, l := range s.Links() {
 		self, _, _ := l.Sides(by.ID) // no role if it is not one of the ends
 		if l.Closed || l.State(ends.Server) != LinkSuspended && !l.heldAgainst(self.Role) {
 			continue
 		}
-		if sameTwo(l) {
+		if l.sameTwo(ends) {
 			return fmt.Errorf("%w: link %s between %s and %s waits for the user or the other session: %s", ErrRefused, l.ID,
 				l.Designer.Name, l.Implementer.Name, l.Reason(ends.Server))
 		}
 	}
-	for _, l := range s.lostPauses(ends) {
-		if self, _, _ := l.Sides(by.ID); l.heldAgainst(self.Role) && sameTwo(l) {
-			return fmt.Errorf("%w: link %s between %s and %s cannot be used, since its first record is damaged, but %s: only the user can link these sessions again, with \"claude-dashboard handoff link create\" in a terminal outside tmux",
-				ErrRefused, l.ID, l.Designer.Name, l.Implementer.Name, l.Reason(l.Server))
+	for _, l := range s.lostPauses() {
+		if self, _, _ := l.Sides(by.ID); l.heldAgainst(self.Role) && l.sameTwo(ends) {
+			who := "only the user"
+			if len(l.PausedBy) == 1 && l.PausedBy[0] != RoleUser {
+				who = "only the session that paused it or the user"
+			}
+			return fmt.Errorf("%w: link %s between %s and %s cannot be used, since its first record is damaged, but %s: %s can link these sessions again; the user does it with \"claude-dashboard handoff link create\" in a terminal outside tmux",
+				ErrRefused, l.ID, l.Designer.Name, l.Implementer.Name, l.Reason(l.Server), who)
 		}
 	}
 	return nil
 }
 
+// sameTwo reports whether each end has the ID or the name of an end of the other
+// link, in either role.
+func (e LinkEnds) sameTwo(other LinkEnds) bool {
+	same := func(a, b Party) bool { return a.ID != "" && a.ID == b.ID || a.Name == b.Name }
+	return same(e.Designer, other.Designer) && same(e.Implementer, other.Implementer) ||
+		same(e.Designer, other.Implementer) && same(e.Implementer, other.Designer)
+}
+
 // lostPauses returns the links that were paused when their first record was
-// damaged, as far as the other records tell. One is left out when the two
-// sessions in ends were linked after its last change: it was closed then, or the
-// user decided.
-func (s *State) lostPauses(ends LinkEnds) []Link {
+// damaged, as far as the other records tell. One is left out when the same two
+// were linked after its last change: CheckNewLink let only the user do that, or
+// the session whose pause it was.
+func (s *State) lostPauses() []Link {
 	var out []Link
 	for _, d := range s.Damaged {
 		if d.ID == "" || d.ID != d.Link {
@@ -368,18 +390,13 @@ func (s *State) lostPauses(ends LinkEnds) []Link {
 		}
 		l, settled := Link{ID: d.ID, doubtful: true}, false
 		for _, r := range s.Records {
-			e, err := decodeEnds(r.Data)
 			switch r.Kind {
 			case KindLink:
-				settled = settled || err == nil && e.Designer.ID == ends.Designer.ID && e.Implementer.ID == ends.Implementer.ID
+				if other, err := startLink(r); err == nil && l.sameTwo(other.LinkEnds) {
+					settled = true
+				}
 			case KindLinkConfirm, KindLinkPause, KindLinkResume, KindLinkClose:
-				if r.Link != l.ID {
-					continue
-				}
-				if r.Kind == KindLinkPause && err == nil {
-					l.LinkEnds = e
-				}
-				if l.apply(r.Draft) == nil {
+				if r.Link == l.ID && l.replay(r.Draft) == nil {
 					settled = false
 				}
 			}
@@ -425,21 +442,31 @@ func (s *Store) ConfirmLink(id string, by Party, ends LinkEnds) (Link, error) {
 
 // PauseLink stops new deliveries until whoever paused the link resumes it. The
 // record names both ends, so that the pause still holds against them when the
-// first record of the link is damaged.
+// first record of the link or a confirmation is damaged.
 func (s *Store) PauseLink(id string, by Party) (Link, error) {
-	st, err := s.State()
-	if err != nil {
-		return Link{}, err
+	for {
+		st, err := s.State()
+		if err != nil {
+			return Link{}, err
+		}
+		read, err := st.Link(id)
+		if err != nil {
+			return Link{}, err
+		}
+		data, err := encode(read.LinkEnds)
+		if err != nil {
+			return Link{}, err
+		}
+		l, err := s.changeLink(Draft{Kind: KindLinkPause, Link: id, From: by, Data: data}, func(_ *State, l Link) error {
+			if l.LinkEnds != read.LinkEnds {
+				return errEndsChanged
+			}
+			return nil
+		})
+		if !errors.Is(err, errEndsChanged) {
+			return l, err
+		}
 	}
-	l, err := st.Link(id)
-	if err != nil {
-		return Link{}, err
-	}
-	data, err := encode(l.LinkEnds)
-	if err != nil {
-		return Link{}, err
-	}
-	return s.changeLink(Draft{Kind: KindLinkPause, Link: id, From: by, Data: data}, nil)
 }
 
 // ResumeLink takes back the sender's own pause; the user takes back all. It adds

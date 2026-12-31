@@ -541,6 +541,26 @@ func TestDamageDoesNotEndAPause(t *testing.T) {
 	}
 }
 
+func TestDamagedConfirmationKeepsAPause(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.tmux("kill-server")
+	s.session("design", "codex", repo)
+	s.session("impl", "claude", repo)
+	must[linkReply](t, "link", "confirm", l.ID)
+	s.as("design", func() { must[linkReply](t, "link", "pause", l.ID) })
+	damageRecord(t, 2)
+	s.tmux("rename-session", "-t", "=impl", "moved")
+	s.as("moved", func() {
+		if got := must[linkReply](t, "link", "create", "design", "moved"); got.Created || got.Link.ID != l.ID || got.Link.State != handoff.LinkSuspended {
+			t.Errorf("a renamed session got %+v", got)
+		}
+	})
+	if got := must[linkReply](t, "link", "confirm", l.ID).Link; got.State != handoff.LinkPaused {
+		t.Errorf("confirmed = %+v", got)
+	}
+}
+
 func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 	s, repo := newProject(t)
 	old := must[linkReply](t, "link", "create", "design", "impl").Link

@@ -136,20 +136,24 @@ one write. The ID of a link or task is the ID of the record that started it.
 ### Links in the log
 
 Kinds `link`, `link.confirm`, `link.pause`, `link.resume` and `link.close`. They
-have no receiver, so they are in nobody's list of messages. The first and the
-second hold `server`, `designer` and `implementer` in `data`, and so does
-`link.pause`, for the case that the first record gets damaged. A change that is
+have no receiver, so they are in nobody's list of messages. The first and the second
+hold `server`, `designer` and `implementer` in `data`, and so does `link.pause`, for
+the case that the first record or a confirmation gets damaged. A change that is
 already made writes no record. A record that breaks the rules below has no effect.
 
 A damaged record that names a link and no task may have been a pause or the end of
 that link, but also a plain message: its kind cannot be read. The link is then
 suspended until the user confirms it, and an earlier pause that cannot be read is
-lost with that. When the first record is damaged, the link cannot be used and a
-new one has to be made. If the link was paused by someone other than the session
-that asks, as far as its other records tell, only the user can make it, by the
-same rule as for a held link below. Once the user has done so, or when the pause
-record is damaged too, that pause no longer counts. Links between other sessions
-are not affected.
+lost with that. A pause that can be read stays. If the damaged record was a
+confirmation and no pause came after it, the log does not tell the new instance IDs,
+so a session that was renamed since is not recognised. When the first record is
+damaged, the link cannot be used and a new one has to be made. If the link was
+paused by someone other than the session that asks, as far as its other records
+tell, that session cannot make it, by the same rule as for a held link below: the
+user can, and so can a session whose pause is the only one. Once one of them has
+done so, or when the pause record is damaged too, that pause no longer counts. Links
+between other sessions are not affected, unless both have the names of the two: they
+are taken for the same sessions.
 
 ### Who may change a link
 
