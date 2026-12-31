@@ -169,6 +169,7 @@ With [handoff](docs/handoff.md) turned on for a project (`claude-dashboard hando
 | `b`       | List, detail | Return to where you came from                                                          |
 | `↑` / `↓` | Detail       | Choose a task or link                                                                  |
 | `v`       | Detail       | Read the design of the task                                                            |
+| `w`       | Detail       | Review the last result: files, tests, evidence, later commits                          |
 | `a`       | Detail       | Read the questions and answers of the task, open ones first                            |
 
 ### Detail View

@@ -93,6 +93,8 @@ type Model struct {
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
+	reviewSeq      int     // of the last loadReview
+	reviewPrint    string  // of the log that it was for
 	viewed         string  // session of the detail view
 	item           string  // key of the item chosen there
 	origins        []place // where the jumps to a partner started
@@ -229,9 +231,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingHandoff = false
 		if msg.Err == nil {
 			m.keepSelection(func() { m.setHandoff(msg.Handoff) })
-			m.refreshDoc()
+			cmd := m.refreshDoc()
+			m.clampCursor()
+			return m, cmd
 		}
 		m.clampCursor()
+		return m, nil
+
+	case reviewMsg:
+		m.showReview(msg)
 		return m, nil
 
 	case KillMsg:
@@ -486,6 +494,12 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "a":
 		if item, ok := m.currentItem(); ok && item.HasQuestions() {
 			m.openDoc(item.QuestionsDoc())
+		}
+	case "w":
+		if item, ok := m.currentItem(); ok && item.HasResult() {
+			m.item = item.Key()
+			m.openDoc(item.ReviewLoading())
+			return m, m.loadReview(item)
 		}
 	}
 	return m, nil

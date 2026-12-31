@@ -61,6 +61,9 @@ type HandoffItem struct {
 	newer  bool                   // the design has a newer version
 
 	questions []handoff.Question
+
+	log    *handoff.State // that all this is from
+	result bool           // one was submitted
 }
 
 // TaskFilter selects sessions by the state of their tasks.
@@ -279,6 +282,8 @@ func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]
 			it := item
 			it.Task, it.State, it.Damaged = t.ID, t.State, t.Damaged
 			it.questions = st.Questions(t.ID)
+			it.log = st
+			it.result = slices.ContainsFunc(t.Events, func(e handoff.Event) bool { return e.Kind == handoff.KindTaskSubmit })
 			if id, err := st.TaskVersion(t.ID); err == nil {
 				if v, ok := versions[id]; ok {
 					it.design, it.newer, it.Title = v.DesignVersion, v.newer, oneLine(v.Title)

@@ -330,12 +330,24 @@ func (m *Model) openDoc(doc ui.Doc) {
 	m.doc = ui.NewDocView(doc, m.width, m.height)
 }
 
-// refreshDoc brings the questions on the screen up to date. A design never changes.
-func (m *Model) refreshDoc() {
+// refreshDoc brings the questions or the result on the screen up to date. A design
+// never changes.
+func (m *Model) refreshDoc() tea.Cmd {
 	item, ok := m.currentItem()
-	if m.view == ViewDoc && m.doc.Doc.Name == "questions" && ok && item.Key() == m.item && item.HasQuestions() && !m.doc.Doc.Shows(item) {
-		m.doc.SetDoc(item.QuestionsDoc())
+	if m.view != ViewDoc || !ok || item.Key() != m.item {
+		return nil
 	}
+	switch m.doc.Doc.Name {
+	case "questions":
+		if item.HasQuestions() && !m.doc.Doc.Shows(item) {
+			m.doc.SetDoc(item.QuestionsDoc())
+		}
+	case ui.ReviewDocName:
+		if item.HasResult() && item.ReviewPrint() != m.reviewPrint {
+			return m.loadReview(item)
+		}
+	}
+	return nil
 }
 
 func (m Model) listed(name string) bool {
@@ -436,6 +448,9 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		}
 		if item.HasQuestions() && view == ViewDetail {
 			keys = append(keys, ui.Key{Name: "a", Short: "questions", Desc: "Read the questions and answers of the task"})
+		}
+		if item.HasResult() && view == ViewDetail {
+			keys = append(keys, ui.Key{Name: "w", Short: "result", Desc: "Review the last result of the task"})
 		}
 	}
 	if m.canJumpBack() {

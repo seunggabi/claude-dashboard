@@ -1,0 +1,233 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+func (o *office) git(args ...string) string {
+	o.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", o.dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgSign=false"}, args...)...).CombinedOutput()
+	if err != nil {
+		o.t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (o *office) write(name, text string) {
+	o.t.Helper()
+	check(o.t, os.MkdirAll(filepath.Dir(filepath.Join(o.dir, name)), 0o700))
+	check(o.t, os.WriteFile(filepath.Join(o.dir, name), []byte(text), 0o600))
+}
+
+// repository is an office whose directory is in git.
+func repository(t *testing.T) *office {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	o := newOffice(t)
+	o.git("init", "-q", "-b", "main")
+	for _, name := range []string{"a.go", "hidden.go", "notes.txt"} {
+		o.write(name, "1\n")
+	}
+	o.git("add", ".")
+	o.git("commit", "-qm", "first")
+	var err error
+	o.store, err = handoff.Open(o.root, o.dir) // another project than without git
+	check(t, err)
+	check(t, o.store.Enable())
+	return o
+}
+
+const reviewDesign = "# 결제 화면\n## Goal\n목표\n## Out of scope\nNone\n## Files to change\n- `a.go`\n- `many/`\n## Done conditions\n- 금액이 보인다\n- 오류가 보인다\n## Verification commands\n```\ngo test\ngo vet\nmake lint\n```\n"
+
+// result submits a filled in form.
+func (o *office) result(t handoff.Task, summary, tests, evidence string) handoff.Result {
+	o.t.Helper()
+	st, err := o.store.State()
+	check(o.t, err)
+	version, err := st.TaskVersion(t.ID)
+	check(o.t, err)
+	text := fmt.Sprintf("## Task\n- task: %s\n- design version: %s\n## Summary\n%s\n## Tests\n%s\n## Evidence\n%s\n", t.ID, version, summary, tests, evidence)
+	form, err := st.ResultForm(t.ID)
+	check(o.t, err)
+	if head, _, ok := strings.Cut(form, "## Summary"); ok {
+		text = head + text[strings.Index(text, "## Summary"):]
+	}
+	r, _, err := o.store.SubmitResult(context.Background(), handoff.SubmitInput{Task: t.ID, Server: testServer, By: t.Assignee, Dir: o.dir, Text: text})
+	check(o.t, err)
+	return r
+}
+
+// open shows the review of the only task of the designer.
+func (o *office) open(width, height int) tea.Model {
+	return press(o.model(width, height), "d", "w")
+}
+
+// all is the whole text of the document, without the breaks of its lines.
+func all(m tea.Model) string {
+	big, _ := m.Update(tea.WindowSizeMsg{Width: 400, Height: 2000})
+	return screen(big)
+}
+
+func TestReviewShowsWhatNeedsALookBeforeAnApproval(t *testing.T) {
+	o := repository(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	task := o.task(o.link(designer, implementer), reviewDesign)
+	lacks(t, screen(press(o.model(100, 30), "d")), "w:result")
+	if m := o.open(100, 30); m.(Model).view != ViewDetail {
+		t.Error("a review without a result was opened")
+	}
+
+	long := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	o.write("a.go", "2\n")
+	o.write("notes.txt", "2\n")
+	o.git("update-index", "--assume-unchanged", "hidden.go")
+	o.write("hidden.go", "2\n")
+	first := o.result(task, "금액을 보여 준다.\x1b]52;c;ZXZpbA==\x07", "- `go test`: exit 1, "+long+", two fail\n- `go vet`: not run", "- c1: `go test` shows it\n- c2: None")
+
+	m := o.open(100, 34)
+	contains(t, screen(m), "Result: 결제 화면", "It waits for the designer",
+		"claude-dashboard handoff task approve "+first.ID, "claude-dashboard handoff task revise "+first.ID, "Look at this first",
+		"! 1 command failed, as reported", "! 2 commands were not run or not reported", "! 1 test run is older than the last change of a file",
+		"! 1 done condition has no evidence", "! 1 file is outside the paths of the design", "! 1 file is hidden")
+	contains(t, all(m), "! go test: exit 1", "OLDER THAN THE LAST CHANGE OF A FILE (two fail)", "! go vet: not run", "! make lint: not reported",
+		"c1  금액이 보인다", "evidence: `go test` shows it", "! c2  오류가 보인다: NO EVIDENCE",
+		"Files changed since the start: 2", "! modified  notes.txt, OUTSIDE THE DESIGN", "  modified  a.go", "Still on that commit")
+	lacks(t, all(m), "NOTHING HAS CHANGED", "later", "not compared:")
+	safe(t, m)
+
+	// A narrow terminal shows the same, on more lines.
+	for _, width := range []int{20, 40} {
+		narrow := o.open(width, 200)
+		contains(t, strings.Join(strings.Fields(screen(narrow)), ""), "!1fileishidden", "OUTSIDETHEDESIGN", first.ID)
+	}
+
+	// Something new in the log is read again, without a key and once.
+	_, err := o.store.RequestChanges(first.ID, testServer, designer, "- `a.go`: 통화가 없다\n")
+	check(t, err)
+	m, again := m.Update(o.loader.load(context.Background(), o.sessions))
+	if again == nil {
+		t.Fatal("the review was not read again")
+	}
+	if _, more := m.Update(o.loader.load(context.Background(), o.sessions)); more != nil {
+		t.Error("it is read with every look")
+	}
+	m, _ = m.Update(again())
+	contains(t, all(m), "does not wait for a review", "The task: changes")
+
+	// The same files again, and then commits that the result does not have.
+	second := o.result(task, "설명만 덧붙인다.", "- `go test`: exit 0, "+time.Now().UTC().Format(time.RFC3339)+"\n- `go vet`: not run\n- `make lint`: not run", "- c1: shown\n- c2: shown")
+	o.git("commit", "-qam", "later \x1b[2J one")
+	m = o.open(100, 34)
+	contains(t, all(m), "NOTHING HAS CHANGED since the result before", "Compared with the result before, "+first.ID, "go test: exit 1", "What the designer asked for then", "통화가 없다",
+		"1 later commit is not in the result", "! Now on commit "+o.git("rev-parse", "--short=12", "HEAD"), "! later: ")
+	lacks(t, all(m), "command failed", "although the design names it")
+	safe(t, m)
+	for i := range laterCommits {
+		o.git("commit", "-q", "--allow-empty", "-m", fmt.Sprint("more ", i))
+	}
+	contains(t, all(o.open(100, 34)), "There are more than 20 later commits", "later: ", "! and more")
+
+	// Another version of the design was approved meanwhile.
+	st, err := o.store.State()
+	check(t, err)
+	old, err := st.TaskVersion(task.ID)
+	check(t, err)
+	v, err := o.store.SaveDesign(handoff.DesignInput{Previous: old, From: designer, Dir: o.dir, Body: reviewDesign + "\n더\n"})
+	check(t, err)
+	_, err = o.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false)
+	check(t, err)
+	contains(t, all(o.open(100, 34)), "so this result cannot be approved", second.ID)
+}
+
+func TestReviewOfAnApprovedResult(t *testing.T) {
+	o := repository(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	task := o.task(o.link(designer, implementer), reviewDesign)
+	o.write("a.go", "2\n")
+	now := time.Now().Add(time.Second).UTC().Format(time.RFC3339)
+	r := o.result(task, "done", "- `go test`: exit 0, "+now+"\n- `go vet`: exit 0, "+now+"\n- `make lint`: exit 0, "+now, "- c1: shown\n- c2: shown")
+	contains(t, screen(o.open(100, 34)), "Nothing stands out. What the implementer reports was not checked.")
+	_, _, err := o.store.ApproveResult(context.Background(), handoff.ApproveInput{Result: r.ID, By: designer})
+	check(t, err)
+	text := all(o.open(100, 34))
+	contains(t, text, "The designer approved result "+r.ID)
+	lacks(t, text, "task approve", "task revise")
+}
+
+func TestReviewOutsideGitAndOfAResultThatCannotBeRead(t *testing.T) {
+	o := newOffice(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	task := o.task(o.link(designer, implementer), reviewDesign)
+	o.result(task, "done", "None", "- c1: shown\n- c2: shown")
+	m := o.open(100, 34)
+	contains(t, screen(m), "! The changed files are not known: the work was started or submitted outside git")
+	lacks(t, all(m), "The checkout since the result")
+
+	o = newOffice(t)
+	designer, implementer = o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	o.submit(o.task(o.link(designer, implementer), reviewDesign)) // without data
+	m = o.open(100, 34)
+	contains(t, screen(m), "cannot be read")
+	lacks(t, screen(m), "secret text", "task approve")
+}
+
+func TestLongReviewScrollsAndIsNotReadInTheUpdate(t *testing.T) {
+	o := repository(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	task := o.task(o.link(designer, implementer), reviewDesign)
+	for i := range 300 {
+		o.write(fmt.Sprintf("many/파일-%03d.go", i), "x")
+	}
+	o.result(task, "many", "None", "- c1: None\n- c2: None")
+
+	var m tea.Model = press(o.model(60, 20), "d")
+	m, read := m.Update(key("w"))
+	contains(t, screen(m), "Reading the result...")
+	late := read()
+	m = press(m, "esc")
+	m, _ = m.Update(late)
+	if m.(Model).view != ViewDetail {
+		t.Error("a result that came late opened the view again")
+	}
+	m = press(m, "v")
+	m, _ = m.Update(late)
+	if got := m.(Model).doc.Doc.Name; got != "design" {
+		t.Errorf("a result that came late replaced the design with the %s", got)
+	}
+	m = press(m, "esc", "w")
+	lacks(t, screen(m), "파일-000.go")
+	if !strings.Contains(all(m), "파일-000.go") || !strings.Contains(all(m), "파일-299.go") {
+		t.Error("files are missing")
+	}
+	contains(t, screen(press(m, "end")), "The checkout since the result")
+}
+
+func TestCheckoutThatCannotBeCompared(t *testing.T) {
+	o := repository(t)
+	dir, err := filepath.EvalSymlinks(o.dir)
+	check(t, err)
+	head := o.git("rev-parse", "HEAD")
+	check(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	for name, c := range map[string]struct{ dir, since string }{
+		"gone":           {filepath.Join(dir, "gone"), head},
+		"in another one": {filepath.Join(dir, "sub"), head},
+		"an option":      {dir, "--output=x"},
+		"a commit gone":  {dir, strings.Repeat("a", 40)},
+	} {
+		if got := readCheckout(context.Background(), c.dir, c.since); got.Err == nil {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := readCheckout(context.Background(), dir, ""); got.Err != nil || got.Commit != head || len(got.Later) != 1 {
+		t.Errorf("without a commit before: %+v", got)
+	}
+}
