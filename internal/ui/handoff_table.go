@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -13,32 +14,66 @@ import (
 type column struct {
 	title string
 	width int // with the gap to the next one
+	extra int // the columns with the highest number go first when the list is narrow; 0 stays
 	value func(session.Session, HandoffRow) string
 }
 
-// handoffColumns returns the columns of the list. The name and the partner are as
-// wide as they need to be, up to a limit.
-func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter) []column {
+// handoffColumns returns the columns that fit into the width. The name, the state
+// and what belongs to the collaboration stay. The name gets the room it needs
+// before the partner does.
+func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter, width int) []column {
 	name, partner := len("NAME"), len("PARTNER")
 	for _, s := range sessions {
 		name = max(name, lipgloss.Width(oneLine(s.Name)))
 		partner = max(partner, lipgloss.Width(h.Rows[s.Name].partner(filter)))
 	}
-	return []column{
-		{"NAME", min(name, 40) + 2, func(s session.Session, _ HandoffRow) string { return s.Name }},
-		{"PROJECT", 20, func(s session.Session, _ HandoffRow) string { return s.Project }},
-		{"CLI", 8, func(s session.Session, _ HandoffRow) string { return s.Agent }},
-		{"BRANCH", 20, func(s session.Session, _ HandoffRow) string { return s.Branch }},
-		{"STATUS", 12, func(s session.Session, _ HandoffRow) string { return s.StatusString() }},
-		{"ROLE", 8, func(_ session.Session, r HandoffRow) string { return r.Role }},
-		{"PARTNER", min(partner, 40) + 2, func(_ session.Session, r HandoffRow) string { return r.partner(filter) }},
-		{"TASK", 12, func(_ session.Session, r HandoffRow) string { return r.task(filter) }},
-		{"NEW", 5, func(_ session.Session, r HandoffRow) string { return r.unread() }},
-		{"UPTIME", 10, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
-		{"CPU", 8, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.CPU) }},
-		{"MEM", 8, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.Memory) }},
-		{"PATH", 40, func(s session.Session, _ HandoffRow) string { return s.Path }},
+	columns := []column{
+		{"NAME", min(name, 40) + 2, 0, func(s session.Session, _ HandoffRow) string { return s.Name }},
+		{"PROJECT", 20, 1, func(s session.Session, _ HandoffRow) string { return s.Project }},
+		{"CLI", 8, 2, func(s session.Session, _ HandoffRow) string { return s.Agent }},
+		{"BRANCH", 20, 3, func(s session.Session, _ HandoffRow) string { return s.Branch }},
+		{"STATUS", 12, 0, func(s session.Session, _ HandoffRow) string { return s.StatusString() }},
+		{"ROLE", 8, 0, func(_ session.Session, r HandoffRow) string { return r.Role }},
+		{"PARTNER", min(partner, 40) + 2, 0, func(_ session.Session, r HandoffRow) string { return r.partner(filter) }},
+		{"TASK", 12, 0, func(_ session.Session, r HandoffRow) string { return r.task(filter) }},
+		{"NEW", 5, 0, func(_ session.Session, r HandoffRow) string { return r.unread() }},
+		{"UPTIME", 10, 4, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
+		{"CPU", 8, 5, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.CPU) }},
+		{"MEM", 8, 6, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.Memory) }},
+		{"PATH", 12, 7, func(s session.Session, _ HandoffRow) string { return s.Path }},
 	}
+	// The marker and the number take 6, and the last column needs no gap.
+	room := width - 6 + 2
+	for _, c := range columns {
+		room -= c.width
+	}
+	for n := 7; n > 0 && room < 0; n-- {
+		columns = slices.DeleteFunc(columns, func(c column) bool {
+			if c.extra == n {
+				room += c.width
+			}
+			return c.extra == n
+		})
+	}
+	resize := func(title string, by, least int) {
+		for i := range columns {
+			if c := &columns[i]; c.title == title {
+				before := c.width
+				c.width = max(c.width+by, min(least, c.width))
+				room -= c.width - before
+			}
+		}
+	}
+	if room > 0 {
+		resize("PATH", room, 0)
+	}
+	if room < 0 {
+		resize("PARTNER", room, 10)
+	}
+	if room < 0 {
+		resize("NAME", room, 26)
+	}
+	return columns
 }
 
 // partner is the session that the row names; the detail view lists the others.
@@ -78,7 +113,7 @@ func (r HandoffRow) unread() string {
 // RenderHandoffDashboard is RenderDashboard for a list with linked sessions.
 // Every session takes exactly one line.
 func RenderHandoffDashboard(sessions []session.Session, h Handoff, filter TaskFilter, cursor, width, scrollOffset, visibleRows int) string {
-	columns := handoffColumns(sessions, h, filter)
+	columns := handoffColumns(sessions, h, filter, width)
 	line := func(idx string, value func(column) string) string {
 		var b strings.Builder
 		b.WriteString(" " + cell(idx, 4))

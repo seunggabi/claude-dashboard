@@ -726,3 +726,63 @@ func TestHelpShowsOnlyKeysThatWork(t *testing.T) {
 	// It is still there on a low screen.
 	contains(t, screen(press(resize(m, 80, 24), "?")), "Handoff: the selected session is a designer", "Press esc")
 }
+
+func TestNarrowListKeepsNameAndState(t *testing.T) {
+	const long = "cd-아주긴이름의구현세션-with-a-long-tail"
+	o := newOffice(t)
+	d, i := o.hire("cd-설계-🙂-project", handoff.RoleDesigner), o.hire(long, handoff.RoleImplementer)
+	for n := range 30 {
+		o.hire("cd-other-"+string(rune('a'+n%26)), handoff.RoleImplementer)
+	}
+	l := o.link(d, i)
+	o.ask(o.task(l, designText), "?")
+	o.message(l, i, d, "hello")
+
+	for _, width := range []int{60, 80, 100, 120, 160, 240} {
+		m := o.model(width, 24)
+		lines := strings.Split(ansi.Strip(m.View()), "\n")
+		if len(lines) != 24 {
+			t.Errorf("width %d: %d lines, want 24", width, len(lines))
+		}
+		for _, line := range lines {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("width %d: a line takes %d columns: %q", width, w, line)
+			}
+		}
+		designer := row(t, m, "cd-설계-🙂-project")
+		contains(t, designer, "○ idle", "design")
+		if width == 60 {
+			continue // the partner is beyond the edge
+		}
+		contains(t, designer, "cd-", "question", " 3") // the start, the question and the message
+		contains(t, screen(m), "f:tasks", "p:partner", "?:help", "q:quit", "▼ ")
+		// Every column starts at the same place, also after wide characters.
+		at := func(text, part string) int { return ansi.StringWidth(text[:strings.Index(text, part)]) }
+		header := strings.Split(screen(m), "\n")[1]
+		if at(designer, "○") != at(header, "STATUS") || at(designer, "design") != at(header, "ROLE") || at(designer, "question") != at(header, "TASK") {
+			t.Errorf("width %d: the columns are not in line:\n%s\n%s", width, header, designer)
+		}
+		if width == 80 {
+			contains(t, designer, "...")
+			lacks(t, designer, long)
+			lacks(t, header, "PROJECT", "PATH")
+		}
+		if width == 240 {
+			contains(t, designer, long)
+			contains(t, header, "PROJECT", "CLI", "BRANCH", "UPTIME", "CPU", "MEM", "PATH")
+		}
+	}
+
+	// The cursor is always on the screen, also after the screen gets lower.
+	m := o.model(80, 40)
+	for range 31 {
+		m = press(m, "j")
+	}
+	for _, height := range []int{40, 24, 12, 30} {
+		m = resize(m, 80, height)
+		if n := len(strings.Split(m.View(), "\n")); n != height {
+			t.Errorf("height %d: %d lines", height, n)
+		}
+		contains(t, screen(m), "▌ 32 ")
+	}
+}
