@@ -130,6 +130,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 			found[key] = now
 
 			s := Session{
+				ID:        raw.ID,
 				Name:      raw.Name,
 				Project:   extractProject(raw.Name, raw.Path),
 				Status:    status,

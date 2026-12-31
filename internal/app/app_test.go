@@ -35,7 +35,7 @@ func TestKillTargetSurvivesRefresh(t *testing.T) {
 	m, _ = m.Update(SessionsMsg{Sessions: managed("cd-new", "cd-a", "cd-b")})
 
 	got := m.(Model)
-	if len(got.killTargets) != 1 || got.killTargets[0] != "cd-a" {
+	if len(got.killTargets) != 1 || got.killTargets[0].Name != "cd-a" {
 		t.Fatalf("kill targets = %v, want [cd-a]", got.killTargets)
 	}
 	if s, _ := got.selected(); s.Name != "cd-new" {

@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,7 +128,7 @@ func TestTheSelectedSessionStaysTheOneToKill(t *testing.T) {
 	for n in 0 1 2; do printf 'S|$%s|1700000000|0|1|1700000000||/\n' $n; done ;;
 *list-panes*'$0'*) [ ! -e "$BIN/fail" ] || exit 1; echo '1 100' ;;
 *list-panes*) echo '1 999' ;;
-*kill-session*) echo "$*" >> "$BIN/killed" ;;
+*kill-session*) echo "$*" >> "$BIN/killed"; echo killed ;;
 esac
 `,
 	} {
@@ -158,9 +161,65 @@ esac
 	}
 	contains(t, screen(m), "Kill session 'work'?")
 	_, kill := m.Update(key("y"))
-	kill()
+	if msg := kill().(KillMsg); msg.Err != nil {
+		t.Error(msg.Err)
+	}
 	killed, _ := os.ReadFile(filepath.Join(bin, "killed"))
-	if text := string(killed); !strings.Contains(text, "work") || strings.Contains(text, "cd-") {
+	if text := string(killed); !strings.Contains(text, "kill-session -t '$0'") || strings.Count(text, "kill-session") != 1 {
 		t.Errorf("killed: %q", text)
+	}
+}
+
+// A session that ends while the question is open, and a new one with its name.
+func TestANewSessionWithTheNameIsNotKilled(t *testing.T) {
+	for _, press := range []tea.KeyMsg{key("K"), {Type: tea.KeyCtrlK}} {
+		t.Run(press.String(), func(t *testing.T) {
+			if _, err := exec.LookPath("tmux"); err != nil {
+				if os.Getenv("CI") != "" {
+					t.Fatal("tmux is required in CI")
+				}
+				t.Skip("tmux not installed")
+			}
+			// Short paths: a socket path has a small limit.
+			dir, err := os.MkdirTemp("/tmp", "cd-ks-")
+			check(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			for name, value := range map[string]string{"HOME": dir, "TMUX_TMPDIR": dir, "SHELL": "/bin/sh", "TMUX": "", "TMUX_PANE": ""} {
+				t.Setenv(name, value)
+			}
+			os.Unsetenv("TMUX")
+			os.Unsetenv("TMUX_PANE")
+			run := func(args ...string) string {
+				t.Helper()
+				out, err := exec.Command("tmux", append([]string{"-f", "/dev/null"}, args...)...).CombinedOutput()
+				if err != nil {
+					t.Fatalf("tmux %v: %v: %s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+			run("new-session", "-d", "-s", "cd-a", "sleep 600")
+			run("new-session", "-d", "-s", "other", "sleep 600")
+			client, err := tmux.NewClient()
+			check(t, err)
+			manager := session.NewManager(client)
+			sessions, err := manager.List(context.Background())
+			check(t, err)
+			sessions = slices.DeleteFunc(sessions, func(s session.Session) bool { return s.Name != "cd-a" })
+			for i := range sessions {
+				sessions[i].Status = session.StatusIdle
+			}
+			var m tea.Model = Model{manager: manager, cfg: config.DefaultConfig(), sessions: sessions, width: 80, height: 24}
+
+			m, _ = m.Update(press)
+			run("kill-session", "-t", "=cd-a")
+			run("new-session", "-d", "-s", "cd-a", "sleep 600")
+			m, kill := m.Update(key("y"))
+			m, _ = m.Update(kill())
+			contains(t, screen(m), "failed to kill session cd-a: that one has ended, any new one still runs")
+			if got := run("list-sessions", "-F", "#{session_name}"); got != "cd-a\nother" {
+				t.Errorf("sessions: %q", got)
+			}
+		})
 	}
 }

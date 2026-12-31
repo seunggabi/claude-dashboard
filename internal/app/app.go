@@ -70,7 +70,7 @@ type Model struct {
 	// Kill confirmation. killTargets holds the sessions named in confirmMsg;
 	// it is non-nil only while the prompt is shown.
 	confirmMsg  string
-	killTargets []string
+	killTargets []session.Session
 
 	// Sub-views
 	logView    ui.LogView
@@ -377,10 +377,10 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmKill(s)
 		}
 	case "ctrl+k":
-		var idle []string
+		var idle []session.Session
 		for _, s := range m.sessions {
 			if s.Managed && s.Status == session.StatusIdle {
-				idle = append(idle, s.Name)
+				idle = append(idle, s)
 			}
 		}
 		if len(idle) == 0 {
@@ -773,14 +773,14 @@ func (m *Model) clampCursor() {
 	}
 }
 
-// confirmKill opens the kill prompt for one session. The name is stored now,
-// so a list refresh before the answer cannot change which session is killed.
+// confirmKill opens the kill prompt for one session. The session is stored now,
+// so a list refresh before the answer cannot change which one is killed.
 func (m *Model) confirmKill(s session.Session) {
 	if !s.Managed {
 		m.err = errors.New("terminal sessions cannot be killed from dashboard")
 		return
 	}
-	m.killTargets = []string{s.Name}
+	m.killTargets = []session.Session{s}
 	m.confirmMsg = fmt.Sprintf("Kill session '%s'? (y/n)", s.Name)
 }
 
@@ -869,12 +869,12 @@ func (m Model) listNotice(used int) string {
 	return ""
 }
 
-func (m Model) killSessions(names []string) tea.Cmd {
+func (m Model) killSessions(targets []session.Session) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		var failed []string
-		for _, name := range names {
-			if err := m.manager.Kill(ctx, name); err != nil {
+		for _, s := range targets {
+			if err := m.manager.Kill(ctx, s); err != nil {
 				failed = append(failed, err.Error())
 			}
 		}

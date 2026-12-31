@@ -27,7 +27,8 @@ notify: false
 const soloGolden = "testdata/solo-v0.25.1.golden"
 
 // Without handoff, one claude and one codex session are created, attached to and
-// ended as in v0.25.1: the same output, tmux commands, agents and files.
+// ended as in v0.25.1: the same output, tmux commands, agents and files. Only the command
+// that kills is a new one.
 //
 // The golden file is what v0.25.1 itself did here. To record it again:
 //
@@ -206,6 +207,13 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 	shows("exit 0")
 	// How often the list is read depends on the clock.
 	used := commands()
+	for i, name := range []string{"cd-app", "cd-solo", "cd-third"} {
+		// v0.25.1 killed by name. Now the ID and the time are looked at in the same step.
+		kill := regexp.MustCompile(fmt.Sprintf(`^tmux \[-u\] \[if-shell\] \[-F\] \[-t\] \[\$%d\] \[#\{==:#\{session_id\} #\{session_created\},\$%d \d+\}\] \[display-message -p -t '\$%d' killed ; kill-session -t '\$%d'\]$`, i, i, i, i))
+		for j := range used {
+			used[j] = kill.ReplaceAllLiteralString(used[j], "tmux [kill-session] [-t] [="+name+":]")
+		}
+	}
 	slices.Sort(used)
 	fmt.Fprintf(&did, "== the dashboard: create one with n, attach to and kill all\n%s\n", strings.Join(slices.Compact(used), "\n"))
 

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newServer points tmux at a private server that is killed after the test and
@@ -62,6 +63,28 @@ func testClient(t *testing.T) *Client {
 	return c
 }
 
+// kill ends the session that has this name now.
+func kill(t *testing.T, c *Client, name string) {
+	t.Helper()
+	raw := find(t, c, name)
+	if err := c.KillSession(context.Background(), raw.ID, raw.Created); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func find(t *testing.T, c *Client, name string) RawSession {
+	t.Helper()
+	raws, err := c.RawSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(raws, func(raw RawSession) bool { return raw.Name == name })
+	if i < 0 {
+		t.Fatalf("no session %s in %+v", name, raws)
+	}
+	return raws[i]
+}
+
 // cd-k2 is a prefix of cd-k22: nothing aimed at the first may reach the second.
 func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	run := newServer(t)
@@ -90,9 +113,6 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	if got, err := c.HasClaudeProcess(ctx, target("cd-k22"), children); !got || err != nil {
 		t.Errorf("no claude process: %v, %v", got, err)
 	}
-	if err := c.KillSession(ctx, "cd-k2"); err == nil {
-		t.Error("killing a missing session succeeded")
-	}
 	if got := names(run); !slices.Equal(got, []string{"cd-k22"}) {
 		t.Fatalf("sessions = %q", got)
 	}
@@ -103,9 +123,7 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 		t.Errorf("pane PIDs of cd-k2 = %v", got)
 	}
 	// Killing one of two grouped sessions leaves the other.
-	if err := c.KillSession(ctx, "cd-k2"); err != nil {
-		t.Fatal(err)
-	}
+	kill(t, c, "cd-k2")
 	if got := names(run); !slices.Equal(got, []string{"cd-k22", "cd-view"}) {
 		t.Fatalf("sessions = %q", got)
 	}
@@ -206,4 +224,51 @@ func TestNoServerIsNotAnEmptyOne(t *testing.T) {
 	run("set-option", "-g", "exit-empty", "off")
 	run("kill-session", "-t", "=a")
 	check("empty server", nil)
+}
+
+// Neither a new session with the same name nor, after a restart of the server, one with
+// the same ID is taken for the session that was chosen.
+func TestKillReachesOnlyTheChosenSession(t *testing.T) {
+	run := newServer(t)
+	c, ctx := testClient(t), context.Background()
+	run("new-session", "-d", "-s", "keep", "sleep 600")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	old := find(t, c, "a")
+	refused := func(what string, id string, created time.Time, want error) {
+		t.Helper()
+		before := names(run)
+		if err := c.KillSession(ctx, id, created); err == nil || want != nil && !errors.Is(err, want) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if got := names(run); !slices.Equal(got, before) {
+			t.Errorf("%s: sessions = %q, before %q", what, got, before)
+		}
+	}
+	refused("another time", old.ID, old.Created.Add(-time.Second), ErrSessionEnded)
+	refused("no ID", "", old.Created, nil)
+	refused("no time", old.ID, time.Time{}, ErrSessionEnded)
+
+	run("rename-session", "-t", "=a", "b")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	if err := c.KillSession(ctx, old.ID, old.Created); err != nil {
+		t.Errorf("a session with a new name is still the same: %v", err)
+	}
+	if got := names(run); !slices.Equal(got, []string{"a", "keep"}) {
+		t.Fatalf("sessions = %q", got)
+	}
+	refused("a new session with the name", old.ID, old.Created, ErrSessionEnded)
+
+	run("kill-server")
+	if err := c.KillSession(ctx, old.ID, old.Created); !errors.Is(err, ErrNoServer) {
+		t.Errorf("without a server: %v", err)
+	}
+	for time.Now().Unix() <= old.Created.Unix() { // tmux knows the time in seconds
+		time.Sleep(20 * time.Millisecond)
+	}
+	run("new-session", "-d", "-s", "keep", "sleep 600")
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	if again := find(t, c, "a"); again.ID != old.ID {
+		t.Fatalf("test setup: ID %s after the restart, %s before", again.ID, old.ID)
+	}
+	refused("the same name and ID after a restart", old.ID, old.Created, ErrSessionEnded)
 }

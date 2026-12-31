@@ -20,6 +20,9 @@ const pipeDelay = time.Second
 // validSessionNameRe matches only safe tmux session name characters.
 var validSessionNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// sessionIDRe matches a session ID.
+var sessionIDRe = regexp.MustCompile(`^\$[0-9]+$`)
+
 // validateSessionName returns an error if name contains unsafe characters.
 func validateSessionName(name string) error {
 	if !validSessionNameRe.MatchString(name) {
@@ -155,19 +158,24 @@ func (c *Client) SetStatusInterval(ctx context.Context, seconds int) error {
 	return exec.CommandContext(ctx, c.tmuxPath, "set-option", "-g", "status-interval", strconv.Itoa(seconds)).Run()
 }
 
-// KillSession kills a tmux session by name.
-func (c *Client) KillSession(ctx context.Context, name string) error {
-	if err := validateSessionName(name); err != nil {
-		return err
+// ErrSessionEnded is returned by KillSession when the session is no longer there.
+var ErrSessionEnded = errors.New("that one has ended, any new one still runs")
+
+// KillSession kills the session with this ID that was created at that time. A name can
+// belong to a new session by now, and so can an ID after a restart of the server.
+func (c *Client) KillSession(ctx context.Context, id string, created time.Time) error {
+	if !sessionIDRe.MatchString(id) {
+		return fmt.Errorf("invalid session ID %q", id)
 	}
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	target, err := c.Target(ctx, name)
-	if err != nil {
-		return err
+	// The server looks and kills in one step: with -F, if-shell runs no shell and does
+	// not wait. When the ID is not there, the format is empty or of another session.
+	same := fmt.Sprintf("#{==:#{session_id} #{session_created},%s %d}", id, created.Unix())
+	out, err := c.query(ctx, "if-shell", "-F", "-t", id, same,
+		fmt.Sprintf("display-message -p -t '%s' killed ; kill-session -t '%s'", id, id))
+	if err == nil && out != "killed" {
+		err = ErrSessionEnded
 	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", target)
-	return cmd.Run()
+	return err
 }
 
 // CapturePaneContent captures the visible pane content of a session.
