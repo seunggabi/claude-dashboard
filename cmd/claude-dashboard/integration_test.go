@@ -545,3 +545,26 @@ func TestNew_everySpellingOfAPathGivesOneName(t *testing.T) {
 		}
 	}
 }
+
+// The server that ends with its last session drops the commands that come then.
+func TestNew_whileTheServerIsEnding(t *testing.T) {
+	s := newSandbox(t)
+	// The server writes the history when it ends, and here it waits for a reader.
+	fifo := filepath.Join(s.home, "history")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"new-session", "-d", "-s", "last", "sleep 600"},
+		{"set-option", "-g", "history-file", fifo},
+		{"kill-session", "-t", "=last"},
+	} {
+		if out, err := s.tmux(args...); err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+	}
+	time.AfterFunc(time.Second, func() { _, _ = os.ReadFile(fifo) })
+	if out := s.run("new", "k2"); !strings.Contains(out, "Session 'cd-k2' created") || s.sessions()["cd-k2"] == "" {
+		t.Errorf("new: %s\nsessions: %v", out, s.sessions())
+	}
+}

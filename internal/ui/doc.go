@@ -136,7 +136,7 @@ func NewDocView(doc Doc, width, height int) DocView {
 
 // SetSize breaks the lines again for a screen of this size.
 func (v *DocView) SetSize(width, height int) {
-	v.view.Width, v.view.Height = max(1, width), max(1, height-6) // two titles, rule, position, status, keys
+	v.view.Width, v.view.Height = max(1, width), textRows(height)
 	v.layout()
 }
 

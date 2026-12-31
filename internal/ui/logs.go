@@ -14,11 +14,12 @@ type LogView struct {
 	Viewport    viewport.Model
 	SessionName string
 	Ready       bool
+	Git         bool // the git changes and not the log
 }
 
 // NewLogView creates a new log viewer.
 func NewLogView(sessionName string, width, height int) LogView {
-	vp := viewport.New(width, height-4)
+	vp := viewport.New(width, textRows(height))
 	vp.Style = styles.LogViewer
 
 	return LogView{
@@ -29,7 +30,8 @@ func NewLogView(sessionName string, width, height int) LogView {
 
 // SetContent updates the log content.
 func (l *LogView) SetContent(content string) {
-	l.Viewport.SetContent(content)
+	// A tab counts as no column, so its line would break and push others out.
+	l.Viewport.SetContent(strings.ReplaceAll(content, "\t", "    "))
 	l.Viewport.GotoBottom()
 	l.Ready = true
 }
@@ -37,8 +39,13 @@ func (l *LogView) SetContent(content string) {
 // SetSize updates the viewport dimensions.
 func (l *LogView) SetSize(width, height int) {
 	l.Viewport.Width = width
-	l.Viewport.Height = height - 4
+	l.Viewport.Height = textRows(height)
+	l.Viewport.SetYOffset(l.Viewport.YOffset) // not behind the end on a larger screen
 }
+
+// textRows is how many rows of a text fit besides two titles, rule, position, status
+// and keys.
+func textRows(height int) int { return max(1, height-6) }
 
 // RenderLogView renders the log viewer.
 func RenderLogView(lv LogView, width int) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/seunggabi/claude-dashboard/internal/config"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 )
 
@@ -35,7 +37,7 @@ func TestKillTargetSurvivesRefresh(t *testing.T) {
 	m, _ = m.Update(SessionsMsg{Sessions: managed("cd-new", "cd-a", "cd-b")})
 
 	got := m.(Model)
-	if len(got.killTargets) != 1 || got.killTargets[0] != "cd-a" {
+	if len(got.killTargets) != 1 || got.killTargets[0].Name != "cd-a" {
 		t.Fatalf("kill targets = %v, want [cd-a]", got.killTargets)
 	}
 	if s, _ := got.selected(); s.Name != "cd-new" {
@@ -326,5 +328,45 @@ func TestPlanSession_unknownAgentStopsOnlyWhenItMatters(t *testing.T) {
 		if got, err := planSession(tt.opts, "claude", src); (err == nil) != tt.wantOK || !tt.wantOK && !errors.Is(err, src.agentErr) {
 			t.Errorf("%+v: got %+v, %v; want ok %v", tt.opts, got, err, tt.wantOK)
 		}
+	}
+}
+
+// Keys that Bubble Tea reads at once, as after a stall. Only moves are taken out of
+// them, and nothing out of pasted text.
+func TestKeysReadTogether(t *testing.T) {
+	const quit = "\x03"
+	for _, tt := range []struct {
+		input  string
+		cursor int
+	}{
+		{"jjj", 3},
+		{"jjjkk", 1},
+		{"\x1b[200~jjj\x1b[201~", 0},
+		{"jjK", 0},
+		{"Ky", 0},
+		{"jjjn", 0},
+		{"/jjj", 0},
+	} {
+		start := Model{sessions: managed("cd-a", "cd-b", "cd-c", "cd-d", "cd-e"), cfg: config.DefaultConfig(), filterText: newFilterInput(),
+			width: 80, height: 24, stopRefresh: func() {}} // no query for the sessions
+		result, err := tea.NewProgram(start, tea.WithInput(strings.NewReader(tt.input+quit)), tea.WithOutput(io.Discard), tea.WithoutSignalHandler()).Run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := result.(Model); m.cursor != tt.cursor || m.killTargets != nil || m.view != ViewDashboard || m.filtering {
+			t.Errorf("%q: cursor %d, want %d; to kill %v, view %v, filter %v", tt.input, m.cursor, tt.cursor, m.killTargets, m.view, m.filtering)
+		}
+	}
+	// In a text field they are text.
+	var m tea.Model = Model{sessions: managed("cd-a", "cd-jjj"), cfg: config.DefaultConfig(), filterText: newFilterInput()}
+	m, _ = m.Update(key("/"))
+	m, _ = m.Update(key("jjj"))
+	if got := m.(Model).filterQuery; got != "jjj" {
+		t.Errorf("filter %q", got)
+	}
+	m, _ = Model{cfg: config.DefaultConfig()}.Update(key("n"))
+	m, _ = m.Update(key("jjj"))
+	if got := m.(Model); got.createForm.NameInput.Value() != "jjj" {
+		t.Errorf("name %q", got.createForm.NameInput.Value())
 	}
 }

@@ -9,12 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/seunggabi/claude-dashboard/internal/config"
@@ -70,7 +72,8 @@ type Model struct {
 	// Kill confirmation. killTargets holds the sessions named in confirmMsg;
 	// it is non-nil only while the prompt is shown.
 	confirmMsg  string
-	killTargets []string
+	killTargets []session.Session
+	onlyIdle    bool // of these, kill the ones that are idle when the answer comes
 
 	// Sub-views
 	logView    ui.LogView
@@ -94,6 +97,7 @@ type Model struct {
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
+	helpRow        int                // the first row of the help on the screen
 	reviewSeq      int                // of the last loadReview
 	stopReview     context.CancelFunc // nil when none is running
 	reviewPrint    string             // of the log that it was for
@@ -183,10 +187,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		if m.view == ViewLogs {
-			m.logView.SetSize(m.width, m.height)
+			m.logView.SetSize(m.width, m.textHeight())
 		}
 		if m.view == ViewDoc {
-			m.doc.SetSize(m.width, m.height)
+			m.doc.SetSize(m.width, m.textHeight())
 		}
 		if m.linked() {
 			m.showCursor()
@@ -305,6 +309,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleFilterKey(msg)
 	}
 
+	// Letters that wait together, as after a stall, are one message for Bubble Tea.
+	// Only the ones that move are taken apart: a terminal without bracketed paste
+	// sends pasted text in the same way.
+	if len(msg.Runes) > 1 && !msg.Paste && !msg.Alt && m.view != ViewCreate && strings.Trim(string(msg.Runes), "jk") == "" {
+		var cmds []tea.Cmd
+		for _, r := range msg.Runes {
+			next, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			m = next.(Model)
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+	}
+
 	// View-specific
 	switch m.view {
 	case ViewDashboard:
@@ -377,17 +394,17 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmKill(s)
 		}
 	case "ctrl+k":
-		var idle []string
+		var idle []session.Session
 		for _, s := range m.sessions {
 			if s.Managed && s.Status == session.StatusIdle {
-				idle = append(idle, s.Name)
+				idle = append(idle, s)
 			}
 		}
 		if len(idle) == 0 {
 			m.err = errors.New("no idle sessions to kill")
 			return m, nil
 		}
-		m.killTargets = idle
+		m.killTargets, m.onlyIdle = idle, true
 		m.confirmMsg = fmt.Sprintf("Kill %d idle session(s)? (y/n)", len(idle))
 	case "l":
 		if s, ok := m.selected(); ok {
@@ -405,7 +422,8 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "g":
 		if s, ok := m.selected(); ok {
 			m.view = ViewLogs
-			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.height)
+			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.textHeight())
+			m.logView.Git = true
 			m.logSeq++
 			seq := m.logSeq
 			return m, func() tea.Msg {
@@ -425,7 +443,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.startRefresh(false)
 		return m, cmd
 	case "?":
-		m.view = ViewHelp
+		m.view, m.helpRow = ViewHelp, 0
 	case "o":
 		m.view = ViewOverview
 		cmd := m.startSummaries()
@@ -566,15 +584,43 @@ func (m Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "?", "q":
 		m.view = ViewDashboard
+	default:
+		help := m.help()
+		switch msg.String() {
+		case "home":
+			help.GotoTop()
+		case "end":
+			help.GotoBottom()
+		default:
+			help, _ = help.Update(msg)
+		}
+		m.helpRow = help.YOffset
 	}
 	return m, nil
 }
+
+// help is the text of the help in the rows between its title and the footer.
+func (m Model) help() viewport.Model {
+	text := m.helpText()
+	help := viewport.New(m.width, max(1, min(lipgloss.Height(text), m.helpRows(m.footer()))))
+	help.SetContent(text)
+	help.SetYOffset(m.helpRow)
+	return help
+}
+
+func (m Model) helpText() string { return ui.HelpText(m.width, m.handoffTitle(), m.helpKeys()) }
+
+// helpRows is how many rows of the help fit: there are two titles and a rule above.
+func (m Model) helpRows(footer string) int { return m.height - 3 - lipgloss.Height(footer) }
 
 func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "Y":
 		targets := m.killTargets
 		m.killTargets = nil
+		if m.onlyIdle {
+			return m, m.killIdle(targets)
+		}
 		return m, m.killSessions(targets)
 	case "n", "N", "esc":
 		m.killTargets = nil
@@ -626,30 +672,22 @@ func (m Model) View() string {
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
 	b.WriteString(title + " " + ver + m.listNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
-	// Error
-	if m.err != nil {
-		b.WriteString(styles.Error.Render(fmt.Sprintf("  Error: %v", m.err)))
-		b.WriteString("\n")
-	}
-
 	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
 		b.WriteString(ui.HandoffNotice(m.handoff, m.width) + "\n")
 	}
 
 	// Main content
-	contentHeight := m.height - 4 // title + status + help
+	contentHeight := max(1, m.height-m.extraLines())
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
+		// A question or an error takes a row, which may be the one of the cursor.
+		scrollOffset := max(m.scrollOffset, m.cursor-visibleRows+1)
 		content := ""
 		if m.linked() {
-			contentHeight = m.height - m.extraLines()
-			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, m.scrollOffset, visibleRows)
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, scrollOffset, visibleRows)
 		} else {
-			if len(m.handoff.Notices) > 0 {
-				contentHeight--
-			}
-			content = ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+			content = ui.RenderDashboard(sessions, m.cursor, m.width, scrollOffset, visibleRows)
 		}
 		b.WriteString(content)
 		lines := strings.Count(content, "\n")
@@ -661,7 +699,7 @@ func (m Model) View() string {
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
 			if row, linked := m.handoff.Rows[s.Name]; linked {
-				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, m.height-m.extraLines()))
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, contentHeight))
 			} else {
 				b.WriteString(ui.RenderDetail(&s, m.width))
 			}
@@ -671,37 +709,73 @@ func (m Model) View() string {
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
-		b.WriteString(ui.RenderHelp(m.width, m.handoffTitle(), m.helpKeys()))
+		b.WriteString(ui.HelpTitle(m.width) + m.help().View() + "\n")
 	case ViewOverview:
 		content := ui.RenderOverview(sessions, m.summaries, m.cursor, m.width, contentHeight)
 		b.WriteString(content)
 		b.WriteString(strings.Repeat("\n", max(0, contentHeight-strings.Count(content, "\n"))))
 	}
 
+	return m.fit(b.String(), m.footer())
+}
+
+// fit joins the title line with what follows it and the footer to a screen that is
+// never higher than the terminal: Bubble Tea would leave out the title then.
+func (m Model) fit(text, footer string) string {
+	lines, foot := strings.Split(text, "\n"), strings.Split(footer, "\n")
+	if room := max(1, m.height-len(foot)); len(lines) > room {
+		lines = lines[:room]
+	}
+	foot = foot[max(0, min(len(foot), len(lines)+len(foot)-m.height)):]
+	return strings.Join(append(lines, foot...), "\n")
+}
+
+// footer is what every view has at the bottom. On a narrow terminal the key hints
+// take more than one line.
+func (m Model) footer() string {
+	if m.view == ViewHelp {
+		// The keys to scroll are only shown when there is more than fits without them.
+		if short := m.footerFor("help"); lipgloss.Height(m.helpText()) <= m.helpRows(short) {
+			return short
+		}
+		return m.footerFor("long help")
+	}
+	return m.footerFor(m.viewName())
+}
+
+// footerFor is the footer with the key hints for helpContext, unless a question or the
+// filter is open.
+func (m Model) footerFor(helpContext string) string {
+	var b strings.Builder
+
 	// Confirm overlay
 	if m.killTargets != nil {
-		b.WriteString("\n")
 		b.WriteString(styles.Confirm.Render("  " + m.confirmMsg))
+		b.WriteString("\n")
+	}
+
+	// Error
+	if m.err != nil {
+		b.WriteString(styles.Error.Render(fmt.Sprintf("  Error: %v", m.err)))
+		b.WriteString("\n")
 	}
 
 	// Filter bar
 	if m.filtering {
-		b.WriteString("\n")
 		b.WriteString(fmt.Sprintf("  / %s", m.filterText.View()))
+		b.WriteString("\n")
 	}
 
 	// Status bar
-	viewName := m.viewName()
-	b.WriteString("\n")
+	viewName, sessions := m.viewName(), m.filteredSessions()
 	filter := m.filterLabel()
 	if m.linked() {
 		filter = ui.FitFilter(m.width, len(sessions), viewName, filter)
 	}
 	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, filter))
 	b.WriteString("\n")
-	helpContext := viewName
 	switch {
-	case m.view == ViewDoc:
+	case m.view == ViewDoc, m.view == ViewLogs:
 		helpContext = "logs" // the same keys
 	case m.killTargets != nil:
 		helpContext = "confirm"
@@ -722,6 +796,9 @@ func (m Model) viewName() string {
 	case ViewDashboard:
 		return "dashboard"
 	case ViewLogs:
+		if m.logView.Git {
+			return "git"
+		}
 		return "logs"
 	case ViewDetail:
 		return "detail"
@@ -772,14 +849,14 @@ func (m *Model) clampCursor() {
 	}
 }
 
-// confirmKill opens the kill prompt for one session. The name is stored now,
-// so a list refresh before the answer cannot change which session is killed.
+// confirmKill opens the kill prompt for one session. The session is stored now,
+// so a list refresh before the answer cannot change which one is killed.
 func (m *Model) confirmKill(s session.Session) {
 	if !s.Managed {
 		m.err = errors.New("terminal sessions cannot be killed from dashboard")
 		return
 	}
-	m.killTargets = []string{s.Name}
+	m.killTargets, m.onlyIdle = []session.Session{s}, false
 	m.confirmMsg = fmt.Sprintf("Kill session '%s'? (y/n)", s.Name)
 }
 
@@ -787,7 +864,7 @@ func (m *Model) confirmKill(s session.Session) {
 // conversation history for terminal sessions.
 func (m *Model) openLogs(s session.Session) tea.Cmd {
 	m.view = ViewLogs
-	m.logView = ui.NewLogView(s.Name, m.width, m.height)
+	m.logView = ui.NewLogView(s.Name, m.width, m.textHeight())
 	m.logSeq++
 	seq := m.logSeq
 	if s.Managed {
@@ -803,13 +880,10 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 }
 
 // visibleSessionRows returns how many session rows fit in the content area.
-// Subtracts: title(1) + error(1) + header(1) + status(1) + help(1) + padding(1) = 6
 func (m Model) visibleSessionRows() int {
-	rows := m.height - 6
-	if m.linked() {
-		rows = m.height - m.extraLines() - 3 // header and both scroll marks
-	} else if len(m.handoff.Notices) > 0 {
-		rows--
+	rows := m.height - m.extraLines() - 3 // header and both scroll marks
+	if !m.linked() {
+		rows++ // a long list takes the empty line too
 	}
 	if rows < 1 {
 		rows = 1
@@ -868,12 +942,57 @@ func (m Model) listNotice(used int) string {
 	return ""
 }
 
-func (m Model) killSessions(names []string) tea.Cmd {
+// killIdle kills the targets that are idle now. The others, and those whose status
+// cannot be read, are named in the error.
+func (m Model) killIdle(targets []session.Session) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+		defer cancel()
+		sessions, err := m.manager.List(ctx)
+		// Without ps a session may be missing, but what tmux says about the others is good.
+		noProcesses := errors.Is(err, session.ErrNoProcesses)
+		if err != nil && !noProcesses {
+			return KillMsg{Err: fmt.Errorf("%d left running, the sessions cannot be read: %w", len(targets), err)}
+		}
+		var idle []session.Session
+		var running, gone, texts []string
+		for _, t := range targets {
+			i := slices.IndexFunc(sessions, func(s session.Session) bool {
+				return s.ID == t.ID && s.Server == t.Server && s.StartedAt.Equal(t.StartedAt)
+			})
+			switch {
+			case i < 0 && !noProcesses:
+				gone = append(gone, t.Name)
+			case i < 0 || sessions[i].NoStatus:
+				running = append(running, t.Name+" (status unknown)")
+			case sessions[i].Status != session.StatusIdle:
+				running = append(running, fmt.Sprintf("%s (%s)", t.Name, sessions[i].Status))
+			default:
+				idle = append(idle, t)
+			}
+		}
+		if len(running) > 0 {
+			texts = append(texts, fmt.Sprintf("%d left running: %s", len(running), strings.Join(running, ", ")))
+		}
+		if len(gone) > 0 {
+			texts = append(texts, "no longer there: "+strings.Join(gone, ", "))
+		}
+		if err := m.killSessions(idle)().(KillMsg).Err; err != nil {
+			texts = append(texts, err.Error())
+		}
+		if len(texts) > 0 {
+			return KillMsg{Err: errors.New(strings.Join(texts, "; "))}
+		}
+		return KillMsg{}
+	}
+}
+
+func (m Model) killSessions(targets []session.Session) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		var failed []string
-		for _, name := range names {
-			if err := m.manager.Kill(ctx, name); err != nil {
+		for _, s := range targets {
+			if err := m.manager.Kill(ctx, s); err != nil {
 				failed = append(failed, err.Error())
 			}
 		}

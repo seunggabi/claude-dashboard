@@ -41,6 +41,10 @@ type SessionRef struct {
 func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
+	return whileEnding(ctx, func() (string, error) { return c.queryOnce(ctx, args...) })
+}
+
+func (c *Client) queryOnce(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, c.tmuxPath, append(c.serverArgs(), args...)...)
 	cmd.WaitDelay = pipeDelay
 	var stderr strings.Builder

@@ -20,6 +20,9 @@ const pipeDelay = time.Second
 // validSessionNameRe matches only safe tmux session name characters.
 var validSessionNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// sessionIDRe matches a session ID.
+var sessionIDRe = regexp.MustCompile(`^\$[0-9]+$`)
+
 // validateSessionName returns an error if name contains unsafe characters.
 func validateSessionName(name string) error {
 	if !validSessionNameRe.MatchString(name) {
@@ -83,6 +86,35 @@ var ErrNoSocket = fmt.Errorf("%w: it has no socket", ErrNoServer)
 // there, so nothing may take it for an empty server.
 var ErrHangs = errors.New("tmux did not answer in time")
 
+// A server that ends with its last session drops the commands that come too late for
+// it. They had no effect, and the next one starts a new server or finds none.
+const (
+	endingTries = 10
+	endingPause = 100 * time.Millisecond
+)
+
+// whileEnding runs a tmux command again as long as it meets a server that is ending.
+// After the last try that is the error, and no ErrNoServer: nothing is known then.
+func whileEnding(ctx context.Context, run func() (string, error)) (string, error) {
+	for try := 1; ; try++ {
+		out, err := run()
+		if err == nil || try == endingTries || !serverEnding(err) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(endingPause):
+		}
+	}
+}
+
+// serverEnding reports whether the connection was cut. tmux 2 has the second text.
+func serverEnding(err error) bool {
+	msg := err.Error() // holds what tmux wrote to stderr
+	return strings.Contains(msg, "server exited unexpectedly") || strings.Contains(msg, "lost server")
+}
+
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
 	msg := err.Error() // holds what tmux wrote to stderr
@@ -129,12 +161,25 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 	if command != "" {
 		args = append(args, command)
 	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
-	// Not "-c": tmux expands formats in it, so a directory named "x#S" or
-	// "x#(command)" would not be taken literally. Without -c the session starts
-	// in the directory tmux is run from.
-	cmd.Dir = startDir
-	return cmd.Run()
+	_, err := whileEnding(ctx, func() (string, error) {
+		cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+		// Not "-c": tmux expands formats in it, so a directory named "x#S" or
+		// "x#(command)" would not be taken literally. Without -c the session starts
+		// in the directory tmux is run from.
+		cmd.Dir = startDir
+		cmd.WaitDelay = pipeDelay
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // tmux itself succeeded, only the pipe stayed open
+		}
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return "", err
+	})
+	return err
 }
 
 // HasSession reports whether a session with exactly this name exists.
@@ -155,19 +200,29 @@ func (c *Client) SetStatusInterval(ctx context.Context, seconds int) error {
 	return exec.CommandContext(ctx, c.tmuxPath, "set-option", "-g", "status-interval", strconv.Itoa(seconds)).Run()
 }
 
-// KillSession kills a tmux session by name.
-func (c *Client) KillSession(ctx context.Context, name string) error {
-	if err := validateSessionName(name); err != nil {
-		return err
+// ErrSessionEnded is returned by KillSession when the session is no longer there.
+var ErrSessionEnded = errors.New("that one has ended, any new one still runs")
+
+// KillSession kills the session with this ID that was created at that time on the server
+// with that PID, which may be 0 for not known. A name can belong to a new session by now,
+// and so can an ID after a restart of the server.
+func (c *Client) KillSession(ctx context.Context, id string, created time.Time, server int) error {
+	if !sessionIDRe.MatchString(id) {
+		return fmt.Errorf("invalid session ID %q", id)
 	}
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	target, err := c.Target(ctx, name)
-	if err != nil {
-		return err
+	// The server looks and kills in one step: with -F, if-shell runs no shell and does
+	// not wait. has-session ends the call when the ID is not there: the server of tmux
+	// 3.2 and 3.2a crashes, with all sessions, where #{session_created} has no session.
+	same := fmt.Sprintf("#{==:#{session_id} #{session_created},%s %d}", id, created.Unix())
+	if server != 0 {
+		same = fmt.Sprintf("#{==:#{session_id} #{session_created} #{pid},%s %d %d}", id, created.Unix(), server)
 	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "kill-session", "-t", target)
-	return cmd.Run()
+	out, err := c.query(ctx, "has-session", "-t", id, ";", "if-shell", "-F", "-t", id, same,
+		fmt.Sprintf("display-message -p -t '%s' killed ; kill-session -t '%s'", id, id))
+	if err == nil && out != "killed" || err != nil && strings.Contains(err.Error(), "can't find session") {
+		err = ErrSessionEnded
+	}
+	return err
 }
 
 // CapturePaneContent captures the visible pane content of a session.
