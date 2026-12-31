@@ -89,21 +89,23 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 
 	var did strings.Builder
 	log := filepath.Join(s.home, "tmux.log")
-	attached := "" // the target of the last client
+	last := "" // the target of the last client
 	commands := func() []string {
 		data, err := os.ReadFile(log)
 		if err != nil {
 			return nil
 		}
 		must(os.Remove(log))
-		// While a client is attached, and for a moment when it fails to, the pane is
-		// read again and again, by the clock. The last time may come after the command
-		// has ended. Nothing else is left out.
+		// After a client attached, its pane is read again and again for a while, by
+		// the clock, and maybe once after the command has ended. Nothing else is left
+		// out.
+		polled := map[string]bool{last: true}
 		return slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), func(l string) bool {
 			if to, ok := strings.CutPrefix(l, "tmux [attach-session]"); ok {
-				attached = to
+				last, polled[to] = to, true
 			}
-			return attached != "" && l == "tmux [capture-pane]"+attached+" [-p]"
+			target, ok := strings.CutPrefix(strings.TrimSuffix(l, " [-p]"), "tmux [capture-pane]")
+			return ok && strings.HasSuffix(l, " [-p]") && polled[target]
 		})
 	}
 	commands()
