@@ -15,8 +15,14 @@ builds:
     goarch:
       - amd64
       - arm64
+    # Against wrong code from the Go compiler (golang/go#84367), see the Makefile.
+    gcflags:
+      - all=-d=mergelocals=0
     ldflags:
       - -s -w -X main.version={{.Version}}
+    hooks:
+      post:
+        - .github/mergelocals/check.sh "{{ .Path }}"
 
 archives:
   - format: tar.gz

@@ -19,11 +19,28 @@ import (
 
 func gitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	// Commands such as commit start "git maintenance run --auto --detach", which
+	// still removes its lock from .git/objects when the command has returned. A test
+	// that compares .git before and after would blame that on this program.
+	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestGitRunLeavesNothingRunning(t *testing.T) {
+	trace, dir := filepath.Join(t.TempDir(), "trace"), t.TempDir()
+	t.Setenv("GIT_TRACE", trace)
+	gitRun(t, dir, "init", "-q")
+	gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "x")
+	out, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(out); !strings.Contains(text, "commit") || strings.Contains(text, "git maintenance") || strings.Contains(text, "git gc") {
+		t.Errorf("git started:\n%s", text)
 	}
 }
 

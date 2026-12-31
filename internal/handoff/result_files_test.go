@@ -119,9 +119,7 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 
 	before := files(t, dir)
 	f := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed")
-	if files(t, dir) != before {
-		t.Error("the comparison changed the checkout or its repository")
-	}
+	sameFiles(t, before, files(t, dir))
 	sameList(t, "changed", f.Changed,
 		"modified modified u", "modified committed c", "modified both c u", "deleted deleted u", "deleted removed c",
 		"modified untracked again c u OUT", "modified untracked u OUT", "modified back c u", "dropped short lived c u OUT", "dropped staged only u OUT", "added added c OUT",
