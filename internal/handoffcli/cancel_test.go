@@ -148,7 +148,6 @@ func TestCancelWithoutTheImplementer(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	s.tmux("kill-session", "-t", "=impl")
-	s.newSecond()
 	s.session("impl", "claude", repo) // the same name is another session
 	must[linkReply](t, "link", "close", l.ID)
 	if text := plain(t, "task", "cancel", task); !strings.Contains(text, "--without-implementer") {

@@ -818,3 +818,34 @@ func TestPauseAgainstConfirm(t *testing.T) {
 		now = ends
 	}
 }
+
+func TestPlaceOfASession(t *testing.T) {
+	s := newStore(t)
+	link := func(e LinkEnds) error {
+		data, err := encode(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustAppend(t, s, Draft{Kind: KindLink, Link: Self, From: user, Data: data})
+		return e.validate()
+	}
+	at := func(want Place) {
+		t.Helper()
+		if got := mustState(t, s).Place(implementer.ID); got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+	at(Place{})
+	e := LinkEnds{Server: "1-1", Designer: designer, Implementer: implementer}
+	for _, step := range []struct{ server, session, want string }{{"1-1", "", ""}, {"1-1", "$3", "$3"}, {"1-1", "$4", "$3"}, {"2-2", "$5", "$5"}} {
+		e.Server, e.DesignerSession, e.ImplementerSession = step.server, "$1", step.session
+		if err := link(e); err != nil {
+			t.Error(err)
+		}
+		at(Place{Server: step.server, Session: step.want})
+	}
+	e.ImplementerSession = "=impl"
+	if err := link(e); !errors.Is(err, ErrInvalid) {
+		t.Errorf("err = %v, want ErrInvalid", err)
+	}
+}

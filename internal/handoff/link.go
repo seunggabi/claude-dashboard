@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +36,13 @@ type LinkEnds struct {
 	Server      string `json:"server"`
 	Designer    Party  `json:"designer"`
 	Implementer Party  `json:"implementer"`
+	// The tmux IDs ("$3") of both sessions, which nobody can change and which are not
+	// given again while the server runs. "" when they are not known.
+	DesignerSession    string `json:"designer_session,omitempty"`
+	ImplementerSession string `json:"implementer_session,omitempty"`
 }
+
+var sessionPattern = regexp.MustCompile(`^(\$[0-9]+)?$`)
 
 func (e LinkEnds) validate() error {
 	switch {
@@ -45,6 +52,8 @@ func (e LinkEnds) validate() error {
 		return fmt.Errorf("%w: a link needs two session IDs", ErrInvalid)
 	case e.Designer.Role != RoleDesigner || e.Implementer.Role != RoleImplementer:
 		return fmt.Errorf("%w: a link joins a designer and an implementer", ErrInvalid)
+	case !sessionPattern.MatchString(e.DesignerSession) || !sessionPattern.MatchString(e.ImplementerSession):
+		return fmt.Errorf("%w: a tmux session ID", ErrInvalid)
 	case e.Designer.ID == e.Implementer.ID:
 		return fmt.Errorf("%w: a session cannot be linked to itself", ErrRefused)
 	}

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
@@ -55,7 +54,7 @@ func (s sighting) reason() string {
 }
 
 // lookFor looks for a session of a task. It has ended only when a tmux server
-// answered that has no session which is or could be it, and that is the server it
+// answered that does not have the tmux session it was linked as, nor a view of it, and that is the server it
 // was on, or that one runs no more. The caller may be on another server.
 func (s scene) lookFor(st *handoff.State, p handoff.Party) sighting {
 	if _, ok := s.live(p); ok {
@@ -71,17 +70,22 @@ func (s scene) lookFor(st *handoff.State, p handoff.Party) sighting {
 	if s.server == "" {
 		return unknown("no tmux server answered", nil)
 	}
-	on, since := st.LinkedOn(p.ID)
+	at := st.Place(p.ID)
 	switch {
-	case on == "":
-		return unknown("no readable record says which tmux server it was on", s.unidentified(st, time.Time{}))
-	case on != s.server && serverRuns(on, s.server):
+	case at.Server == "":
+		return unknown("no readable record says which tmux server it was on", nil)
+	case at.Server != s.server && serverRuns(at.Server, s.server):
 		return unknown("it was on another tmux server, and a process with the ID of that one is running", nil)
-	case on != s.server:
+	case at.Server != s.server:
 		return sighting{presence: sessionEnded}
+	case at.Session == "":
+		return unknown("its link does not say which tmux session it was", nil)
 	}
-	if maybe := s.unidentified(st, since); len(maybe) > 0 {
-		return unknown("a session without a known ID could be it", maybe)
+	if l, ok := s.linked(p); ok {
+		return unknown("its tmux session is there but does not carry its instance ID", []liveSession{l})
+	}
+	if views := s.views(st); len(views) > 0 {
+		return unknown("its panes may live on in a session group", views)
 	}
 	return sighting{presence: sessionEnded}
 }
@@ -90,24 +94,18 @@ func (s scene) presence(st *handoff.State, p handoff.Party) presence {
 	return s.lookFor(st, p).presence
 }
 
-// unidentified returns the sessions that could be one that was there at the given
-// time, or at any time for the zero one, and has lost its instance ID since. A view
-// in a session group keeps the panes of an original that ended, so it could be it
-// too, whenever it was made, unless another session of the group is known.
-func (s scene) unidentified(st *handoff.State, since time.Time) []liveSession {
-	known := func(l liveSession) bool {
-		on, _ := st.LinkedOn(l.instance)
-		return on != ""
+// views returns the sessions of groups in which no session was linked. Such a group
+// may have been made from a linked session that ended, and keeps its panes then.
+func (s scene) views(st *handoff.State) []liveSession {
+	linked := map[string]bool{}
+	for _, l := range st.Links() {
+		for _, p := range []handoff.Party{l.Designer, l.Implementer} {
+			if one, ok := s.linked(p); ok {
+				linked[one.group] = true
+			}
+		}
 	}
-	return slices.DeleteFunc(slices.Clone(s.sessions), func(l liveSession) bool {
-		if known(l) {
-			return true
-		}
-		if l.origin.Group != "" && !slices.ContainsFunc(s.sessions, func(o liveSession) bool { return o.origin.Group == l.origin.Group && known(o) }) {
-			return false
-		}
-		return !since.IsZero() && l.origin.Created.After(since)
-	})
+	return slices.DeleteFunc(slices.Clone(s.sessions), func(l liveSession) bool { return l.group == "" || linked[l.group] })
 }
 
 // serverRuns reports whether the tmux server on may still run, when now is running

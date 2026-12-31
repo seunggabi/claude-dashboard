@@ -11,19 +11,33 @@ import (
 // can accept it again, or the user assigns another one.
 const KindTaskInterrupt = "task.interrupt"
 
-// LinkedOn returns the tmux server on which a session was linked, "" when no
-// readable record tells, and when that was first recorded: the session was there
-// then. A confirmed link no longer names its earlier sessions.
-func (s *State) LinkedOn(instance string) (server string, since time.Time) {
+// Place is where a session was linked: the tmux server, "" when no readable record
+// tells, and its tmux session ID there, "" when it was not recorded.
+type Place struct{ Server, Session string }
+
+// Place returns where the session with this instance ID was linked. The first record
+// of a server counts: another session may carry the ID later. A confirmed link no
+// longer names its earlier sessions.
+func (s *State) Place(instance string) (p Place) {
 	for _, r := range s.Records {
-		if r.Kind != KindLink && r.Kind != KindLinkConfirm {
+		if instance == "" || r.Kind != KindLink && r.Kind != KindLinkConfirm {
 			continue
 		}
-		if ends, err := decodeEnds(r.Data); err == nil && instance != "" && (ends.Designer.ID == instance || ends.Implementer.ID == instance) && ends.Server != server {
-			server, since = ends.Server, r.Time
+		ends, err := decodeEnds(r.Data)
+		if err != nil {
+			continue
+		}
+		session := ends.DesignerSession
+		if ends.Implementer.ID == instance {
+			session = ends.ImplementerSession
+		} else if ends.Designer.ID != instance {
+			continue
+		}
+		if p.Server != ends.Server || p.Session == "" {
+			p = Place{Server: ends.Server, Session: session}
 		}
 	}
-	return server, since
+	return p
 }
 
 // statement is the data of a record of the user that rests on the word of the user:

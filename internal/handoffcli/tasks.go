@@ -87,7 +87,7 @@ func runTaskWait(in invocation) (result, error) {
 	if len(args) > 1 {
 		return result{}, Invalid("unexpected argument %q", args[1])
 	}
-	who, err := currentActor(in.ctx)
+	who, err := claimedActor(in.ctx)
 	if err != nil {
 		return result{}, err
 	}
@@ -191,6 +191,9 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 	var found []waitingInfo
 	var held string
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		found, held = nil, ""
 		tasks, stuck := st.Waiting(self)
 		if len(tasks) > 0 {
@@ -252,6 +255,9 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
 	}
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		if _, err := st.TaskVersion(id); err != nil {
 			return false, err
 		}

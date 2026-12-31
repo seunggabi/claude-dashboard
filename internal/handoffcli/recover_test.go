@@ -3,11 +3,11 @@ package handoffcli
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
@@ -22,10 +22,6 @@ type recoverReply struct {
 }
 
 func other(name string) string { return strings.Replace(designText, "- B", "- "+name, 1) }
-
-// newSecond waits until a new session is not taken for one that was linked before:
-// tmux tells the time of a session in whole seconds.
-func (s *testServer) newSecond() { time.Sleep(1100 * time.Millisecond) }
 
 func showsImplementer(t *testing.T, task string, want presence) {
 	t.Helper()
@@ -44,7 +40,6 @@ func TestImplementerIsGone(t *testing.T) {
 	s.as("impl", func() { mustSay(t, "parser\ntests", "task", "progress", task) })
 	showsImplementer(t, task, sessionRunning)
 
-	s.newSecond()
 	s.session("again", "claude", repo)
 	s.tmux("kill-session", "-t", "=impl")
 	size := logSize(t)
@@ -126,7 +121,6 @@ func TestUnknownIsNoDeadEnd(t *testing.T) {
 	s.tmux("set-option", "-t", "=impl:", "@cd_instance", "0123456789abcdef")
 	unknown("impl")
 	s.tmux("set-option", "-t", "=impl:", "@cd_instance", id)
-	s.newSecond()
 	s.session("later", "claude", repo)
 	s.tmux("new-session", "-d", "-s", "view", "-t", "=impl")
 	showsImplementer(t, task, sessionRunning)
@@ -147,7 +141,7 @@ func TestUnknownIsNoDeadEnd(t *testing.T) {
 		t.Errorf("got %s", text)
 	}
 	s.tmux("set-option", "-t", "=view:", "@cd_instance", id) // it was there after all
-	s.as("view", func() { refuseText(t, 6, "", "task", "stop", task) })
+	s.as("view", func() { refuseText(t, 4, "carries the instance ID of another session", "task", "stop", task) })
 }
 
 // After a restart the record that names the sessions is damaged.
@@ -180,4 +174,73 @@ func TestUnknownWithoutARecordOfTheServer(t *testing.T) {
 	if got := must[recoverReply](t, "task", "cancel", task, "--implementer-ended"); got.Task.State != handoff.StateCancelled {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// The instance ID is an option that any process can change. The tmux session ID is not.
+func TestSessionWithTheIDOfAnother(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	s.session("unrelated", "claude", repo) // older than the link and without an ID
+	s.session("first", "claude", repo)
+	early := must[linkReply](t, "link", "create", "design", "first").Link
+	must[linkReply](t, "link", "create", "design", "impl")
+	s.tmux("kill-session", "-t", "=first")
+	task := s.started(designText)
+	must[recoverReply](t, "task", "cancel", task)
+	own := s.instanceOption("impl")
+	size := logSize(t)
+	for _, id := range []string{s.instanceOption("design"), early.Implementer.Instance} {
+		s.tmux("set-option", "-t", "=impl:", "@cd_instance", id)
+		showsImplementer(t, task, sessionUnknown)
+		refuse(t, 4, "impl ($", "task", "cancel", task, "--without-implementer")
+		s.as("impl", func() {
+			for _, args := range [][]string{{"whoami"}, {"inbox", "list"}, {"inbox", "wait", "--timeout", "0s"}, {"task", "wait", "--timeout", "0s"},
+				{"task", "wait", task, "--timeout", "0s"}, {"task", "interrupt", task}, {"link", "status"}, {"link", "pause", early.ID}} {
+				refuse(t, 4, "carries the instance ID of another session", args...)
+			}
+		})
+		refuse(t, 4, "carries the instance ID of another session", "link", "create", "design", "impl")
+		s.as("design", func() { must[callerInfo](t, "whoami") })
+	}
+	if n := logSize(t); n != size {
+		t.Errorf("%d records", n-size)
+	}
+	s.tmux("set-option", "-t", "=impl:", "@cd_instance", own)
+	s.tmux("rename-session", "-t", "=impl", "renamed")
+	showsImplementer(t, task, sessionRunning)
+	s.tmux("set-option", "-t", "=unrelated:", "@cd_instance", own) // the real one is still known
+	showsImplementer(t, task, sessionRunning)
+	s.tmux("kill-session", "-t", "=renamed")
+	showsImplementer(t, task, sessionEnded)
+}
+
+// A link that does not say which tmux sessions it joined proves no end.
+func TestLinkWithoutSessionIDs(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	file := newest(t)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`,"(designer|implementer)_session":"[^"]*"`).ReplaceAll(data, nil)
+	if len(old) == len(data) {
+		t.Fatalf("no session ID in %s", data)
+	}
+	if err := os.WriteFile(file, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := s.started(designText)
+	showsImplementer(t, task, sessionRunning)
+	s.tmux("set-option", "-t", "=design:", "@cd_instance", l.Implementer.Instance)
+	showsImplementer(t, task, sessionUnknown)
+	s.as("impl", func() { refuse(t, 4, "carries the instance ID of another session", "task", "interrupt", task) })
+	s.tmux("set-option", "-t", "=design:", "@cd_instance", l.Designer.Instance)
+	s.tmux("kill-session", "-t", "=impl")
+	showsImplementer(t, task, sessionUnknown)
 }

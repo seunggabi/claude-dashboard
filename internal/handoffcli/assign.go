@@ -40,8 +40,8 @@ func runTaskAssign(in invocation) (result, error) {
 		to = l.Designer
 	}
 	a.Server = now.server
-	if state := l.State(now.server); (state == handoff.LinkActive || state == handoff.LinkPaused) && now.gone(to) {
-		return result{}, Refused("task %s was not assigned: session %s has ended", id, to.Name)
+	if state := l.State(now.server); (state == handoff.LinkActive || state == handoff.LinkPaused) && now.presence(st, to) != sessionRunning {
+		return result{}, Refused("task %s was not assigned: session %s has ended, or does not carry its instance ID any more", id, to.Name)
 	}
 	for _, p := range []handoff.Party{t.Designer, t.Assignee} {
 		if now.presence(st, p) == sessionEnded {

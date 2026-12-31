@@ -14,7 +14,9 @@ part of the code follows. It is off by default; see "Opt-in".
    and key behaves exactly as before.
 4. **Roles are guard rails, not a security boundary.** All sessions run as the
    same user, who can edit the files. The checks stop mistakes and hostile
-   *content*, not a hostile local user.
+   *content*, not a hostile local user. An agent that wants to can still act as
+   another session or as the user: by setting `$TMUX_PANE` to a pane of that session,
+   by starting a process that hides where it comes from, or by writing to the log.
 
 ## Storage
 
@@ -121,6 +123,12 @@ one write. The ID of a link or task is the ID of the record that started it.
   with `set-option -o` and read back. A session made again under the same name
   has no option and so gets a new ID. Only a command that needs the ID, such as
   linking, creates it; `sessions` and `whoami` show it when it exists.
+- **tmux session ID** (`$3`): a link stores it for both ends when it is made and when
+  it is confirmed. It stays through a rename, is not given again while the server
+  runs, and cannot be changed, unlike the option. On another server it says nothing.
+  A session that carries an instance ID recorded for another `$N` has a bad ID: it
+  cannot act, cannot be linked and is not taken for that session. Without a recorded
+  `$N`, an ID that two sessions carry identifies neither.
 - **Server ID:** the tmux server's pid and start time. A link stores the server
   it was made on. On another server it is *suspended* until the user confirms.
 - **Caller:** the session that owns `$TMUX_PANE` on the server named in
@@ -467,11 +475,13 @@ a session, so without an instance ID. One table in code holds this, checked unde
   there is no report from the implementer: what is left is shown as not known.
   There is no way back to `accepted`. The command looks for the session first and is
   refused when it is there or unknown.
-- **Whether a session has ended:** it has only when a tmux server answers without it,
-  and that is the server it was linked on, or no process has the ID of that one any
-  more. It is unknown as long as a session without an ID from a link is older than the
-  link, or is in a session group of which no session is known: it could be the one
-  looked for. `task show` says why it is unknown and which sessions it could be.
+- **Whether a session has ended:** it has when a tmux server answers and that is the
+  server it was linked on, without its `$N`, or when no process has the ID of that
+  server any more. It is unknown when its `$N` is there with another instance ID or
+  none, when the log does not say its server or its `$N`, and while there is a session
+  group in which no session was linked, since a view keeps the panes of an original
+  that ended. Other sessions do not matter. `task show` says why it is unknown and
+  which sessions it could be.
 - **The user knows more:** for an implementer that is unknown, the user can state that
   it has ended with `--implementer-ended`, to close a requested cancel or to assign
   the task to a link with another implementer. It is refused when tmux can tell.
