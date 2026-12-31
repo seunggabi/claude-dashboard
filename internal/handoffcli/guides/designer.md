@@ -75,6 +75,9 @@ claude-dashboard handoff design send 6rcca7bmz55kpzsm
 
 The answer names the task: `Sent to cd-impl as task 4yhum2p2lm7niw6a.`
 
+If you have links to more than one implementer, both commands are refused and list them.
+Ask the user which one is meant. The user closes a link that is no longer used.
+
 ## 4. Wait and answer questions
 
 ```sh
@@ -88,7 +91,7 @@ Look at the KIND of each record.
 - `task.question`: answer it with the ID of the record, as below. If the answer changes
   what the user approved, ask the user first.
 - `task.block`: the implementer cannot go on. Clear it with the user, then say what was
-  done with `claude-dashboard handoff task resolve <task>`.
+  done, with `task resolve` as below.
 - `task.reject`: the task is over. Its reason is in the record.
 - `task.submit`: go on with step 5.
 - `task.cancel` and `task.interrupt`: the work has stopped. Tell the user.
@@ -103,6 +106,12 @@ claude-dashboard handoff task answer vibk3ilujnhzvbuj <<'EOF'
 hello, in lower case.
 EOF
 claude-dashboard handoff inbox ack 4s3abr2uls4kdy5x
+```
+
+```sh
+claude-dashboard handoff task resolve 4yhum2p2lm7niw6a <<'EOF'
+vet is there now
+EOF
 ```
 
 If `task show` says that the implementer has ended, or that this is not known, tell the
@@ -169,13 +178,19 @@ and on which commit. The user decides what happens with it.
 ## When a command is refused
 
 Read the message: it says why, and often what to do. This prints where the task stands:
-`claude-dashboard handoff task show 4yhum2p2lm7niw6a`.
+`claude-dashboard handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
 
-- Exit code 3: nothing arrived in time. Run the same wait again.
-- Exit code 1 with a message about tmux, such as `tmux does not answer: try again` or
+- 1, with a message about tmux such as `tmux does not answer: try again` or
   `signal: killed`: wait a moment and run the same command again. If it fails three times,
   tell the user.
-- Anything else that no step above explains: do not repeat it and do not look for a way around it. Tell the user what
-  the message says.
-- Never use `--implementer-ended` or `--without-implementer`, also when a message names
-  them. With these the user states that a session has ended. You cannot know that.
+- 2, the input is not right, for example an incomplete form or no text on stdin: correct
+  what the message names and run the command again.
+- 3, nothing arrived in time: run the same wait again.
+- 4, refused: do not repeat it and do not look for a way around it, unless a step above
+  says what to do. Tell the user what the message says.
+- 5, not found: compare the ID with what your commands printed.
+- 6, the task is in another state than you think: read `task show` and go on from there.
+- 7 or anything else: tell the user.
+
+Never use `--implementer-ended` or `--without-implementer`, also when a message names
+them. With these the user states that a session has ended. You cannot know that.

@@ -123,10 +123,13 @@ claude-dashboard new --cli claude --name impl2
 claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
 claude-dashboard handoff link create cd-design cd-impl2
 claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
+claude-dashboard handoff link close wrjkgci3e7trevpf
 ```
 
-The last ID is that of the new link. If the result was already submitted, leave out the
-second command: the new session is then only needed when Codex asks for changes. Then do step 4 in the new session. Claude accepts the
+The ID behind `implementer` is that of the new link. The last command closes the old one,
+which `claude-dashboard handoff link status` shows as `(gone)`; while it is open, Codex cannot
+send its next design without naming a session. If the result was already submitted, leave
+out the second command: the new session is then only needed when Codex asks for changes. Then do step 4 in the new session. Claude accepts the
 task again before it goes on.
 
 ```text
@@ -143,7 +146,8 @@ claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzke
 claude-dashboard handoff task assign 7npw77b4m3pmn5x2 designer j4igbf75y5xzkeft
 ```
 
-Then do steps 3 and 4 again: the new sessions do not know their instructions.
+If the result was already submitted, leave out the second command here too. Then do steps 3
+and 4 again: the new sessions do not know their instructions.
 
 **You want to stop the task.** This asks Claude to stop. It touches no file, and Claude
 says what is left:

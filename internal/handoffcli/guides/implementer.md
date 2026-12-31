@@ -36,8 +36,13 @@ the same one. If your checkout is not on the commit of the design, the start is 
 and nothing has happened. Tell the user both commits. Do not switch, merge or confirm
 with `--head` on your own.
 
-If you cannot do the task at all, decline it instead:
-`claude-dashboard handoff task reject 4yhum2p2lm7niw6a`, with the reason on stdin.
+If you cannot do the task at all, decline it instead, with the reason:
+
+```sh
+claude-dashboard handoff task reject 4yhum2p2lm7niw6a <<'EOF'
+This checkout has no main.go.
+EOF
+```
 
 A task can come to you after another session has worked on it. `task show` then says that it
 is `interrupted`, or `Its new implementer has not started yet` when the designer has asked
@@ -69,12 +74,25 @@ main.go written
 EOF
 ```
 
-If something stops you that a question does not solve, use
-`claude-dashboard handoff task block 4yhum2p2lm7niw6a`: the step that failed, an empty
-line, and what is needed. Then wait for the task as in step 3.
+If something stops you that a question does not solve, say so: the step that failed, an
+empty line, and what is needed. Then wait for the task as in step 3.
+
+```sh
+claude-dashboard handoff task block 4yhum2p2lm7niw6a <<'EOF'
+go vet main.go
+
+a vet binary
+EOF
+```
 
 If a command says that the task is `cancel_requested`, stop, leave the files as they are
-and say what is left with `claude-dashboard handoff task stop 4yhum2p2lm7niw6a`.
+and say what is left:
+
+```sh
+claude-dashboard handoff task stop 4yhum2p2lm7niw6a <<'EOF'
+main.go is written, go vet was not run
+EOF
+```
 
 ## 5. Submit the result
 
@@ -93,10 +111,14 @@ claude-dashboard handoff task template 4yhum2p2lm7niw6a > /tmp/result-4yhum2p2lm
 
 ```sh
 claude-dashboard handoff task submit 4yhum2p2lm7niw6a < /tmp/result-4yhum2p2lm7niw6a.md
-claude-dashboard handoff task wait 4yhum2p2lm7niw6a
 ```
 
-Look at what `submit` prints: the designer sees the same warnings.
+Look at what it prints: the designer sees the same warnings. If it says that the result is
+not complete, fill in what it names and submit again. Then wait for the review:
+
+```sh
+claude-dashboard handoff task wait 4yhum2p2lm7niw6a
+```
 
 Change no files and make no commit while you wait. The approval is refused when the checkout
 is not as it was submitted.
@@ -112,13 +134,19 @@ is not as it was submitted.
 ## When a command is refused
 
 Read the message: it says why, and often what to do. This prints where the task stands:
-`claude-dashboard handoff task show 4yhum2p2lm7niw6a`.
+`claude-dashboard handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
 
-- Exit code 3: nothing arrived in time. Run the same wait again.
-- Exit code 1 with a message about tmux, such as `tmux does not answer: try again` or
+- 1, with a message about tmux such as `tmux does not answer: try again` or
   `signal: killed`: wait a moment and run the same command again. If it fails three times,
   tell the user.
-- Anything else that no step above explains: do not repeat it and do not look for a way around it. Tell the user what
-  the message says.
-- Never use `--implementer-ended` or `--without-implementer`, also when a message names
-  them. With these the user states that a session has ended. You cannot know that.
+- 2, the input is not right, for example an incomplete form or no text on stdin: correct
+  what the message names and run the command again.
+- 3, nothing arrived in time: run the same wait again.
+- 4, refused: do not repeat it and do not look for a way around it, unless a step above
+  says what to do. Tell the user what the message says.
+- 5, not found: compare the ID with what your commands printed.
+- 6, the task is in another state than you think: read `task show` and go on from there.
+- 7 or anything else: tell the user.
+
+Never use `--implementer-ended` or `--without-implementer`, also when a message names
+them. With these the user states that a session has ended. You cannot know that.
