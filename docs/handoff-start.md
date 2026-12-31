@@ -15,8 +15,9 @@ all this are in [the design notes](handoff.md).
   `claude`, not with the real ones; those may ask you to allow access to tmux or to
   `~/.claude-dashboard`.
 
-Steps 1, 2 and 5 are for you alone: run them in a **normal terminal outside tmux**. In a
-session, turning handoff on and linking are refused. The IDs are examples; use those that your commands print.
+Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you alone: run them in a
+**normal terminal outside tmux**. In a session, turning handoff on and linking are refused. The IDs are examples; use those that your
+commands print.
 
 ## 1. Start both sessions
 
@@ -99,6 +100,73 @@ claude-dashboard handoff task history 4yhum2p2lm7niw6a
 
 When Codex has approved the result, the task is `done` and the changes are in your
 checkout. Look at them and commit them yourself.
+
+## When a task is stuck
+
+This shows the tasks that have waited longer than ten minutes to be accepted. Nothing is
+sent again: look into the Claude session, which may not be waiting.
+
+```sh
+claude-dashboard handoff task list --late 10m
+```
+
+**The Claude session has ended.** `task show` says so:
+
+```text
+Its implementer, session cd-impl, has ended: the work is interrupted. What it reported is kept. Record that with: claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
+```
+
+Start a new session, link it, and give it the task:
+
+```sh
+claude-dashboard new --cli claude --name impl2
+claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
+claude-dashboard handoff link create cd-design cd-impl2
+claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
+```
+
+The last ID is that of the new link. Then do step 4 in the new session. Claude accepts the
+task again before it goes on.
+
+```text
+Task 7npw77b4m3pmn5x2 is interrupted. Its implementer is session cd-impl2, over link j4igbf75y5xzkeft.
+```
+
+**tmux was restarted.** Both sessions are gone. Start them again with the same names,
+confirm the link, and give the task to both:
+
+```sh
+claude-dashboard handoff link confirm j4igbf75y5xzkeft
+claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
+claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
+claude-dashboard handoff task assign 7npw77b4m3pmn5x2 designer j4igbf75y5xzkeft
+```
+
+Then do steps 3 and 4 again: the new sessions do not know their instructions.
+
+**You want to stop the task.** This asks Claude to stop. It touches no file, and Claude
+says what is left:
+
+```sh
+claude-dashboard handoff task cancel 7npw77b4m3pmn5x2
+```
+
+If Claude has ended and cannot answer, add `--without-implementer`.
+
+**It is not known whether Claude has ended.** `task show` says why. Look at that session
+yourself. Only if you are sure that it has ended, repeat a `task cancel` or `task assign`
+that names `--implementer-ended` with that option. The record then says that this is your
+word:
+
+```text
+Task 7npw77b4m3pmn5x2 is cancelled.
+Cancelled by the user at 2026-12-31 03:06:04.
+That its implementer had ended is what the user said: tmux could not tell.
+What is left of the work is not known: the implementer did not report it.
+```
+
+**A command says `tmux does not answer: try again`,** or names a tmux command and
+`signal: killed`. Run it again after a moment.
 
 ## Turn it off
 

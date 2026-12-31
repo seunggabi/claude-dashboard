@@ -227,6 +227,8 @@ What you do yourself (the commands of steps 1 and 3 in a terminal outside tmux):
 2. Tell each agent to run `claude-dashboard handoff guide designer` or `claude-dashboard handoff guide implementer` and to follow it.
 3. Read the design and approve it. At the end, look at the changes and merge or commit them.
 
+If a session ends or a task waits too long, `claude-dashboard handoff task show <task>` says so, and you can give the task to another session or cancel it: see [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck).
+
 `claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary. Guides: [start in one directory](docs/handoff-start.md), [separate worktrees](docs/handoff-worktrees.md).
 
 ### Create Session

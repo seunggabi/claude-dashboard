@@ -50,7 +50,7 @@ If you commit in `~/app` after step 1, the design is written on a commit that th
 does not have. Claude cannot start then, and nothing has happened yet:
 
 ```text
-Error: refused: task xyxdfjj5t7tmirl3 was not started: the design was written on commit f8b52d1840298581c6c0709d2fb242b8413bc4bd, but the checkout is on commit 20cd6a968cf18e0f8f8a91df3e340fab90559309, which has 0 commits more and lacks 1; 0 files differ; if the user agrees to start here, confirm this commit: 20cd6a968cf18e0f8f8a91df3e340fab90559309
+Error: refused: task gh5a47ewoqejmupg was not started: the design was written on commit 85c9c709bf969763b3257391c84369ca01fb893d, but the checkout is on commit c7ad13ae66a909d22c12986ee574129fa5784651, which has 0 commits more and lacks 1; 0 files differ; bring this checkout to the commit of the design or, if the user agrees to start here, repeat the command with --head c7ad13ae66a909d22c12986ee574129fa5784651
 ```
 
 It is best to bring the worktree to the commit of the design and to let Claude accept the
@@ -61,16 +61,16 @@ git -C ~/app-impl merge --ff-only main
 ```
 
 If the difference does not matter, tell Claude to start on its own commit with
-`claude-dashboard handoff task accept xyxdfjj5t7tmirl3 --head 20cd6a968cf18e0f8f8a91df3e340fab90559309`.
+`claude-dashboard handoff task accept gh5a47ewoqejmupg --head c7ad13ae66a909d22c12986ee574129fa5784651`.
 
 ## 4. Review the result
 
-Codex sees the result with `claude-dashboard handoff task show xyxdfjj5t7tmirl3`. It names
+Codex sees the result with `claude-dashboard handoff task show gh5a47ewoqejmupg`. It names
 the directory, both commits and the changed files:
 
 ```text
-Started in /home/u/app-impl, on f8b52d1840298581c6c0709d2fb242b8413bc4bd on impl
-Compared with the start (f8b52d1840298581c6c0709d2fb242b8413bc4bd), now on d74e9e708a2a1ae2b5069b48748210283ea6202e on impl
+Started in /home/u/app-impl, on 85c9c709bf969763b3257391c84369ca01fb893d on impl
+Compared with the start (85c9c709bf969763b3257391c84369ca01fb893d), now on 506314d994b12669d4054739322937ebf4815689 on impl
 Files changed since the start: 2
   added      extra.txt, OUTSIDE THE DESIGN, committed
   modified   main.go, committed
@@ -81,18 +81,33 @@ This shows the changes themselves, committed or not. It leaves out new files tha
 not have yet:
 
 ```sh
-git -C ~/app-impl diff f8b52d1840298581c6c0709d2fb242b8413bc4bd
+git -C ~/app-impl diff 85c9c709bf969763b3257391c84369ca01fb893d
 ```
 
 ## 5. Take over the work
 
-An approval merges nothing, and it does not notice commits that were made after the result
-was submitted. So take the commit that stands behind `now on` in the approved result, not
-the branch:
+An approval merges nothing. It is refused when the worktree is not as it was submitted, for
+example after a later commit:
+
+```text
+Error: task gh5a47ewoqejmupg was not finished: refused: the result was given on commit 506314d994b12669d4054739322937ebf4815689, but the checkout is on commit 6c7e048b807db6e728f08d6acc4b150acc83e406, where these files are different: "extra.txt"; if you have reviewed it as it is, repeat the command with --head 6c7e048b807db6e728f08d6acc4b150acc83e406
+```
+
+Codex then looks at the difference again. It asks for changes, or confirms that commit with
+`claude-dashboard handoff task approve gk5dxmdnorchqpnc --head 6c7e048b807db6e728f08d6acc4b150acc83e406`:
+
+```text
+Task gh5a47ewoqejmupg is done with result gk5dxmdnorchqpnc. Nothing was merged or committed.
+The designer confirmed commit 6c7e048b807db6e728f08d6acc4b150acc83e406 for it.
+```
+
+Commits that are made after the approval are not part of it. So take the approved commit,
+not the branch. It is the one that Codex confirmed or, without `--head`, the one behind
+`now on` in the result:
 
 ```sh
 git -C ~/app-impl status --short
-git merge --ff-only d74e9e708a2a1ae2b5069b48748210283ea6202e
+git merge --ff-only 6c7e048b807db6e728f08d6acc4b150acc83e406
 ```
 
 If the first command prints something, or the list says `not committed`, that part is not in
