@@ -335,7 +335,15 @@ task, whose ID both sides use.
 - **Questions:** a record of kind `task.question` from the implementer pauses an
   `accepted` task: only that task becomes `waiting_answer`. While it waits, more
   questions can follow, which change no state. The ID of the record names the
-  question.
+  question. The designer answers one question with a record of kind `task.answer`,
+  once, with the question in `reply_to`. The answer to the last open question makes
+  the task `accepted` again in the same record; no other record does while one is
+  open. This is decided under the lock, also when several answers come at once. A
+  question stays open over an interruption and can still be answered then.
+- **Waiting for an answer:** the implementer can wait for one task. The wait ends
+  when the task is neither `waiting_answer` nor `blocked` any more, also when it is
+  over, and is refused (exit code 4) when the link of the task is closed, because
+  no answer can come then.
 
 | State | Next, and who may do it |
 |---|---|
@@ -403,22 +411,23 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `approve` and `preview` print the number of done conditions
   (`condition_count`): compare it with the text, because a code block outside a list
   that is not closed can hide some.
-- **Tasks, for the implementer:**
+- **Tasks:**
 
   | Command | User | Implementer | Others |
   |---|---|---|---|
-  | `task wait [--timeout <time>]` | no | of an open link | no |
+  | `task wait [<task>] [--timeout <time>]` | no | of an open link, or of the task | no |
   | `task show <task>` | yes | yes | yes |
   | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |
   | `task progress <task>`, step and what is left on stdin | no | of the task | no |
   | `task ask <task>`, question on stdin | no | of the task | no |
+  | `task answer <question>`, answer on stdin | no | no | designer of the task |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
-  and attachments, how it was started, how far it is, and the reason of a
-  rejection. A newer version is only named: it is not part of the task.
+  and attachments, how it was started, how far it is, all questions with their answers, and
+  the reason of a rejection. A newer version is only named: it is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

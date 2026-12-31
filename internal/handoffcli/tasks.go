@@ -72,8 +72,8 @@ func runTaskWait(in invocation) (result, error) {
 	if args, _, err = options(args); err != nil {
 		return result{}, err
 	}
-	if len(args) > 0 {
-		return result{}, Invalid("unexpected argument %q", args[0])
+	if len(args) > 1 {
+		return result{}, Invalid("unexpected argument %q", args[1])
 	}
 	timeout := defaultWait
 	if set {
@@ -88,7 +88,10 @@ func runTaskWait(in invocation) (result, error) {
 	if who.user {
 		return result{}, Refused("only an implementer session can wait for a task")
 	}
-	tasks, err := waitForTasks(in.ctx, in.store, who, timeout)
+	if len(args) == 1 {
+		return waitForAnswer(in, who, args[0], timeout)
+	}
+	tasks, err := waitForTasks(in, who, timeout)
 	if err != nil {
 		return result{}, err
 	}
@@ -125,54 +128,46 @@ func runTaskWait(in invocation) (result, error) {
 	}, nil
 }
 
-// waitForTasks returns as soon as a task waits for the session. It writes
-// nothing, so a task is returned again until it is accepted or rejected.
+// poll returns as soon as ready says yes or fails. It writes nothing. After the
+// timeout, late says why that may be.
 //
 // It looks at the state and not at arrivals, so nothing can come unseen between
 // two looks. The whole log is only read again when something was added to it.
-func waitForTasks(ctx context.Context, store *handoff.Store, who actor, timeout time.Duration) ([]handoff.Task, error) {
-	type answer struct {
-		tasks []handoff.Task
-		err   error
-	}
-	done := make(chan answer, 1)
+func poll(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) error {
+	done := make(chan error, 1)
 	// Aside, since a look can itself wait for the lock of the mailbox.
-	go func() {
-		tasks, err := pollTasks(ctx, store, who, timeout)
-		done <- answer{tasks, err}
-	}()
+	go func() { done <- pollNow(ctx, store, timeout, ready, late) }()
 	select {
-	case a := <-done:
-		return a.tasks, a.err
+	case err := <-done:
+		return err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 }
 
-func pollTasks(ctx context.Context, store *handoff.Store, who actor, timeout time.Duration) ([]handoff.Task, error) {
+func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) error {
 	deadline := time.Now().Add(timeout)
-	self := who.caller.Instance
 	var st *handoff.State
 	var seen uint64 // the highest sequence in st
 	for {
 		// It may be turned off meanwhile, and then nothing arrives any more.
 		if on, err := store.Enabled(); err != nil {
-			return nil, err
+			return err
 		} else if !on {
-			return nil, handoff.ErrNotEnabled
+			return handoff.ErrNotEnabled
 		}
 		news := st == nil
 		if !news {
 			page, err := store.List(handoff.Query{After: seen, Limit: 1})
 			if err != nil {
-				return nil, err
+				return err
 			}
 			news = len(page.Records)+len(page.Damaged) > 0
 		}
 		if news {
 			var err error
 			if st, err = store.State(); err != nil {
-				return nil, err
+				return err
 			}
 			for _, r := range st.Records {
 				seen = max(seen, r.Seq)
@@ -180,23 +175,87 @@ func pollTasks(ctx context.Context, store *handoff.Store, who actor, timeout tim
 			for _, d := range st.Damaged {
 				seen = max(seen, d.Seq)
 			}
-			if tasks := st.Waiting(self); len(tasks) > 0 {
-				return tasks, nil
-			}
-			if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
-				return nil, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
+			if ok, err := ready(st); ok || err != nil {
+				return err
 			}
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return nil, TimedOut("no task arrived within %s%s", timeout, whyNone(st, who))
+			return TimedOut("nothing arrived within %s%s", timeout, late(st))
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(min(left, waitStep)):
 		}
 	}
+}
+
+// waitForTasks waits until the session can accept a task. It returns the same
+// task again until that is accepted or rejected.
+func waitForTasks(in invocation, who actor, timeout time.Duration) (tasks []handoff.Task, err error) {
+	self := who.caller.Instance
+	var found []handoff.Task
+	err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if found = st.Waiting(self); len(found) > 0 {
+			return true, nil
+		}
+		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
+			return false, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
+		}
+		return false, nil
+	}, func(st *handoff.State) string { return whyNone(st, who) })
+	if err != nil {
+		return nil, err // found may still be written to
+	}
+	return found, nil
+}
+
+// waitForAnswer waits until a task of the session neither waits for an answer nor
+// is blocked: it can go on, or it is over.
+func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (result, error) {
+	paused := func(t handoff.Task) bool {
+		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
+	}
+	err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if _, err := st.TaskVersion(id); err != nil {
+			return false, err
+		}
+		t, _ := st.Task(id)
+		if who.caller.Instance == "" || t.Assignee.ID != who.caller.Instance {
+			return false, Refused("session %s is not the implementer of task %s", who.caller.Name, id)
+		}
+		if t.Damaged {
+			return false, fmt.Errorf("%w: task %s accepts no records", handoff.ErrDamaged, id)
+		}
+		if !paused(t) {
+			return true, nil
+		}
+		if l, err := st.Link(t.Link); err != nil {
+			return false, err
+		} else if l.Closed {
+			return false, Refused("task %s is %s, and link %s is closed: no answer can arrive", id, t.State, l.ID)
+		}
+		return false, nil
+	}, func(st *handoff.State) string {
+		t, _ := st.Task(id)
+		text := fmt.Sprintf("; task %s is still %s", id, t.State)
+		if l, err := st.Link(t.Link); err == nil && l.Reason(l.Server) != "" {
+			text += "; link " + l.ID + " delivers nothing: " + l.Reason(l.Server)
+		}
+		return text
+	})
+	if err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	t, _ := st.Task(id)
+	return answered(in, t, func(w io.Writer, _ *handoff.State) {
+		fmt.Fprintf(w, "Task %s is %s. Read what was sent with: claude-dashboard handoff task show %s\n", id, t.State, id)
+	})
 }
 
 // whyNone names what may keep tasks from the session: links that deliver nothing
@@ -266,6 +325,33 @@ func oneTask(args []string) (string, error) {
 	return args[0], noEmpty(args)
 }
 
+// runTaskAnswer is given the question, which tells the task.
+func runTaskAnswer(in invocation) (result, error) {
+	args, _, err := options(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	if len(args) != 1 {
+		return result{}, Invalid("name one question by its ID: see \"handoff task show\"")
+	}
+	if err := noEmpty(args); err != nil {
+		return result{}, err
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return result{}, err
+	}
+	question := args[0]
+	task, err := st.QuestionTask(question)
+	if err != nil {
+		return result{}, err
+	}
+	in.args = []string{task}
+	return tell(in, handoff.RoleDesigner, func(_, server string, by handoff.Party, body string) (handoff.Task, error) {
+		return in.store.AnswerQuestion(question, server, by, body)
+	}, "The answer")
+}
+
 func runTaskShow(in invocation) (result, error) {
 	id, err := oneTask(in.args)
 	if err != nil {
@@ -311,6 +397,11 @@ func runTaskShow(in invocation) (result, error) {
 			}
 			for _, q := range st.Questions(id) {
 				writeQuoted(w, "Question "+q.ID, q.Text)
+				if q.Answer == nil {
+					fmt.Fprintln(w, "No answer yet.")
+				} else {
+					writeQuoted(w, "Answer", q.Answer.Text)
+				}
 			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {

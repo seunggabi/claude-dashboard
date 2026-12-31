@@ -129,3 +129,116 @@ func TestQuestionsPauseOneTask(t *testing.T) {
 		t.Errorf("interrupted: %v", err)
 	}
 }
+
+func TestAnswersLetTheTaskGoOn(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	ask := func() string {
+		t.Helper()
+		id, _, err := s.AskQuestion(task.ID, l.Server, l.Implementer, "?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	answer := func(question string, by Party) (Task, error) {
+		return s.AnswerQuestion(question, l.Server, by, "답\n")
+	}
+	want := func(when string, state TaskState, open int) {
+		t.Helper()
+		if got, _ := mustState(t, s).Task(task.ID); got.State != state || len(got.Open) != open || got.Damaged {
+			t.Errorf("%s: %+v", when, got)
+		}
+	}
+	one, two := ask(), ask()
+	for name, tc := range map[string]struct {
+		question string
+		by       Party
+		want     error
+	}{
+		"implementer":    {one, l.Implementer, ErrRefused},
+		"user":           {one, user, ErrRefused},
+		"unknown":        {NewID(), l.Designer, ErrNotFound},
+		"not a question": {task.ID, l.Designer, ErrNotFound},
+	} {
+		if _, err := answer(tc.question, tc.by); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := s.AnswerQuestion(one, l.Server, l.Designer, " "); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty: %v", err)
+	}
+	// Nothing goes on past an open question, whatever the kind of the record.
+	for _, d := range []Draft{
+		{Kind: "status", State: StateAccepted},
+		{Kind: KindTaskAnswer, State: StateAccepted, ReplyTo: one},
+	} {
+		d.Link, d.Task, d.From, d.To = l.ID, task.ID, l.Designer, l.Implementer
+		if _, err := s.Append(d, nil); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s: %v", d.Kind, err)
+		}
+	}
+	want("asked twice", StateWaitingAnswer, 2)
+	if _, err := answer(two, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	want("one answer", StateWaitingAnswer, 1)
+	if _, err := answer(two, l.Designer); !errors.Is(err, ErrConflict) {
+		t.Errorf("answered twice: %v", err)
+	}
+	if _, err := answer(one, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	want("all answers", StateAccepted, 0)
+	if q := mustState(t, s).Questions(task.ID); len(q) != 2 || q[0].Answer == nil || q[0].Answer.Text != "답\n" || q[1].Answer.By != RoleDesigner {
+		t.Errorf("got %+v", q)
+	}
+
+	// All answers at once: each is stored, and the last one lets the task go on.
+	var ids []string
+	for range 5 {
+		ids = append(ids, ask())
+	}
+	var wg sync.WaitGroup
+	for _, id := range append(ids, ids...) { // each one twice
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := answer(id, l.Designer); err != nil && !errors.Is(err, ErrConflict) {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	want("many answers", StateAccepted, 0)
+	answers := 0
+	for _, r := range mustState(t, s).Records {
+		if r.Kind == KindTaskAnswer {
+			answers++
+		}
+	}
+	if answers != 7 {
+		t.Errorf("%d answers", answers)
+	}
+
+	// A question stays open over an interruption, and over a new start.
+	late := ask()
+	enter(t, s, l, task.ID, StateInterrupted, l.Designer, l.Implementer)
+	want("interrupted", StateInterrupted, 1)
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil {
+		t.Fatal(err)
+	}
+	next := ask()
+	if _, err := answer(next, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	want("an older one is open", StateWaitingAnswer, 1)
+	if _, err := answer(late, l.Designer); err != nil {
+		t.Fatal(err)
+	}
+	want("none is open", StateAccepted, 0)
+	ask()
+	enter(t, s, l, task.ID, StateCancelRequested, l.Designer, l.Implementer)
+	if _, err := answer(mustState(t, s).Questions(task.ID)[9].ID, l.Designer); !errors.Is(err, ErrConflict) {
+		t.Errorf("a cancel was requested: %v", err)
+	}
+}

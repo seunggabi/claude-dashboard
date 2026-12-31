@@ -3,6 +3,7 @@ package handoff
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -391,6 +392,21 @@ func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
 		default:
 			return conflict("wait for an answer")
 		}
+	case KindTaskAnswer:
+		switch {
+		case d.From.Role != RoleDesigner:
+			return refused("only its designer answers questions")
+		case !slices.Contains(t.Open, d.ReplyTo):
+			return fmt.Errorf("%w: task %s: question %s is not open", ErrConflict, t.ID, d.ReplyTo)
+		case !slices.Contains([]TaskState{StateWaitingAnswer, StateAccepted, StateBlocked, StateInterrupted}, t.State):
+			return conflict("get an answer")
+		case d.State != t.afterAnswer(d.ReplyTo):
+			return fmt.Errorf("%w: task %s goes on with the answer to its last open question, and only then", ErrConflict, t.ID)
+		}
+		return nil
+	}
+	if t.State == StateWaitingAnswer && d.State == StateAccepted && len(t.Open) > 0 {
+		return fmt.Errorf("%w: task %s has open questions: %s", ErrConflict, t.ID, strings.Join(t.Open, ", "))
 	}
 	return nil
 }

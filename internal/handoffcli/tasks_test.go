@@ -581,6 +581,64 @@ func TestAskAboutATask(t *testing.T) {
 	}
 }
 
+func TestAnswerAndGoOn(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.started(designText)
+	first, second := s.ask(task, "Which port?"), s.ask(task, "And TLS?")
+	cmd := []string{"task", "answer", first}
+	refuseText(t, 4, "only the designer session", cmd...)
+	s.as("impl", func() {
+		refuseText(t, 4, "only its designer", cmd...)
+		refuse(t, 3, "task "+task+" is still waiting_answer", "task", "wait", task, "--timeout", "0s")
+	})
+	s.as("design", func() {
+		refuseText(t, 2, "empty", "task", "answer", "")
+		refuseText(t, 2, "one question", "task", "answer")
+		refuseText(t, 5, "", "task", "answer", handoff.NewID())
+		refuseText(t, 5, task, "task", "answer", task)
+		refuse(t, 4, "not the implementer of task", "task", "wait", task)
+	})
+	refuse(t, 4, "only an implementer", "task", "wait", task)
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("design", func() { refuseText(t, 4, "paused", cmd...) })
+	s.as("impl", func() { refuse(t, 3, "paused by the user", "task", "wait", task, "--timeout", "0s") })
+	must[linkReply](t, "link", "resume", l.ID)
+
+	wait := s.start("impl", "task", "wait", task, "--timeout", "60s", "--json")
+	s.as("design", func() { mustSay(t, "8080\x1b[1m", cmd...) })
+	time.Sleep(2 * waitStep)
+	wait.running() // one is still open
+	s.as("design", func() {
+		refuseText(t, 6, "is not open", cmd...)
+		mustSay(t, "yes", "task", "answer", second)
+	})
+	code, r := wait.end()
+	if code != 0 || !strings.Contains(string(r.Data), `"state":"accepted"`) {
+		t.Errorf("exit %d, %s, %+v", code, r.Data, r.Error)
+	}
+	s.as("impl", func() {
+		if text := plain(t, "task", "show", task); !strings.Contains(text, "Question "+first+":\n| Which port?\nAnswer:\n| 8080\\x1b[1m\n") {
+			t.Errorf("got %s", text)
+		}
+		mustSay(t, "server\nclient", "task", "progress", task)
+		refuse(t, 5, "", "task", "wait", handoff.NewID())
+	})
+
+	question := s.ask(task, "One more?")
+	closed := s.start("impl", "task", "wait", task, "--timeout", "60s", "--json")
+	time.Sleep(2 * waitStep)
+	closed.running()
+	must[linkReply](t, "link", "close", l.ID)
+	if code, r := closed.end(); code != 4 || !strings.Contains(r.Error.Message, "is closed") {
+		t.Errorf("exit %d, %+v", code, r.Error)
+	}
+	s.as("design", func() { refuseText(t, 4, "closed", "task", "answer", question) })
+	damage(t, question)
+	s.as("design", func() { refuseText(t, 7, question, "task", "answer", question) })
+	s.as("impl", func() { refuse(t, 7, task, "task", "wait", task) })
+}
+
 // refuseAnswers tries to accept and to reject a task.
 func (s *testServer) refuseAnswers(exit int, text, task string) {
 	s.t.Helper()
