@@ -21,6 +21,10 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # The Makefile has compiler flags; a cache made with others is of no use.
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
