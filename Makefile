@@ -40,3 +40,4 @@ tidy:
 
 demo: build
 	vhs demo/demo.tape
+	vhs demo/handoff.tape

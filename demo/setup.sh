@@ -1,21 +1,55 @@
 # Prepares a throwaway environment for recording demo/demo.gif.
 # Sourced by demo.tape from the repository root; not meant to be run directly.
 
-# demo.tape writes its screenshots here.
-mkdir -p demo/shots
+. demo/env.sh || return
 
-# A temporary HOME and tmux socket keep the recording away from real config and sessions.
-export HOME="$(mktemp -d)"
-export TMUX_TMPDIR="$HOME"
-export PATH="$PWD/demo/stub:$PWD/bin:$PATH"
+mkdir -p "$HOME/code/api-server/internal/auth" "$HOME/code/web-app" "$HOME/code/infra" "$HOME/code/payments"
+cat > "$HOME/code/api-server/internal/auth/login.go" <<'END'
+package auth
 
-mkdir -p "$HOME/code/api-server" "$HOME/code/web-app" "$HOME/code/infra"
-git init -q -b feat/rate-limit "$HOME/code/api-server"
-git init -q -b feat/settings-forms "$HOME/code/web-app"
-git init -q -b main "$HOME/code/infra"
+import "net/http"
+
+// Login checks the password and starts a session.
+func Login(w http.ResponseWriter, r *http.Request) {
+	user, err := check(r)
+	if err != nil {
+		http.Error(w, "wrong user or password", http.StatusUnauthorized)
+		return
+	}
+	start(w, user)
+}
+END
+demo_repo "$HOME/code/api-server" feat/rate-limit
+demo_repo "$HOME/code/web-app" feat/settings-forms
+demo_repo "$HOME/code/infra" main
+demo_repo "$HOME/code/payments" fix/retry
+
+# Uncommitted work for the git changes view (g): a changed file and a new one.
+cat > "$HOME/code/api-server/internal/auth/login.go" <<'END'
+package auth
+
+import "net/http"
+
+// Login checks the password and starts a session. It allows five tries per minute.
+func Login(w http.ResponseWriter, r *http.Request) {
+	if !limit.Allow(r.RemoteAddr) {
+		http.Error(w, "too many tries, wait a minute", http.StatusTooManyRequests)
+		return
+	}
+	user, err := check(r)
+	if err != nil {
+		http.Error(w, "wrong user or password", http.StatusUnauthorized)
+		return
+	}
+	start(w, user)
+}
+END
+printf 'package auth\n' > "$HOME/code/api-server/internal/auth/limit.go"
+
 tmux new-session -d -s cd-api-server -c "$HOME/code/api-server" "claude working"
 tmux new-session -d -s cd-web-app -c "$HOME/code/web-app" "claude waiting"
 tmux new-session -d -s cd-infra -c "$HOME/code/infra" "claude idle"
+tmux new-session -d -s cd-payments -c "$HOME/code/payments" "codex working"
 
 claude-dashboard setup >/dev/null 2>&1
 
@@ -38,4 +72,4 @@ demo_log "$HOME/code/web-app" \
 
 cd "$HOME/code"
 PS1='$ '
-clear
+echo "demo ready"
