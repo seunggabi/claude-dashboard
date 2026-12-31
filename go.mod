@@ -1,6 +1,10 @@
 module github.com/seunggabi/claude-dashboard
 
-go 1.24.2
+go 1.25.0
+
+// The version that CI and the releases build with (actions/setup-go reads this line). Keep
+// it at the newest patch of a Go version that still gets security fixes.
+toolchain go1.27.5
 
 require (
 	github.com/charmbracelet/bubbles v0.21.1

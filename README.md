@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![GitHub Stars](https://img.shields.io/github/stars/seunggabi/claude-dashboard?style=social)](https://github.com/seunggabi/claude-dashboard/stargazers)
 [![CI](https://github.com/seunggabi/claude-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/seunggabi/claude-dashboard/actions/workflows/ci.yml)
-[![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)](https://go.dev)
 [![Latest Release](https://img.shields.io/github/v/release/seunggabi/claude-dashboard?color=blue)](https://github.com/seunggabi/claude-dashboard/releases)
 [![tmux](https://img.shields.io/badge/tmux-required-1BB91F)](https://github.com/tmux/tmux)
 
@@ -420,10 +420,10 @@ claude-dashboard --help                # Show help
 ## Requirements
 
 - **tmux** (session backend)
-- **macOS or Linux**
+- **macOS or Linux** (the released binaries need macOS 13 or later)
 - **Claude Code** (`claude`) or **Codex CLI** (`codex`), whichever you want to run; the handoff needs both
 - **git** (only for the git changes view and the handoff)
-- **Go 1.24.2+** (only for building from source)
+- **Go 1.25+** (only for building from source)
 
 ```bash
 # macOS
