@@ -34,6 +34,7 @@ type Session struct {
 	Path      string
 	Branch    string // git branch checked out in Path, "" outside a repository
 	Agent     string // CLI the session runs: one of tmux.AgentNames
+	NoAgent   bool   // no agent process was found: Agent is a guess from the session name
 	Managed   bool   // true = tmux session (can attach/detach), false = terminal process (read-only)
 	NoProcess bool   // ps did not answer: Agent may be "", CPU and Memory are not known
 }

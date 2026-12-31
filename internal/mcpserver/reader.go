@@ -172,11 +172,17 @@ func unsure(sessions []session.Session) bool {
 	return !managed
 }
 
-// withUnknown replaces a status that is a guess.
+// unknownCLI stands for a CLI that was not found.
+const unknownCLI = "unknown"
+
+// withUnknown replaces a status and a CLI that are a guess.
 func withUnknown(sessions []session.Session) []session.Session {
 	for i := range sessions {
 		if sessions[i].NoStatus {
 			sessions[i].Status = session.StatusUnknown
+		}
+		if sessions[i].NoAgent || sessions[i].Agent == "" {
+			sessions[i].Agent = unknownCLI
 		}
 	}
 	return sessions

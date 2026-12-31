@@ -391,3 +391,34 @@ func TestCancelOfOthers(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// The shell of a codex session stays when codex ends. Its name says nothing about the CLI.
+func TestEndedAgent(t *testing.T) {
+	f := newFake(t)
+	f.write("list", listing(row{name: "cd-rev", quiet: time.Hour, path: "/w/rev"}))
+	c := f.connect()
+	clis := func(cli string) string {
+		var got listOutput
+		call(t, c, "list_sessions", map[string]any{"cli": cli}, &got)
+		out := ""
+		for _, s := range got.Sessions {
+			out += s.Name + "=" + s.CLI
+		}
+		return out
+	}
+	f.write("ps", "PID PPID TTY %CPU %MEM ARGS\n100 1 ttys900 0.0 0.0 sh\n101 100 ttys900 0.0 0.0 codex\n")
+	if got := clis("codex"); got != "cd-rev=codex" {
+		t.Errorf("while codex runs: %q", got)
+	}
+	f.write("ps", "PID PPID TTY %CPU %MEM ARGS\n100 1 ttys900 0.0 0.0 sh\n")
+	for range 2 {
+		if got := clis("claude") + clis("codex") + clis("unknown"); got != "cd-rev=unknown" {
+			t.Errorf("after codex ended: %q", got)
+		}
+		f.program("ps", "exit 1") // what was a guess stays one
+	}
+	var got getOutput
+	if text, _ := call(t, c, "get_session", map[string]any{"name": "cd-rev"}, &got); got.Session.CLI != "unknown" || !strings.Contains(text, "may have ended") {
+		t.Errorf("get_session: %s", text)
+	}
+}
