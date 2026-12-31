@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -78,9 +79,12 @@ func (p Problem) String() string {
 	return out
 }
 
-// DesignError lists everything that is wrong with a design. It is an ErrInvalid.
+// DesignError lists everything that is wrong with a design, or with the text that
+// what names. It is an ErrInvalid.
 type DesignError struct {
 	Problems []Problem
+
+	what string // "" for a design
 }
 
 func (e *DesignError) Error() string {
@@ -88,7 +92,7 @@ func (e *DesignError) Error() string {
 	for i, p := range e.Problems {
 		lines[i] = p.String()
 	}
-	return "the design is not complete:\n  " + strings.Join(lines, "\n  ")
+	return "the " + cmp.Or(e.what, "design") + " is not complete:\n  " + strings.Join(lines, "\n  ")
 }
 
 func (e *DesignError) Unwrap() error { return ErrInvalid }
@@ -121,7 +125,7 @@ func CheckDesign(body string) error {
 		return err
 	}
 	if _, problems := parseDesign(body); len(problems) > 0 {
-		return &DesignError{problems}
+		return &DesignError{Problems: problems}
 	}
 	return nil
 }
@@ -381,18 +385,40 @@ func isHeading(text string) bool {
 	return level > 0
 }
 
-// parseDesign reads the sections of a design. A section starts at its "##"
-// heading and ends at the next heading of level one or two.
+// parseDesign reads the sections of a design.
 func parseDesign(body string) (designText, []Problem) {
 	var d designText
+	title, sections, at, problems := splitSections(body, designSections)
+	d.title = title
+	for _, name := range designSections {
+		if p, ok := emptySection(name, sections, at); ok {
+			problems = append(problems, p)
+			continue
+		}
+		switch name {
+		case SectionFiles:
+			problems = append(problems, d.readPaths(at[name], sections[name])...)
+		case SectionConditions:
+			problems = append(problems, d.readConditions(at[name], sections[name])...)
+		}
+	}
+	d.goal = sectionText(sections[SectionGoal])
+	d.outOfScope = sectionText(sections[SectionOutOfScope])
+	d.commands = sectionText(sections[SectionCommands])
+	return d, problems
+}
+
+// splitSections splits a text into the sections with these names. A section
+// starts at its "##" heading and ends at the next heading of level one or two. at
+// holds the line of each heading.
+func splitSections(body string, names []string) (title string, sections map[string][]line, at map[string]int, problems []Problem) {
 	lines, problems := scanLines(body)
-	sections := map[string][]line{}
-	at := map[string]int{} // line of the heading
+	sections, at = map[string][]line{}, map[string]int{}
 	current := ""
 	for _, l := range lines {
-		level, title := 0, ""
+		level, text := 0, ""
 		if !l.code {
-			level, title = heading(l.text)
+			level, text = heading(l.text)
 		}
 		if level != 1 && level != 2 {
 			if current != "" {
@@ -402,39 +428,35 @@ func parseDesign(body string) (designText, []Problem) {
 		}
 		current = ""
 		if level == 1 {
-			if d.title == "" {
-				d.title = title
+			if title == "" {
+				title = text
 			}
 			continue
 		}
-		name := strings.TrimSpace(strings.TrimSuffix(title, ":"))
-		i := slices.IndexFunc(designSections, func(s string) bool { return strings.EqualFold(s, name) })
+		name := strings.TrimSpace(strings.TrimSuffix(text, ":"))
+		i := slices.IndexFunc(names, func(s string) bool { return strings.EqualFold(s, name) })
 		if i < 0 {
 			continue // a section of the author's own
 		}
-		current = designSections[i]
+		current = names[i]
 		if at[current] > 0 {
 			problems = append(problems, Problem{l.n, current, "the heading is used twice"})
 		} else {
 			at[current] = l.n
 		}
 	}
-	for _, name := range designSections {
-		switch {
-		case at[name] == 0:
-			problems = append(problems, Problem{Section: name, Reason: `missing, add the heading "## ` + name + `"`})
-		case blank(sections[name]):
-			problems = append(problems, Problem{at[name], name, "empty"})
-		case name == SectionFiles:
-			problems = append(problems, d.readPaths(at[name], sections[name])...)
-		case name == SectionConditions:
-			problems = append(problems, d.readConditions(at[name], sections[name])...)
-		}
+	return title, sections, at, problems
+}
+
+// emptySection reports a section that is missing or says nothing.
+func emptySection(name string, sections map[string][]line, at map[string]int) (Problem, bool) {
+	switch {
+	case at[name] == 0:
+		return Problem{Section: name, Reason: `missing, add the heading "## ` + name + `"`}, true
+	case blank(sections[name]):
+		return Problem{at[name], name, "empty"}, true
 	}
-	d.goal = sectionText(sections[SectionGoal])
-	d.outOfScope = sectionText(sections[SectionOutOfScope])
-	d.commands = sectionText(sections[SectionCommands])
-	return d, problems
+	return Problem{}, false
 }
 
 var noSpace = strings.NewReplacer(" ", "", "\t", "")
