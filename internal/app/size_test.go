@@ -142,7 +142,7 @@ func TestHelpScrolls(t *testing.T) {
 		return m
 	}
 	open := send(resize(Model{cfg: config.DefaultConfig()}, 80, 24), key("?"))
-	contains(t, screen(open), "Help - Keybindings", "Navigation", "Create new session", hint)
+	contains(t, screen(open), "Help - Keybindings", "Navigation", "Create new session", hint, "esc/q:close")
 	lacks(t, screen(open), "Force quit")
 
 	for name, keys := range map[string][]tea.KeyMsg{
@@ -164,8 +164,8 @@ func TestHelpScrolls(t *testing.T) {
 		}
 		// All of it fits: nothing to scroll.
 		tall := screen(resize(end, 80, 50))
-		contains(t, tall, "Navigation", "Force quit")
-		lacks(t, tall, hint)
+		contains(t, tall, "Navigation", "Force quit", "esc/q:close")
+		lacks(t, tall, hint, "q:quit")
 		// It opens at the top again, and closes with the same keys as before.
 		for _, k := range []tea.KeyMsg{key("?"), key("q"), {Type: tea.KeyEsc}} {
 			closed := send(end, k)

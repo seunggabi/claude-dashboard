@@ -89,9 +89,9 @@ func hints(context string) string {
 	case "confirm":
 		return "y:confirm  n:cancel"
 	case "help":
-		return "esc:close  q:quit"
+		return "esc/q:close"
 	case "long help":
-		return "↑/↓/j/k:scroll  pgup/pgdn:page  esc:close"
+		return "↑/↓/j/k:scroll  pgup/pgdn:page  esc/q:close"
 	case "filter":
 		return "enter:apply  esc:clear"
 	default:
