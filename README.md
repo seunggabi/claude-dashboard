@@ -128,10 +128,10 @@ agent9s is `claude-dashboard` under a new name, since it manages Codex sessions 
 - **The command `claude-dashboard`** is installed next to `agent9s` and does the same. Hooks, key bindings, the status bar, aliases and registered MCP servers that call it keep working.
 - **Your files stay where they are.** Settings and handoff records in `~/.claude-dashboard` are used there; nothing is moved or copied. Users without that directory get `~/.agent9s`. To move it yourself, close all dashboards and agents first, then rename the whole directory.
 - **Environment variables** work under both names: `AGENT9S_NO_SETUP` and `CLAUDE_DASHBOARD_NO_SETUP`, `AGENT9S_NO_STAR` and `CLAUDE_DASHBOARD_NO_STAR`.
-- **`agent9s setup`** replaces the old block in `~/.tmux.conf` and renames the old hooks in `~/.claude/settings.json`; it adds no second set. Lines and hooks that you wrote yourself are left alone. The old helper scripts stay in `~/.local/bin/`; once setup has run, you can delete the files there that start with `claude-dashboard-`.
+- **`agent9s setup`** replaces the old block in `~/.tmux.conf` and renames the old hooks in `~/.claude/settings.json`; it adds no second set. Lines that call a helper script are replaced too; other lines, and hooks that call the command in another way, such as with a path, are left alone. The old helper scripts stay in `~/.local/bin/`. Delete those that start with `claude-dashboard-` only when no other file calls them.
 - **Running sessions** are not touched. Their names still start with `cd-`.
 
-The repository and the Homebrew formula still have the old name.
+The repository and the Homebrew formula still have the old name. Once the repository is renamed, the old status bar script no longer announces new versions: run `agent9s setup` before that.
 
 ## Why agent9s
 
@@ -509,7 +509,8 @@ The Makefile sets the compiler flag `-gcflags=all=-d=mergelocals=0` against the 
 
 ```
 agent9s/
-├── cmd/agent9s/   # CLI entry point, argument parsing, tests of the whole program
+├── cmd/           The commands agent9s and claude-dashboard (old name), both start internal/cli
+├── internal/cli/  # CLI entry point, argument parsing, tests of the whole program
 ├── internal/
 │   ├── app/                # Bubble Tea model: keys, refresh, attach, notifications
 │   ├── ui/                 # Views: list, detail, overview, logs, form, help, handoff

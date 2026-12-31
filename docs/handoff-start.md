@@ -13,7 +13,7 @@ all this are in [the design notes](handoff.md).
 - Nothing is typed into a session, and nothing is merged or committed for you.
 - This guide was run from start to finish with stand-in programs named `codex` and
   `claude`, not with the real ones; those may ask you to allow access to tmux or to
-  `~/.agent9s`.
+  `~/.agent9s` (`~/.claude-dashboard` if you had it before the rename).
 
 Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you: run them in a
 **normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
