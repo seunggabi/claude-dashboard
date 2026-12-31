@@ -183,10 +183,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		if m.view == ViewLogs {
-			m.logView.SetSize(m.width, m.height)
+			m.logView.SetSize(m.width, m.textHeight())
 		}
 		if m.view == ViewDoc {
-			m.doc.SetSize(m.width, m.height)
+			m.doc.SetSize(m.width, m.textHeight())
 		}
 		if m.linked() {
 			m.showCursor()
@@ -418,7 +418,8 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "g":
 		if s, ok := m.selected(); ok {
 			m.view = ViewLogs
-			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.height)
+			m.logView = ui.NewLogView(s.Name+" (git changes)", m.width, m.textHeight())
+			m.logView.Git = true
 			m.logSeq++
 			seq := m.logSeq
 			return m, func() tea.Msg {
@@ -644,19 +645,17 @@ func (m Model) View() string {
 	}
 
 	// Main content
-	contentHeight := m.height - 4 // title + status + help
+	contentHeight := max(1, m.height-m.extraLines())
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
+		// A question or an error takes a row, which may be the one of the cursor.
+		scrollOffset := max(m.scrollOffset, m.cursor-visibleRows+1)
 		content := ""
 		if m.linked() {
-			contentHeight = m.height - m.extraLines()
-			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, m.scrollOffset, visibleRows)
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, scrollOffset, visibleRows)
 		} else {
-			if len(m.handoff.Notices) > 0 {
-				contentHeight--
-			}
-			content = ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+			content = ui.RenderDashboard(sessions, m.cursor, m.width, scrollOffset, visibleRows)
 		}
 		b.WriteString(content)
 		lines := strings.Count(content, "\n")
@@ -668,7 +667,7 @@ func (m Model) View() string {
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
 			if row, linked := m.handoff.Rows[s.Name]; linked {
-				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, m.height-m.extraLines()))
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, contentHeight))
 			} else {
 				b.WriteString(ui.RenderDetail(&s, m.width))
 			}
@@ -685,28 +684,48 @@ func (m Model) View() string {
 		b.WriteString(strings.Repeat("\n", max(0, contentHeight-strings.Count(content, "\n"))))
 	}
 
+	return m.fit(b.String(), m.footer())
+}
+
+// fit joins the title line with what follows it and the footer to a screen that is
+// never higher than the terminal: Bubble Tea would leave out the title then.
+func (m Model) fit(text, footer string) string {
+	lines, foot := strings.Split(text, "\n"), strings.Split(footer, "\n")
+	if room := max(1, m.height-len(foot)); len(lines) > room {
+		if m.view == ViewHelp && room > 3 { // its end has the keys for linked sessions
+			lines = append(lines[:3:3], lines[len(lines)-room+3:]...)
+		}
+		lines = lines[:room]
+	}
+	foot = foot[max(0, min(len(foot), len(lines)+len(foot)-m.height)):]
+	return strings.Join(append(lines, foot...), "\n")
+}
+
+// footer is what every view has at the bottom. On a narrow terminal the key hints
+// take more than one line.
+func (m Model) footer() string {
+	var b strings.Builder
+
 	// Confirm overlay
 	if m.killTargets != nil {
-		b.WriteString("\n")
 		b.WriteString(styles.Confirm.Render("  " + m.confirmMsg))
+		b.WriteString("\n")
 	}
 
-	// Error. Not at the top: when the key hints need two lines, the screen is too
-	// tall, and Bubble Tea leaves out its first lines.
+	// Error
 	if m.err != nil {
-		b.WriteString("\n")
 		b.WriteString(styles.Error.Render(fmt.Sprintf("  Error: %v", m.err)))
+		b.WriteString("\n")
 	}
 
 	// Filter bar
 	if m.filtering {
-		b.WriteString("\n")
 		b.WriteString(fmt.Sprintf("  / %s", m.filterText.View()))
+		b.WriteString("\n")
 	}
 
 	// Status bar
-	viewName := m.viewName()
-	b.WriteString("\n")
+	viewName, sessions := m.viewName(), m.filteredSessions()
 	filter := m.filterLabel()
 	if m.linked() {
 		filter = ui.FitFilter(m.width, len(sessions), viewName, filter)
@@ -715,7 +734,7 @@ func (m Model) View() string {
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {
-	case m.view == ViewDoc:
+	case m.view == ViewDoc, m.view == ViewLogs:
 		helpContext = "logs" // the same keys
 	case m.killTargets != nil:
 		helpContext = "confirm"
@@ -736,6 +755,9 @@ func (m Model) viewName() string {
 	case ViewDashboard:
 		return "dashboard"
 	case ViewLogs:
+		if m.logView.Git {
+			return "git"
+		}
 		return "logs"
 	case ViewDetail:
 		return "detail"
@@ -801,7 +823,7 @@ func (m *Model) confirmKill(s session.Session) {
 // conversation history for terminal sessions.
 func (m *Model) openLogs(s session.Session) tea.Cmd {
 	m.view = ViewLogs
-	m.logView = ui.NewLogView(s.Name, m.width, m.height)
+	m.logView = ui.NewLogView(s.Name, m.width, m.textHeight())
 	m.logSeq++
 	seq := m.logSeq
 	if s.Managed {
@@ -817,13 +839,10 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 }
 
 // visibleSessionRows returns how many session rows fit in the content area.
-// Subtracts: title(1) + error(1) + header(1) + status(1) + help(1) + padding(1) = 6
 func (m Model) visibleSessionRows() int {
-	rows := m.height - 6
-	if m.linked() {
-		rows = m.height - m.extraLines() - 3 // header and both scroll marks
-	} else if len(m.handoff.Notices) > 0 {
-		rows--
+	rows := m.height - m.extraLines() - 3 // header and both scroll marks
+	if !m.linked() {
+		rows++ // a long list takes the empty line too
 	}
 	if rows < 1 {
 		rows = 1
