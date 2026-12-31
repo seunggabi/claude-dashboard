@@ -377,3 +377,149 @@ func TestReviewChangesNothingInTheCheckout(t *testing.T) {
 		unchanged("approve", func() { must[acceptReply](t, "task", "approve", second.ID) })
 	})
 }
+
+// give submits a result as a session, from the current directory.
+func give(t *testing.T, s *testServer, session, task string) handoff.Result {
+	t.Helper()
+	var r struct{ Result handoff.Result }
+	s.process(session, form(t, task), "task", "submit", task).data(&r)
+	return r.Result
+}
+
+// After a change request a new implementer accepts the task in its own checkout. Its
+// result has the changes since the first start.
+func TestNewImplementerGoesOnAfterAChangeRequest(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	id := s.started(checkedDesign)
+	if err := os.WriteFile(filepath.Join(repo, "one"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "add", "one")
+	gitRun(t, repo, "commit", "-q", "-m", "one")
+	first := s.submitted(id)
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitRun(t, repo, "worktree", "add", "-q", "--detach", wt)
+	s.session("next", "claude", wt)
+	l := must[linkReply](t, "link", "create", "design", "next").Link
+	s.tmux("kill-session", "-t", "=impl")
+	must[recoverReply](t, "task", "assign", id, "implementer", l.ID)
+	t.Chdir(wt)
+	s.as("next", func() {
+		refuseText(t, 6, "nothing to accept", "task", "accept", id)
+		refuse(t, 3, "", "task", "wait", "--timeout", "0s")
+	})
+	s.as("design", func() { plainIn(t, "- `one`: more", "task", "revise", first.ID) })
+	text := form(t, id)
+	s.as("next", func() {
+		if text := plain(t, "task", "wait", "--timeout", "0s"); !strings.Contains(text, id) {
+			t.Errorf("got %s", text)
+		}
+		for _, args := range [][]string{{"task", "wait", id}, {"task", "show", id}} {
+			if text := plain(t, args...); !strings.Contains(text, "task accept "+id) {
+				t.Errorf("%v: %s", args, text)
+			}
+		}
+		for verb, stdin := range map[string]string{"progress": "a\nb", "submit": text, "ask": "a", "block": "a\nb"} {
+			size := logSize(t)
+			if code, r := say(t, stdin, "task", verb, id); code == 0 || logSize(t) != size {
+				t.Errorf("%s: exit %d, %+v", verb, code, r.Error)
+			}
+		}
+		refuse(t, 4, "--head", "task", "accept", id)
+		got := must[acceptReply](t, "task", "accept", id, "--head", headIn(t, wt))
+		if got.Start.Checkout == repo {
+			t.Errorf("got %+v", got)
+		}
+		refuseText(t, 6, "has task", "task", "accept", id)
+	})
+	if err := os.WriteFile(filepath.Join(wt, "two"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := give(t, s, "next", id)
+	var names []string
+	for _, f := range second.Files.Changed {
+		names = append(names, f.Path)
+	}
+	if !reflect.DeepEqual(names, []string{"one", "two"}) || second.Files.Base != first.Files.Base {
+		t.Errorf("got %+v", second.Files)
+	}
+	s.as("design", func() { must[acceptReply](t, "task", "approve", second.ID) })
+}
+
+func headIn(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// An approval needs no implementer. A change request needs the current one.
+func TestReviewWithoutTheImplementer(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	for _, how := range []string{"ended", "unknown", "asked while unknown", "replaced"} {
+		t.Run(how, func(t *testing.T) {
+			s, repo := newProject(t)
+			old := must[linkReply](t, "link", "create", "design", "impl").Link
+			former := handoff.Party{ID: old.Implementer.Instance, Name: "impl", Role: handoff.RoleImplementer}
+			s.session("next", "claude", repo)
+			l := must[linkReply](t, "link", "create", "design", "next").Link
+			id := s.started(checkedDesign)
+			r := s.submitted(id)
+			if strings.HasSuffix(how, "unknown") {
+				s.tmux("set-option", "-u", "-t", "=impl:", "@cd_instance")
+			} else {
+				s.tmux("kill-session", "-t", "=impl")
+			}
+			if how == "replaced" {
+				must[recoverReply](t, "task", "assign", id, "implementer", l.ID)
+				st, err := projectStore(t).State()
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := st.Link(old.ID)
+				_, err = projectStore(t).RequestChanges(r.ID, link.Server, former, "- `.`: x")
+				if err == nil {
+					t.Error("the old implementer asked for changes")
+				}
+			}
+			s.as("design", func() {
+				if how == "asked while unknown" { // it may still be there to read it
+					if text := plainIn(t, "- `.`: x", "task", "revise", r.ID); !strings.Contains(text, "changes_requested") {
+						t.Errorf("got %s", text)
+					}
+					return
+				}
+				if how == "ended" {
+					size := logSize(t)
+					if code, got := say(t, "- `.`: x", "task", "revise", r.ID); code != 4 || !strings.Contains(got.Error.Message, "implementer") || logSize(t) != size {
+						t.Errorf("exit %d, %+v", code, got.Error)
+					}
+				}
+				if got := must[acceptReply](t, "task", "approve", r.ID).Task; got.State != handoff.StateDone {
+					t.Errorf("got %+v", got)
+				}
+			})
+			st, err := projectStore(t).State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, _ := st.Task(id)
+			if how == "asked while unknown" {
+				return // the implementer may go on
+			}
+			for _, late := range []handoff.Party{former, task.Assignee} {
+				if _, err := projectStore(t).Append(handoff.Draft{Kind: handoff.KindTaskSubmit, Link: task.Link, Task: id, State: handoff.StateSubmitted, From: late, To: task.Designer}, nil); err == nil {
+					t.Errorf("a late result by %s", late.Name)
+				}
+			}
+		})
+	}
+}

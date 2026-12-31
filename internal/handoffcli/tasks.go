@@ -301,6 +301,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 			}
 			writeQuoted(w, title, r.Text)
 		}
+		writeNeedsStart(w, t)
 		fmt.Fprintf(w, "All about the task: claude-dashboard handoff task show %s\n", id)
 	})
 	if err != nil {
@@ -308,6 +309,13 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 	}
 	res.data.(map[string]any)["replies"] = list(replies)
 	return res, nil
+}
+
+// writeNeedsStart tells a new implementer how to take over after a change request.
+func writeNeedsStart(w io.Writer, t handoff.Task) {
+	if t.State == handoff.StateChangesRequested && t.NeedsStart() {
+		fmt.Fprintf(w, "Its new implementer has not started yet. It does that in its own checkout with: claude-dashboard handoff task accept %s\n", t.ID)
+	}
 }
 
 // whyNone names what may keep records from a session: those of its links that
@@ -461,6 +469,7 @@ func runTaskShow(in invocation) (result, error) {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
 			}
 			writeRecovery(w, t, sessions)
+			writeNeedsStart(w, t)
 			writeCancellation(w, st, id)
 			if t.Pruned {
 				fmt.Fprintln(w, prunedNote)

@@ -440,6 +440,9 @@ task, whose ID both sides use.
 - **Files of a result:** the checkout is compared with the start. The command has to
   run in the checkout in which the task was started. After an interruption the first
   start in that checkout counts, since what was done before belongs to the task.
+  When the work moved to another checkout, as with a new implementer, the commit is
+  still that of the first start of the task. If the checkout does not have that
+  commit, the result says that the changed files are not known.
   - Both commits since the start and what is not committed count, also when the
     commit was amended or another branch is checked out. What others committed and
     was merged meanwhile is listed too.
@@ -489,7 +492,8 @@ task, whose ID both sides use.
   file, its path in backticks and the reason, at most 64 KiB; `.` stands for the whole
   checkout, and text around the list is allowed. The task is then `changes_requested`.
   It goes to the current implementer over an active link. When that session has ended
-  it is refused: the user assigns a new one first.
+  it is refused: the user assigns a new one first. When it is only unknown whether
+  that session is there, the request is stored and waits for it.
 - **Comparing results:** a result is compared with the one before it. Only files whose
   content differs and commands whose reported outcome (not run, or the exit code)
   differs are shown, and how many files git did not look at for each of the two. A
@@ -567,6 +571,10 @@ a session, so without an instance ID. One table in code holds this, checked unde
   - A new implementer can be assigned while the task is `interrupted`, and then
     accepts it. When the old one is gone, one can also be assigned while the task is
     `submitted`, which it stays: a request for changes then has somebody to go to.
+    Until then there is nothing to accept, and `task accept` says so. After the
+    request `task wait` returns the task to the new implementer, who first runs
+    `task accept`, with the same check of the commit as for a first start. Before that
+    every other record that goes on with the work is refused (exit code 4).
     An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.

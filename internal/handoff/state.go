@@ -395,6 +395,14 @@ func (t *Task) admit(d Draft) error {
 // admitKind applies the rules of single kinds, which the table of states does
 // not hold. refused and conflict make the errors.
 func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
+	if t.State == StateChangesRequested && d.From.Role == RoleImplementer && d.State != StateInterrupted {
+		switch accepts, needs := d.Kind == KindTaskAccept, t.NeedsStart(); {
+		case accepts && !needs:
+			return conflict("be accepted again")
+		case needs && !accepts:
+			return refused("its implementer has not started yet: accept the task first")
+		}
+	}
 	switch d.Kind {
 	case KindTaskProgress:
 		switch {

@@ -236,6 +236,7 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 	if r, ok := st.Record(result.Start); !ok || json.Unmarshal(r.Data, &start) != nil {
 		return out, fmt.Errorf("%w: the start of the work cannot be read", ErrDamaged)
 	}
+	start = st.startFrom(r.Task, start)
 	top, inGit, err := s.checkout(start.Checkout)
 	var now *ResultFiles
 	switch {

@@ -704,3 +704,18 @@ func TestCompareResults(t *testing.T) {
 		t.Errorf("got %+v", d)
 	}
 }
+
+// The implementer that has started goes on with progress or a result, and does not
+// start a second time.
+func TestAcceptAgainAfterAChangeRequest(t *testing.T) {
+	s, l, in, task, r := submittedTask(t)
+	if _, err := s.RequestChanges(r.ID, l.Server, l.Designer, changesText); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "has task") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := s.Append(Draft{Kind: KindTaskAccept, Link: l.ID, Task: task.ID, State: StateAccepted, From: l.Implementer, To: l.Designer}, nil); !errors.Is(err, ErrConflict) {
+		t.Errorf("got %v", err)
+	}
+}

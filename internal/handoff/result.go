@@ -144,19 +144,35 @@ func (s *Store) addFiles(ctx context.Context, data *resultData, in SubmitInput, 
 }
 
 // resultStart returns the start that the result of a task is compared with. After
-// an interruption that is the first one in the same checkout: what was done before
-// the interruption belongs to the task.
+// an interruption or for a new implementer that is the first one in the same
+// checkout: what was done before belongs to the task. See startFrom.
 func (s *State) resultStart(t Task) (string, Start, error) {
 	last, ok := s.TaskStart(t.ID)
 	if ok {
 		for _, r := range s.taskRecords(t.ID) {
 			var start Start
 			if r.Kind == KindTaskAccept && json.Unmarshal(r.Data, &start) == nil && start.Checkout == last.Checkout {
-				return r.ID, start, nil
+				return r.ID, s.startFrom(t.ID, start), nil
 			}
 		}
 	}
 	return "", Start{}, fmt.Errorf("%w: the start of task %s cannot be read", ErrDamaged, t.ID)
+}
+
+// startFrom returns a start with the commit of the first one of the task. When the
+// work has moved to another checkout, the result has all of its changes as far as
+// they are in commits. What was changed before is that of the checkout itself.
+func (s *State) startFrom(task string, start Start) Start {
+	for _, r := range s.taskRecords(task) {
+		var first Start
+		if r.Kind == KindTaskAccept && json.Unmarshal(r.Data, &first) == nil {
+			if start.Git != nil && first.Git != nil {
+				start.Git = first.Git
+			}
+			break
+		}
+	}
+	return start
 }
 
 func readResultRecord(r Record) (Result, bool) {

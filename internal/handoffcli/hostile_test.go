@@ -145,11 +145,37 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	do("impl", "", "inbox", "wait", "--timeout", "0s")
 	do("impl", "", "inbox", "ack", last().ID)
 	look("impl")
+	results := func() string {
+		t.Helper()
+		do("impl", "", "task", "template", task)
+		text := must[struct{ Template string }](t, "task", "template", task).Template
+		text = strings.Replace(text, "## Tests\n", hostile+"\n\n## Tests\n\n- `x"+hostile[:12]+"EVIL`: exit 1, 2026-01-02T03:04:05Z, "+hostile+"\n", 1)
+		text = strings.Replace(text, "- c1:", "- c1: "+hostile, 1)
+		do("impl", text, "task", "submit", task)
+		do("design", "", "task", "reviews")
+		look("", "design")
+		all := must[struct{ Results []handoff.Result }](t, "task", "show", task).Results
+		return all[len(all)-1].ID
+	}
+	first := results()
+	if code, _ := try("design", "- `EVIL\x1b[2J`: "+hostile, "task", "revise", first); code != exitInvalid {
+		t.Errorf("a path with a control character: exit %d", code)
+	}
+	do("design", "- `EVIL\u202e`: "+hostile, "task", "revise", first)
+	do("impl", "", "task", "wait", task)
+	look("design")
+	if err := os.WriteFile(filepath.Join(repo, "EVIL\x1b[2J\u202e"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	do("", "", "task", "compare", results())
+	do("design", "- `.`: "+hostile, "task", "revise", last().ID)
 	do("", "", "task", "interrupt", task)
 	do("", "", "task", "assign", task, "implementer", l.ID)
 	do("impl", "", "task", "accept", task)
 	do("", "", "task", "cancel", task)
 	do("impl", hostile, "task", "stop", task)
+	task = s.started(design("five"))
+	do("design", "", "task", "approve", results())
 	refused := s.newTask(design("four")).ID
 	do("impl", "", "task", "wait", "--timeout", "0s")
 	do("impl", hostile, "task", "reject", refused)
@@ -180,8 +206,8 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	// this proves nothing about it.
 	quiet := []string{
 		"enable", "disable", "whoami", "sessions", "inbox ack", "inbox list", "inbox wait", "design template", "design send",
-		"task accept", "task answer", "task ask", "task assign", "task block", "task cancel", "task history",
-		"task interrupt", "task list", "task progress", "task reject", "task resolve", "task wait", "prune preview",
+		"task reviews", "task revise", "task answer", "task ask", "task assign", "task block", "task history",
+		"task interrupt", "task list", "task progress", "task reject", "task resolve", "prune preview",
 		"prune run", "link create", "link status", "link confirm", "link pause", "link resume", "link close",
 	}
 	for name := range commands {
