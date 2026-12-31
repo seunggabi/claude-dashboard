@@ -34,6 +34,9 @@ type HandoffItem struct {
 	Reason  string       // the same in words
 }
 
+// Key tells the items of a session apart, also after the next look.
+func (i HandoffItem) Key() string { return i.Link }
+
 // HandoffProject is one mailbox as it was read.
 type HandoffProject struct {
 	Path  string

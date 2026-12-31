@@ -312,3 +312,92 @@ func TestUnreadCountFollowsTheReadMarkOfOneSession(t *testing.T) {
 		t.Errorf("after the read mark: %d and %d, want 3 and 0", unread(m, "cd-i"), unread(m, "cd-d"))
 	}
 }
+
+func selectedName(m tea.Model) string {
+	s, _ := m.(Model).selected()
+	return s.Name
+}
+
+func TestJumpToThePartnerAndBack(t *testing.T) {
+	o := newOffice(t)
+	d := o.hire("cd-d", handoff.RoleDesigner)
+	for _, n := range []string{"x1", "x2", "x3", "x4", "x5", "x6"} {
+		o.hire(n, handoff.RoleImplementer)
+	}
+	i, j := o.hire("cd-i", handoff.RoleImplementer), o.hire("cd-j", handoff.RoleImplementer)
+	o.link(d, i)
+	second := o.link(d, j)
+
+	// The partner is below the visible part of this low screen.
+	m := press(o.model(160, 12), "d", "p")
+	if selectedName(m) != "cd-i" || m.(Model).view != ViewDetail {
+		t.Fatalf("on %q in view %d, want the detail of cd-i", selectedName(m), m.(Model).view)
+	}
+	contains(t, screen(m), "Session Detail: cd-i", "b:return")
+	contains(t, row(t, press(m, "esc"), "cd-i"), "cd-d")
+
+	// The list changes before the way back.
+	o.sessions = append([]session.Session{{Name: "new", Managed: true}}, o.sessions...)
+	m, _ = m.Update(SessionsMsg{Sessions: o.sessions})
+	m = press(m, "b")
+	if selectedName(m) != "cd-d" || m.(Model).view != ViewDetail {
+		t.Fatalf("back on %q, want cd-d", selectedName(m))
+	}
+	lacks(t, screen(m), "b:return")
+
+	// The chosen link decides where the jump goes.
+	m = press(m, "j", "p")
+	if selectedName(m) != "cd-j" {
+		t.Errorf("second link leads to %q", selectedName(m))
+	}
+	if m = press(m, "p"); selectedName(m) != "cd-d" || m.(Model).canJumpBack() {
+		t.Errorf("there and back again: on %q, way back %v", selectedName(m), m.(Model).canJumpBack())
+	}
+
+	// A filter that hides the partner comes back with the selection.
+	m = press(m, "esc", "/", "c", "d", "-", "d")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m = press(m, "p"); selectedName(m) != "cd-i" || m.(Model).filterQuery != "" {
+		t.Errorf("filtered: on %q with filter %q", selectedName(m), m.(Model).filterQuery)
+	}
+	if m = press(m, "b"); selectedName(m) != "cd-d" || m.(Model).filterQuery != "cd-d" {
+		t.Errorf("back: on %q with filter %q", selectedName(m), m.(Model).filterQuery)
+	}
+
+	// A partner that has ended is no target, and the key is not offered.
+	delete(o.live.Sessions, i.ID)
+	delete(o.live.Sessions, j.ID)
+	m = o.look(m)
+	lacks(t, screen(m), "p:partner")
+	if m = press(m, "p"); selectedName(m) != "cd-d" || m.(Model).err == nil {
+		t.Errorf("jumped to %q, err %v", selectedName(m), m.(Model).err)
+	}
+	contains(t, screen(press(m, "d")), "gone", "the session has ended")
+
+	if _, err := o.store.PauseLink(second.ID, handoff.Party{Role: handoff.RoleUser}); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, screen(press(o.look(m), "d", "j")), "paused by the user")
+}
+
+// The detail of a linked session keeps to the screen.
+func TestLinkedDetailFitsTheScreen(t *testing.T) {
+	o := newOffice(t)
+	d := o.hire("cd-d", handoff.RoleDesigner)
+	for _, n := range "abcdefgh" {
+		o.link(d, o.hire("cd-"+string(n)+strings.Repeat("설계", 30), handoff.RoleImplementer))
+	}
+	for _, size := range [][2]int{{80, 24}, {120, 40}, {80, 14}, {40, 14}} {
+		m := press(o.model(size[0], size[1]), "d", "j", "j", "j", "j", "j", "j", "j")
+		lines := strings.Split(ansi.Strip(m.View()), "\n")
+		if len(lines) > size[1] {
+			t.Errorf("%v: %d lines", size, len(lines))
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size[0] {
+				t.Errorf("%v: too wide: %q", size, line)
+			}
+		}
+		contains(t, screen(m), "Session Detail: cd-d", "> cd-h설")
+	}
+}

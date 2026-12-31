@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -177,4 +179,124 @@ func (m Model) extraLines() int {
 		}
 	}
 	return n
+}
+
+// place is a selection to come back to.
+type place struct {
+	session     string
+	filterQuery string
+}
+
+// itemIndex returns the item that the keys act on: the one chosen in the detail
+// view, or the first.
+func (m Model) itemIndex(row ui.HandoffRow) int {
+	return max(0, slices.IndexFunc(row.Items, func(i ui.HandoffItem) bool { return i.Key() == m.item }))
+}
+
+// currentItem returns the item of the selected session, if it is linked. The list
+// shows the first one, the detail view the chosen one.
+func (m Model) currentItem() (ui.HandoffItem, bool) {
+	s, ok := m.selected()
+	row, linked := m.handoff.Rows[s.Name]
+	switch {
+	case !ok || !linked:
+		return ui.HandoffItem{}, false
+	case m.view == ViewDetail:
+		return row.Items[m.itemIndex(row)], true
+	}
+	return row.Items[0], true
+}
+
+func (m *Model) chooseItem(step int) {
+	s, ok := m.selected()
+	if row, linked := m.handoff.Rows[s.Name]; ok && linked {
+		i := m.itemIndex(row) + step
+		m.item = row.Items[min(max(i, 0), len(row.Items)-1)].Key()
+	}
+}
+
+func (m Model) listed(name string) bool {
+	return name != "" && slices.ContainsFunc(m.sessions, func(s session.Session) bool { return s.Name == name })
+}
+
+// jump selects the partner of the selected session. The view stays the same. A
+// filter that hides the partner is lifted until the way back.
+func (m *Model) jump() {
+	item, ok := m.currentItem()
+	if !ok {
+		return
+	}
+	if !m.listed(item.Session) {
+		m.err = fmt.Errorf("session %s has ended or is not in the list", item.Partner)
+		return
+	}
+	if n := len(m.origins); n > 0 && m.origins[n-1].session == item.Session {
+		m.jumpBack()
+		return
+	}
+	s, _ := m.selected()
+	m.origins = append(m.origins, place{s.Name, m.filterQuery})
+	if !m.selectSession(item.Session) {
+		m.filterQuery = ""
+		m.selectSession(item.Session)
+	}
+}
+
+// jumpBack undoes the last jump whose session is still there.
+func (m *Model) jumpBack() {
+	for n := len(m.origins); n > 0; n = len(m.origins) {
+		to := m.origins[n-1]
+		m.origins = m.origins[:n-1]
+		if m.listed(to.session) {
+			m.filterQuery = to.filterQuery
+			if !m.selectSession(to.session) {
+				m.filterQuery = ""
+				m.selectSession(to.session)
+			}
+			return
+		}
+	}
+}
+
+// canJumpBack reports whether jumpBack has somewhere to go.
+func (m Model) canJumpBack() bool {
+	return slices.ContainsFunc(m.origins, func(p place) bool { return m.listed(p.session) })
+}
+
+// selectSession puts the cursor on a session, unless a filter hides it.
+func (m *Model) selectSession(name string) bool {
+	i := slices.IndexFunc(m.filteredSessions(), func(s session.Session) bool { return s.Name == name })
+	if i >= 0 {
+		m.cursor = i
+		m.showCursor()
+	}
+	return i >= 0
+}
+
+// showCursor scrolls the list to the cursor.
+func (m *Model) showCursor() {
+	m.clampCursor()
+	m.scrollOffset = max(m.scrollOffset, m.cursor-m.visibleSessionRows()+1)
+}
+
+// handoffKeys returns the keys of the collaboration that do something for the
+// selected session in this view.
+func (m Model) handoffKeys(view View) []ui.Key {
+	var keys []ui.Key
+	if view != ViewDashboard && view != ViewDetail {
+		return nil
+	}
+	if item, ok := m.currentItem(); ok {
+		s, _ := m.selected()
+		if view == ViewDetail && len(m.handoff.Rows[s.Name].Items) > 1 {
+			keys = append(keys, ui.Key{Name: "↑/↓", Short: "choose", Desc: "Choose a link"})
+		}
+		if m.listed(item.Session) {
+			keys = append(keys, ui.Key{Name: "p", Short: "partner", Desc: "Go to the partner, " + item.Partner})
+		}
+	}
+	if m.canJumpBack() {
+		keys = append(keys, ui.Key{Name: "b", Short: "return", Desc: "Return to where you came from"})
+	}
+	return keys
 }

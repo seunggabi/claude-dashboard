@@ -31,6 +31,37 @@ func StatusBar(width int, sessionCount int, view string, filter string) string {
 	return styles.StatusBar.Width(width).Render(bar)
 }
 
+// Key is a key that works right now, for the hints and the help.
+type Key struct {
+	Name  string
+	Short string // for the line of hints
+	Desc  string // for the help
+}
+
+// HandoffHelpBar is HelpBar with the keys for linked sessions. It takes one line:
+// what does not fit is left out, and the help has it.
+func HandoffHelpBar(width int, context string, keys []Key) string {
+	var own string
+	for _, k := range keys {
+		own += k.Name + ":" + k.Short + "  "
+	}
+	full, short := "", ""
+	switch context {
+	case "dashboard":
+		full = "↑/↓:nav  enter:attach  d:detail  " + own + "l:logs  g:git  o:overview  n:new  K:kill  /:filter  ?:help  q:quit"
+		short = "↑/↓:nav  enter:attach  d:detail  " + own + "?:help  q:quit"
+	case "detail":
+		full = "esc:back  " + own + "l:logs  K:kill  q:quit"
+		short = "esc:back  " + own + "q:quit"
+	default:
+		return HelpBar(width, context)
+	}
+	if lipgloss.Width(full) > width {
+		full = cut(short, width)
+	}
+	return styles.Help.Width(width).Render(full)
+}
+
 // HelpBar renders the key hints at the bottom.
 func HelpBar(width int, context string) string {
 	var hints string

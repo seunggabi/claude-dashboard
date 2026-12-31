@@ -84,6 +84,8 @@ type Model struct {
 	handoff        ui.Handoff
 	loader         *handoffLoader
 	loadingHandoff bool
+	item           string  // key of the item chosen in the detail view
+	origins        []place // where the jumps to a partner started
 
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
@@ -161,6 +163,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		if m.view == ViewLogs {
 			m.logView.SetSize(m.width, m.height)
+		}
+		if m.linked() {
+			m.showCursor()
 		}
 		return m, nil
 
@@ -365,6 +370,10 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view = ViewOverview
 		cmd := m.startSummaries()
 		return m, cmd
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
 	}
 	return m, nil
 }
@@ -412,6 +421,14 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			m.confirmKill(s)
 		}
+	case "up", "k":
+		m.chooseItem(-1)
+	case "down", "j":
+		m.chooseItem(1)
+	case "p":
+		m.jump()
+	case "b":
+		m.jumpBack()
 	}
 	return m, nil
 }
@@ -541,7 +558,11 @@ func (m Model) View() string {
 		b.WriteString(ui.RenderLogView(m.logView, m.width))
 	case ViewDetail:
 		if s, ok := m.selected(); ok {
-			b.WriteString(ui.RenderDetail(&s, m.width))
+			if row, linked := m.handoff.Rows[s.Name]; linked {
+				b.WriteString(ui.RenderHandoffDetail(&s, row, m.itemIndex(row), m.width, m.height-m.extraLines()))
+			} else {
+				b.WriteString(ui.RenderDetail(&s, m.width))
+			}
 		}
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
@@ -577,7 +598,11 @@ func (m Model) View() string {
 	case m.filtering:
 		helpContext = "filter"
 	}
-	b.WriteString(ui.HelpBar(m.width, helpContext))
+	if m.linked() {
+		b.WriteString(ui.HandoffHelpBar(m.width, helpContext, m.handoffKeys(m.view)))
+	} else {
+		b.WriteString(ui.HelpBar(m.width, helpContext))
+	}
 
 	return b.String()
 }
