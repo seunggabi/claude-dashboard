@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // startAt is the record of a start in dir as it is now.
@@ -189,9 +190,106 @@ func TestFilesThatGitDoesNotLookAt(t *testing.T) {
 		}
 	}
 	write(t, "2", dir, "assumed")
-	if f := filesSince(t, top, start); f.Hidden != 4 || len(f.Changed) != 0 {
+	if f := filesSince(t, top, start); f.Hidden != 5 || len(f.Changed) != 0 {
 		t.Errorf("got %+v", f)
 	}
+}
+
+// A sparse checkout leaves out what its patterns say, and nothing else.
+func TestHiddenFilesOfASparseCheckout(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	write(t, "1", dir, "in", "a")
+	write(t, "1", dir, "in", "b")
+	write(t, "1", dir, "out", "a")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	git(t, dir, "sparse-checkout", "set", "in")
+	top, start := startAt(t, dir)
+	left := 0 // git before 2.41 cannot tell, so they count
+	if _, _, err := gitRunInput(context.Background(), dir, nil, "in/a\x00", "sparse-checkout", "check-rules", "-z"); err != nil {
+		left = 1
+	}
+	if f := filesSince(t, top, start); f.Hidden != left {
+		t.Errorf("%d hidden files", f.Hidden)
+	}
+	git(t, dir, "update-index", "--skip-worktree", "in/a")
+	if err := os.Remove(filepath.Join(dir, "in", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if f := filesSince(t, top, start); f.Hidden != left+1 {
+		t.Errorf("%d hidden files", f.Hidden)
+	}
+}
+
+func TestHiddenFilesWithAnotherWorkTree(t *testing.T) {
+	base := t.TempDir()
+	dir := repo(t, base, "r")
+	write(t, "1", dir, "a")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	top, start := startAt(t, dir)
+	git(t, dir, "update-index", "--assume-unchanged", "a")
+	write(t, "2", dir, "a")
+	git(t, dir, "config", "core.worktree", base)
+	if f := filesSince(t, top, start); f.Hidden != 1 {
+		t.Errorf("got %+v", f)
+	}
+}
+
+// A commit deletes files that stay in the checkout, where git ignores them.
+func TestCommittedDeletionOfAFileThatStays(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	for _, name := range []string{"dirty", "clean"} {
+		write(t, "1", dir, name)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	write(t, "2", dir, "dirty")
+	top, start := startAt(t, dir)
+	git(t, dir, "rm", "-q", "--cached", "dirty", "clean")
+	git(t, dir, "commit", "-q", "-m", "gone")
+	write(t, "dirty\nclean\n", dir, ".git", "info", "exclude")
+	f := filesSince(t, top, start, "**")
+	sameList(t, "changed", f.Changed, "deleted clean c", "deleted dirty c before")
+	for _, r := range f.Changed {
+		if !r.Kept || r.Hash == "" {
+			t.Errorf("got %+v", r)
+		}
+	}
+}
+
+// Settings and references that make git overlook a change.
+func TestChangesThatSettingsHide(t *testing.T) {
+	base := t.TempDir()
+	lib := repo(t, base, "lib")
+	dir := repo(t, base, "r")
+	write(t, "1", dir, "a")
+	// Older than the index, or git looks at the content anyway.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "a"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "submodule", "--quiet", "add", lib, "sub")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	top, start := startAt(t, dir)
+	git(t, dir, "config", "core.checkStat", "minimal")
+	git(t, dir, "config", "core.trustctime", "false")
+	git(t, dir, "config", "submodule.sub.ignore", "all")
+	time.Sleep(1100 * time.Millisecond) // git compares whole seconds
+	write(t, "2", dir, "a")             // with the same size and time
+	if err := os.Chtimes(filepath.Join(dir, "a"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	git(t, filepath.Join(dir, "sub"), "commit", "-q", "--allow-empty", "-m", "x")
+	f := filesSince(t, top, start, "**")
+	sameList(t, "changed", f.Changed, "modified a u", "modified sub u")
+	write(t, "three", dir, "a")
+	git(t, dir, "add", "a")
+	git(t, dir, "commit", "-q", "-m", "x")
+	git(t, dir, "replace", "HEAD", "HEAD~1")
+	f = filesSince(t, top, start, "**")
+	sameList(t, "with a replaced commit", f.Changed, "modified a c", "modified sub u")
 }
 
 func TestFiltersOfAResult(t *testing.T) {

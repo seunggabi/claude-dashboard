@@ -310,3 +310,70 @@ func TestWhatBothSidesAreTold(t *testing.T) {
 		}
 	})
 }
+
+// None of the commands changes the checkout or its .git. On the way, renamed and
+// reverted files are compared, and changes are requested over a closed link.
+func TestReviewChangesNothingInTheCheckout(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("kept", "1")
+	write("old", "1")
+	gitRun(t, repo, "add", ".")
+	gitRun(t, repo, "commit", "-q", "-m", "files")
+	id := s.started(checkedDesign)
+	unchanged := func(name string, run func()) {
+		t.Helper()
+		before := tree(t, repo)
+		run()
+		if !reflect.DeepEqual(before, tree(t, repo)) {
+			t.Errorf("%s changed the checkout", name)
+		}
+	}
+	write("kept", "2")
+	var first, second handoff.Result
+	unchanged("submit", func() { first = s.submitted(id) })
+	s.as("design", func() {
+		unchanged("revise", func() { plainIn(t, "- `kept`: --json prints twice", "task", "revise", first.ID) })
+		if text := plain(t, "task", "show", id); !strings.Contains(text, "--json prints twice") {
+			t.Errorf("got %s", text)
+		}
+	})
+	write("kept", "1")
+	if err := os.Rename(filepath.Join(repo, "old"), filepath.Join(repo, "new")); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "update-index", "--assume-unchanged", "kept")
+	unchanged("submit", func() { second = s.submitted(id) })
+	s.as("design", func() {
+		unchanged("the commands that read", func() {
+			d := must[compareReply](t, "task", "compare", second.ID).Diff
+			var names []string
+			for _, f := range d.Files {
+				names = append(names, f.Path)
+			}
+			if !reflect.DeepEqual(names, []string{"kept", "new", "old"}) || d.HiddenBefore != 0 || d.HiddenAfter != 1 {
+				t.Errorf("got %q, %+v", names, d)
+			}
+			if text := plain(t, "task", "compare", second.ID); !strings.Contains(text, "0 files in the result before and 1 in this one") {
+				t.Errorf("got %s", text)
+			}
+			plain(t, "task", "show", id)
+			plain(t, "task", "reviews")
+			plain(t, "task", "template", id)
+		})
+		must[linkReply](t, "link", "close", l.ID)
+	})
+	size := logSize(t)
+	if code, _ := s.process("design", "- `kept`: x", "task", "revise", second.ID).end(); code != 4 || logSize(t) != size {
+		t.Errorf("over a closed link: exit %d", code)
+	}
+	s.as("design", func() {
+		unchanged("approve", func() { must[acceptReply](t, "task", "approve", second.ID) })
+	})
+}

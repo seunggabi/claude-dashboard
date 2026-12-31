@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -20,6 +21,9 @@ type ResultDiff struct {
 	NotListed bool `json:"not_listed,omitempty"`
 	// Unchanged is as in Result.
 	Unchanged bool `json:"unchanged,omitempty"`
+	// HiddenBefore and HiddenAfter are the Hidden of the two results.
+	HiddenBefore int `json:"hidden_before,omitempty"`
+	HiddenAfter  int `json:"hidden_after,omitempty"`
 	// OtherStart is set when the results are compared with different starts.
 	OtherStart bool `json:"other_start,omitempty"`
 }
@@ -50,17 +54,55 @@ func (s *State) CompareResult(id string) (ResultDiff, error) {
 	}
 	results := s.Results(task)
 	i := slices.IndexFunc(results, func(r Result) bool { return r.ID == id })
-	switch {
-	case i < 0:
+	if i < 0 {
 		return ResultDiff{}, fmt.Errorf("%w: result %s cannot be read", ErrDamaged, id)
-	case i == 0:
+	}
+	before := ""
+	if i > 0 {
+		before = results[i-1].ID
+	}
+	if bad := s.unreadBetween(task, before, id); bad != "" {
+		return ResultDiff{}, fmt.Errorf("%w: %s cannot be read and may be the result before %s", ErrDamaged, bad, id)
+	}
+	if i == 0 {
 		return ResultDiff{}, fmt.Errorf("%w: result %s is the first one of task %s: there is none to compare it with", ErrNotFound, id, task)
 	}
 	return diffResults(results[i-1], results[i]), nil
 }
 
+// unreadBetween names a record that cannot be read and may be a result of the task
+// between two others, the first of which may be "" for the start of the task.
+func (s *State) unreadBetween(task, before, after string) string {
+	send, _ := s.Record(task)
+	from := send.Seq
+	if r, ok := s.Record(before); ok {
+		from = r.Seq
+	}
+	to, _ := s.Record(after)
+	for _, r := range s.taskRecords(task) {
+		if _, ok := readResultRecord(r); r.Kind == KindTaskSubmit && !ok && r.Seq > from && r.Seq < to.Seq {
+			return "record " + r.ID
+		}
+	}
+	for _, bad := range s.Damaged {
+		if bad.Task != "" && bad.Task != task || bad.Link != "" && bad.Link != send.Link {
+			continue
+		}
+		if seq := cmp.Or(bad.Seq, leadingSeq(bad.File)); seq == 0 || seq > from && seq < to.Seq {
+			return "the file " + bad.File + " in the log"
+		}
+	}
+	return ""
+}
+
 func diffResults(a, b Result) ResultDiff {
 	d := ResultDiff{From: a.ID, To: b.ID, Files: []FileDiff{}, Unchanged: b.sameFiles(a.resultData), Tests: diffTests(a.Tests, b.Tests), OtherStart: a.Start != b.Start}
+	if a.Files != nil {
+		d.HiddenBefore = a.Files.Hidden
+	}
+	if b.Files != nil {
+		d.HiddenAfter = b.Files.Hidden
+	}
 	if a.Files == nil || b.Files == nil {
 		if d.NoFiles = a.NoFiles; b.Files == nil {
 			d.NoFiles = b.NoFiles
@@ -82,7 +124,7 @@ func diffFiles(a, b *ResultFiles) []FileDiff {
 		f := FileDiff{Path: names[name].Path, Before: x, After: y}
 		if x != nil && y != nil {
 			f.Unknown = x.exists() && y.exists() && (x.Hash == "" || y.Hash == "")
-			if !f.Unknown && x.exists() == y.exists() && x.Hash == y.Hash && x.Kind == y.Kind && (x.State == ChangeConflict) == (y.State == ChangeConflict) {
+			if !f.Unknown && x.exists() == y.exists() && x.Kept == y.Kept && x.Hash == y.Hash && x.Kind == y.Kind && (x.State == ChangeConflict) == (y.State == ChangeConflict) {
 				continue
 			}
 		}
@@ -106,7 +148,9 @@ func (f *ResultFiles) byName() map[string]*ResultFile {
 }
 
 // exists reports whether the file was in the checkout.
-func (f *ResultFile) exists() bool { return f.State != ChangeDeleted && f.State != ChangeDropped }
+func (f *ResultFile) exists() bool {
+	return f.Kept || f.State != ChangeDeleted && f.State != ChangeDropped
+}
 
 func diffTests(a, b []TestRun) []TestDiff {
 	out := []TestDiff{}

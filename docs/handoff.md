@@ -438,7 +438,19 @@ task, whose ID both sides use.
     is not compared for them. One that a commit changed and that differs from the
     commit again counts as changed since.
   - Changes to files marked `assume-unchanged` or `skip-worktree` are not found. The
-    number of these files is shown, without those that a sparse checkout left out.
+    number of these files is shown, without those that are missing because the
+    patterns of a sparse checkout leave them out. Git before 2.41 cannot tell this, so
+    they count too.
+  - A file that a commit deleted but that is still in the checkout, where git ignores
+    it, is listed as deleted with that note.
+  - The list helps the designer. It is no proof against an implementer who wants to
+    hide something. Not found are: files ignored through a new entry in
+    `.git/info/exclude`, a global exclude file or a `.gitignore` (the change of a
+    `.gitignore` is listed), a sparse checkout switched on to leave a file out, file
+    modes and links while `core.fileMode` or `core.symlinks` is off, line ends that git
+    converts, and what is not committed inside a submodule. `core.checkStat`,
+    `core.trustctime`, `core.ignoreCase`, the ignore settings of submodules, replaced
+    objects, grafts and `GIT_INDEX_FILE` have no influence.
   - A file that the paths of the design do not allow is marked and counted. Nothing is
     ever reverted.
   - Names, hashes, submodules, filters and the limits are those of "Files changed
@@ -464,7 +476,9 @@ task, whose ID both sides use.
   it is refused: the user assigns a new one first.
 - **Comparing results:** a result is compared with the one before it. Only files whose
   content differs and commands whose reported outcome (not run, or the exit code)
-  differs are shown. Where there is no hash, a file is listed as one of which it cannot
+  differs are shown, and how many files git did not look at for each of the two. A
+  record between them that cannot be read may be a result, so the comparison is then
+  refused as damaged (exit code 7). Where there is no hash, a file is listed as one of which it cannot
   be told.
 - **Unchanged result:** the same commit and files can be submitted again after a
   change request, since the answer may be an explanation. Both sides are told that
@@ -479,13 +493,22 @@ task, whose ID both sides use.
 - **Only what was submitted:** before an approval the checkout of the task is compared
   with the result, without the lock. A difference is refused (exit code 4) and named.
   - When the checkout is on another commit, the designer can confirm the commit that
-    is shown with `--head`, after a look at it. The record says so. If the checkout has
-    moved on again, that is a conflict.
+    is shown with `--head`, after a look at it. If the checkout has moved on again,
+    that is a conflict.
   - A file that differs and is not in that commit cannot be confirmed: the
     designer asks for changes, and it is submitted.
-  - When the checkout is gone, the commit of the result can be confirmed.
-  - Where it cannot be told (no hash, hidden files, outside git) the approval is
-    allowed, and the record and the output say that it is not known.
+  - When the files cannot be compared, the same confirmation is needed, also on the
+    same commit: when the checkout is gone or was never in git, when the commit of the
+    start is gone, or when git was told since to look at other files. `--head none`
+    stands for a checkout without a commit. When the checkout is gone, the commit of
+    the result is shown.
+  - When git fails, the approval fails.
+  - The record names the commit that was compared and the one of the result, whether the
+    designer confirmed another commit or files that could not be compared, and why
+    these are not known. Files without a hash and hidden files that were there at the
+    submission need no confirmation, but the record and the output name them.
+  - The checkout is not locked. What changes after the comparison is not part of the
+    approval; the record says which commit was compared.
 - **The latest result only:** a change request and an approval name the result they
   answer. If that is not the latest one of the task, it is a conflict, decided under
   the lock.

@@ -57,7 +57,7 @@ func readChangeRequest(body string) ([]RequestedChange, error) {
 		if err == nil {
 			path, err = cleanPath(path)
 		}
-		reason := strings.TrimSpace(strings.TrimLeft(rest, ":-–— "))
+		reason := withoutSeparator(rest)
 		if err == nil && reason == "" {
 			err = errors.New("the reason is missing")
 		}
@@ -76,9 +76,30 @@ func readChangeRequest(body string) ([]RequestedChange, error) {
 	return out, nil
 }
 
+// withoutSeparator removes the colon or dash after a path. A dash that belongs to
+// the first word stays.
+func withoutSeparator(text string) string {
+	text = strings.TrimSpace(text)
+	if rest, ok := strings.CutPrefix(text, ":"); ok {
+		return strings.TrimSpace(rest)
+	}
+	first, rest, _ := strings.Cut(text, " ")
+	if first == "-" || first == "–" || first == "—" {
+		return strings.TrimSpace(rest)
+	}
+	return text
+}
+
 // ResultTask returns the ID of the task that a result belongs to.
 func (s *State) ResultTask(result string) (string, error) {
 	r, err := s.lookup(result)
+	if errors.Is(err, ErrNotFound) {
+		for id := range s.tasks {
+			if a := s.Approved(id); a != nil && a.Result == result {
+				return "", fmt.Errorf("%w: result %s was approved for task %s and then removed by a prune", ErrNotFound, result, id)
+			}
+		}
+	}
 	if err == nil && r.Kind != KindTaskSubmit {
 		err = fmt.Errorf("%w: result %s", ErrNotFound, result)
 	}
@@ -123,8 +144,8 @@ func (s *State) ChangeRequests(task string) []ChangeRequest {
 type ApproveInput struct {
 	Result string
 	By     Party
-	// Head confirms the approval although the checkout has moved on to this commit
-	// since the result was given.
+	// Head is the commit that is checked out, or NoCommit. It confirms the approval
+	// although the checkout is on another commit than the result or cannot be compared.
 	Head string
 }
 
@@ -132,12 +153,19 @@ type ApproveInput struct {
 // that ended it, so it can be read without the others.
 type ResultApproval struct {
 	Result  string `json:"result"`
-	Version string `json:"version"`          // of the design
-	Commit  string `json:"commit,omitempty"` // that was checked out then
-	// Confirmed is set when that is another commit than the one of the result.
+	Version string `json:"version"` // of the design
+	// Commit was checked out when the checkout was compared, Submitted when the
+	// result was given. Both are empty without a commit.
+	Commit    string `json:"commit,omitempty"`
+	Submitted string `json:"submitted_commit,omitempty"`
+	// Confirmed is set when the designer named Commit and it is not Submitted.
 	Confirmed bool `json:"confirmed,omitempty"`
-	// Unknown says why it is not known that the checkout is still as submitted.
-	Unknown string `json:"unknown,omitempty"`
+	// Unknown says why it is not known that the files are still as submitted.
+	// ConfirmedUnknown is set when the designer confirmed that as well.
+	Unknown          string `json:"unknown,omitempty"`
+	ConfirmedUnknown bool   `json:"confirmed_unknown,omitempty"`
+	// NoHash is set when a file, as one with a secret name, had no hash to compare.
+	NoHash bool `json:"no_hash,omitempty"`
 }
 
 // ApproveResult ends a task with its latest result. The sender has to be the
@@ -191,84 +219,124 @@ func (s *Store) ApproveResult(ctx context.Context, in ApproveInput) (Task, Resul
 	return t, *done, nil
 }
 
-// asSubmitted compares the checkout with the result that is approved. Another
-// commit can be confirmed, and with it what it holds. What is in no commit has to
-// be as it was submitted.
+// NoCommit stands for the commit of a checkout that has none in ApproveInput.Head.
+const NoCommit = "none"
+
+// asSubmitted compares the checkout with the result that is approved. What is in
+// no commit has to be as it was submitted. Another commit has to be confirmed, and
+// so has a checkout that cannot be compared.
 func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (ResultApproval, error) {
 	r, _ := st.Record(in.Result)
 	result, _ := readResultRecord(r) // approvable has read it
 	out := ResultApproval{Result: in.Result, Version: result.Version}
-	if result.Files == nil || result.Git == nil {
-		if out.Unknown = result.NoFiles; in.Head != "" {
-			return out, fmt.Errorf("%w: the result names no commit to compare with", ErrInvalid)
-		}
-		return out, nil
+	if result.Git != nil {
+		out.Submitted = result.Git.Commit
 	}
 	var start Start
 	if r, ok := st.Record(result.Start); !ok || json.Unmarshal(r.Data, &start) != nil {
 		return out, fmt.Errorf("%w: the start of the work cannot be read", ErrDamaged)
 	}
 	top, inGit, err := s.checkout(start.Checkout)
-	if err != nil || !inGit || top != start.Checkout {
+	var now *ResultFiles
+	switch {
+	case err != nil || inGit && top != start.Checkout || !inGit && result.Git != nil:
 		// Nothing can have been added there.
-		if out.Commit = result.Git.Commit; in.Head != "" && in.Head == out.Commit {
-			out.Confirmed, out.Unknown = true, "no_checkout"
-			return out, nil
+		out.Commit, out.Unknown = out.Submitted, "no_checkout"
+	case !inGit:
+		out.Unknown = cmp.Or(result.NoFiles, NoFilesOutsideGit)
+	default:
+		base, err := readGitBase(top)
+		if err != nil {
+			return out, err
 		}
-		return out, fmt.Errorf("%w: the checkout %s is not there any more; to approve what was submitted on %s, repeat the command with --head %[3]s", ErrRefused, start.Checkout, out.Commit)
+		if out.Commit = base.Commit; result.Files == nil {
+			out.Unknown = cmp.Or(result.NoFiles, NoFilesOutsideGit)
+			break
+		}
+		v, err := st.DesignVersion(result.Version)
+		if err != nil {
+			return out, err
+		}
+		if now, out.Unknown, err = resultFiles(ctx, top, base.Commit, start, v.Paths, MaxData); err != nil {
+			return out, err
+		}
 	}
-	base, err := readGitBase(top)
-	if err != nil {
-		return out, err
+	shown := cmp.Or(out.Commit, NoCommit)
+	if in.Head != "" && in.Head != shown {
+		return out, fmt.Errorf("%w: the checkout is on %s, not on the confirmed commit", ErrConflict, commitName(out.Commit))
 	}
-	out.Commit, out.Confirmed = base.Commit, base.Commit != result.Git.Commit
-	if in.Head != "" && in.Head != base.Commit {
-		return out, fmt.Errorf("%w: the checkout is on %s, not on the confirmed commit", ErrConflict, commitName(base.Commit))
+	moved := out.Commit != out.Submitted
+	unsure := out.Unknown // why the designer has to confirm even the same commit
+	var committed []string
+	if now != nil {
+		if now.Hidden != result.Files.Hidden {
+			unsure = "hidden_files"
+		}
+		if now.Hidden > 0 || unsure != "" {
+			out.Unknown = "hidden_files"
+		}
+		var loose []string
+		loose, committed, out.NoHash = changedSince(result.Files, now, moved)
+		if len(loose) > 0 {
+			return out, fmt.Errorf("%w: files are not as they were submitted, and no new commit has them so: %s; ask for changes, so that they are submitted", ErrRefused, someNames(loose))
+		}
 	}
-	v, err := st.DesignVersion(result.Version)
-	if err != nil {
-		return out, err
-	}
-	now, why, err := resultFiles(ctx, top, base.Commit, start, v.Paths, MaxData)
-	if err != nil {
-		return out, err
-	}
-	if now == nil {
-		out.Unknown = why
+	if !moved && unsure == "" {
 		return out, nil
 	}
-	if now.Hidden > 0 {
-		out.Unknown = "hidden_files"
+	if in.Head != "" {
+		out.Confirmed, out.ConfirmedUnknown = moved, unsure != ""
+		return out, nil
 	}
-	var loose, committed []string
-	same := now.Digest == result.Files.Digest
-	for _, f := range diffFiles(result.Files, now) {
+	text := "the checkout is still on " + commitName(out.Commit)
+	if moved {
+		text = fmt.Sprintf("the result was given on %s, but the checkout is on %s", commitName(out.Submitted), commitName(out.Commit))
+	}
+	switch {
+	case unsure != "":
+		text += ", and its files cannot be compared with the result: " + whyUnknown(unsure)
+	case len(committed) > 0:
+		text += ", where these files are different: " + someNames(committed)
+	default:
+		text += ", with the same files"
+	}
+	return out, fmt.Errorf("%w: %s; if you have reviewed it as it is, repeat the command with --head %s", ErrRefused, text, shown)
+}
+
+func whyUnknown(code string) string {
+	switch code {
+	case "no_checkout":
+		return "the checkout is gone or cannot be read"
+	case "hidden_files":
+		return "git was told since then to look at other files (assume-unchanged or skip-worktree)"
+	case NoFilesOutsideGit:
+		return "the work was started or submitted outside git"
+	case NoFilesNoCommit:
+		return "the commit of the start is not there any more"
+	}
+	return code
+}
+
+// changedSince returns the files that differ from those of a result. The loose
+// ones are not in the commit that is checked out, or that one has not moved.
+func changedSince(then, now *ResultFiles, moved bool) (loose, committed []string, noHash bool) {
+	same := now.Digest == then.Digest
+	for _, f := range diffFiles(then, now) {
 		switch {
 		case f.Unknown:
-			out.Unknown = "no_hash"
-		case same || f.Before == nil && result.Files.NotListed > 0 || f.After == nil && now.NotListed > 0:
+			noHash = true
+		case same || f.Before == nil && then.NotListed > 0 || f.After == nil && now.NotListed > 0:
 			// There may have been no room for it in one of the lists.
-		case !out.Confirmed || f.After != nil && (f.After.Uncommitted || !f.After.Committed):
+		case !moved || f.After != nil && (f.After.Uncommitted || !f.After.Committed || f.After.Kept):
 			loose = append(loose, f.Path)
 		default:
 			committed = append(committed, f.Path)
 		}
 	}
-	if !same && (len(loose)+len(committed) == 0 || result.Files.NotListed+now.NotListed > 0) {
+	if !same && (len(loose)+len(committed) == 0 || then.NotListed+now.NotListed > 0) {
 		loose = append(loose, "a file that is not listed")
 	}
-	if len(loose) > 0 {
-		return out, fmt.Errorf("%w: files are not as they were submitted, and no new commit has them so: %s; ask for changes, so that they are submitted", ErrRefused, someNames(loose))
-	}
-	if out.Confirmed && in.Head == "" {
-		text := "with the same files"
-		if len(committed) > 0 {
-			text = "where these files are different: " + someNames(committed)
-		}
-		return out, fmt.Errorf("%w: the result was given on %s, but the checkout is on %s, %s; if that is what you have reviewed, repeat the command with --head %s",
-			ErrRefused, commitName(result.Git.Commit), commitName(base.Commit), text, base.Commit)
-	}
-	return out, nil
+	return loose, committed, noHash
 }
 
 // someNames quotes the first names of a list.

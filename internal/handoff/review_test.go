@@ -143,7 +143,7 @@ func TestApproveAResult(t *testing.T) {
 		t.Error("the approval changed the checkout or the repository")
 	}
 	st := mustState(t, s)
-	if st.Approved(task.ID) == nil || *st.Approved(task.ID) != (ResultApproval{Result: r.ID, Version: r.Version, Commit: headOf(t, in.Dir)}) || len(st.Reviews("")) != 0 || slices.ContainsFunc(st.Unread(l.Designer.ID), func(u Record) bool { return u.ID == r.ID }) {
+	if st.Approved(task.ID) == nil || *st.Approved(task.ID) != (ResultApproval{Result: r.ID, Version: r.Version, Commit: headOf(t, in.Dir), Submitted: headOf(t, in.Dir)}) || len(st.Reviews("")) != 0 || slices.ContainsFunc(st.Unread(l.Designer.ID), func(u Record) bool { return u.ID == r.ID }) {
 		t.Errorf("approved %+v, %+v", st.Approved(task.ID), st.Reviews(""))
 	}
 	if n := len(st.Records); st.Records[n-1].Kind != KindTaskApprove || st.Records[n-2].Kind == KindTaskApprove || st.Records[n-1].To != l.Implementer {
@@ -164,6 +164,7 @@ func TestApproveWhatWasSubmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := headOf(t, in.Dir)
+	submitted := old
 	refused := func(head string, kind error, want ...string) {
 		t.Helper()
 		_, err := approve(s, r.ID, l.Designer, head)
@@ -197,7 +198,7 @@ func TestApproveWhatWasSubmitted(t *testing.T) {
 	if _, err := approve(s, r.ID, l.Designer, head); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustState(t, s).Approved(task.ID); got == nil || *got != (ResultApproval{r.ID, r.Version, head, true, "no_hash"}) {
+	if got := mustState(t, s).Approved(task.ID); got == nil || *got != (ResultApproval{Result: r.ID, Version: r.Version, Commit: head, Submitted: submitted, Confirmed: true, NoHash: true}) {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -229,6 +230,176 @@ func TestApproveWithFilesThatAreNotListed(t *testing.T) {
 	write(t, "1", in.Dir, last)
 	if _, err := approve(s, r.ID, l.Designer, ""); err != nil {
 		t.Error(err)
+	}
+}
+
+// Whatever cannot be compared is never approved without a word.
+func TestApproveWhatCannotBeCompared(t *testing.T) {
+	type state struct {
+		s     *Store
+		l     Link
+		in    DesignInput
+		r     Result
+		first string // the commit of the result
+	}
+	const other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	drop := func(t *testing.T, st state) { // the commit of the start
+		git(t, st.in.Dir, "checkout", "-q", "--orphan", "new")
+		git(t, st.in.Dir, "commit", "-q", "--allow-empty", "-m", "new")
+		git(t, st.in.Dir, "branch", "-D", "-q", "main")
+		git(t, st.in.Dir, "reflog", "expire", "--expire=now", "--all")
+		git(t, st.in.Dir, "gc", "-q", "--prune=now")
+	}
+	for name, c := range map[string]struct {
+		change func(*testing.T, state)
+		same   bool // the commit
+		why    string
+		code   string
+	}{
+		"start is gone": {drop, false, "the commit of the start", NoFilesNoCommit},
+		"no checkout": {func(t *testing.T, st state) {
+			if err := os.Rename(st.in.Dir, st.in.Dir+".gone"); err != nil {
+				t.Fatal(err)
+			}
+		}, true, "gone or cannot be read", "no_checkout"},
+		"no repository": {func(t *testing.T, st state) {
+			if err := os.Rename(filepath.Join(st.in.Dir, ".git"), st.in.Dir+".git.gone"); err != nil {
+				t.Fatal(err)
+			}
+		}, true, "gone or cannot be read", "no_checkout"},
+		"hidden since": {func(t *testing.T, st state) {
+			git(t, st.in.Dir, "update-index", "--assume-unchanged", "tracked")
+		}, true, "assume-unchanged", "hidden_files"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, l, in, task := startedTask(t)
+			write(t, "1", in.Dir, "tracked")
+			git(t, in.Dir, "branch", "-M", "main")
+			git(t, in.Dir, "add", "tracked")
+			git(t, in.Dir, "commit", "-q", "-m", "x")
+			r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := state{s, l, in, r, headOf(t, in.Dir)}
+			c.change(t, st)
+			shown := st.first
+			if !c.same {
+				shown = headOf(t, in.Dir)
+			}
+			_, err = approve(s, r.ID, l.Designer, "")
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.why) || !strings.Contains(err.Error(), "--head "+shown) {
+				t.Errorf("without --head: %v", err)
+			}
+			if _, err := approve(s, r.ID, l.Designer, other); !errors.Is(err, ErrConflict) {
+				t.Errorf("another --head: %v", err)
+			}
+			if _, err := approve(s, r.ID, l.Designer, shown); err != nil {
+				t.Fatal(err)
+			}
+			want := ResultApproval{Result: r.ID, Version: r.Version, Commit: shown, Submitted: st.first, Confirmed: !c.same, Unknown: c.code, ConfirmedUnknown: true}
+			if got := mustState(t, s).Approved(task.ID); got == nil || *got != want {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestApproveWhenGitFails(t *testing.T) {
+	s, l, in, task, r := submittedTask(t)
+	write(t, "broken", in.Dir, ".git", "index")
+	for _, head := range []string{"", headOf(t, in.Dir)} {
+		if _, err := approve(s, r.ID, l.Designer, head); err == nil {
+			t.Errorf("approved with %q", head)
+		}
+	}
+	if got, _ := mustState(t, s).Task(task.ID); got.State != StateSubmitted {
+		t.Errorf("got %s", got.State)
+	}
+}
+
+// A project without git has no commit to name.
+func TestApproveOutsideGit(t *testing.T) {
+	dir := t.TempDir()
+	s := openAt(t, filepath.Join(t.TempDir(), "handoff"), dir)
+	if err := s.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	v := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: designBody("g", []string{"a"}, []string{"A"})})
+	if _, err := s.ApproveDesign(v.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	l := mustLink(t, s)
+	task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, dir); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := submit(s, l, l.Implementer, task.ID, dir, filledForm(t, s, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "--head none") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, NoCommit); err != nil {
+		t.Error(err)
+	}
+	if got := mustState(t, s).Approved(task.ID); got == nil || *got != (ResultApproval{Result: r.ID, Version: r.Version, Unknown: NoFilesOutsideGit, ConfirmedUnknown: true}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// A result that cannot be read is not passed over.
+func TestCompareNextToADamagedResult(t *testing.T) {
+	s, l, in, task, one := submittedTask(t)
+	again := func() Result {
+		t.Helper()
+		enter(t, s, l, task.ID, StateChangesRequested, l.Designer, l.Implementer)
+		r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	two, three := again(), again()
+	for _, c := range []struct{ damaged, compared, fine string }{{one.ID, two.ID, three.ID}, {two.ID, three.ID, ""}} {
+		files, err := filepath.Glob(filepath.Join(s.dir, "log", "*"+c.damaged+"*"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("%q, %v", files, err)
+		}
+		old, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(files[0], []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st := mustState(t, s)
+		if _, err := st.CompareResult(c.compared); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), filepath.Base(files[0])) {
+			t.Errorf("got %v", err)
+		}
+		if c.fine != "" {
+			if _, err := st.CompareResult(c.fine); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := os.WriteFile(files[0], old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReasonKeepsItsDash(t *testing.T) {
+	if got, err := readChangeRequest("- `a`: --json prints twice"); err != nil || len(got) != 1 || got[0].Reason != "--json prints twice" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	for rest, want := range map[string]string{": --json prints twice": "--json prints twice", " - --json": "--json", " --json twice": "--json twice", " — why": "why", ":": "", " -": "", ": - x": "- x"} {
+		if got := withoutSeparator(rest); got != want {
+			t.Errorf("%q: got %q", rest, got)
+		}
 	}
 }
 

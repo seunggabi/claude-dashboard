@@ -1,6 +1,7 @@
 package handoffcli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"time"
@@ -95,6 +96,9 @@ func writeResultDiff(w io.Writer, d handoff.ResultDiff) {
 	if d.Unchanged {
 		fmt.Fprintln(w, unchanged)
 	}
+	if d.HiddenBefore+d.HiddenAfter > 0 {
+		fmt.Fprintf(w, "WARNING: the files may be incomplete: git was told not to look at %d files in the result before and %d in this one (assume-unchanged or skip-worktree).\n", d.HiddenBefore, d.HiddenAfter)
+	}
 	if d.OtherStart {
 		fmt.Fprintln(w, "The work was started again in another checkout, so the two are not compared with the same start.")
 	}
@@ -156,8 +160,10 @@ func writeApproval(w io.Writer, a handoff.ResultApproval) {
 	if a.Confirmed {
 		fmt.Fprintf(w, "The designer confirmed commit %s for it.\n", cell(a.Commit))
 	}
-	if a.Unknown != "" {
-		fmt.Fprintf(w, "It is not known for all files that they were still as submitted (%s).\n", cell(a.Unknown))
+	if a.ConfirmedUnknown {
+		fmt.Fprintf(w, "The designer confirmed it although the files could not be compared (%s).\n", cell(a.Unknown))
+	} else if a.Unknown != "" || a.NoHash {
+		fmt.Fprintf(w, "It is not known for all files that they were still as submitted (%s).\n", cell(cmp.Or(a.Unknown, "no_hash")))
 	}
 }
 

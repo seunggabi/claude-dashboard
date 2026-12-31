@@ -43,8 +43,8 @@ type ResultFiles struct {
 	// system tells it.
 	LastChange time.Time `json:"last_change,omitzero"`
 	// Hidden is how many files git was told not to look at (assume-unchanged,
-	// skip-worktree). They are not in the lists, changed or not. A file that a
-	// sparse checkout left out does not count.
+	// skip-worktree). They are not in the lists, changed or not. A file that the
+	// patterns of a sparse checkout leave out does not count.
 	Hidden int `json:"hidden,omitempty"`
 	// Filters is as in Changes.
 	Filters bool `json:"filters,omitempty"`
@@ -69,6 +69,9 @@ type ResultFile struct {
 	// Unknown is set when it cannot be told whether such a file changed since,
 	// because there is no hash to compare.
 	Unknown bool `json:"unknown,omitempty"`
+	// Kept is set when a commit deleted the file but it is still in the checkout,
+	// where git ignores it. Hash is that of the file.
+	Kept bool `json:"still_in_checkout,omitempty"`
 	// Outside is set when the design does not allow this file to change.
 	Outside bool `json:"outside,omitempty"`
 }
@@ -118,9 +121,9 @@ type hiddenFile struct {
 }
 
 // hiddenFiles returns the files whose changes git does not report. It reads the
-// index only.
-func hiddenFiles(ctx context.Context, top string) ([]hiddenFile, error) {
-	out, _, err := gitQuery(ctx, top, "ls-files", "-v", "-z")
+// index only. env is that of listChanges.
+func hiddenFiles(ctx context.Context, top string, env []string) ([]hiddenFile, error) {
+	out, _, err := gitRun(ctx, top, env, "ls-files", "-v", "-z", "--full-name")
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +134,27 @@ func hiddenFiles(ctx context.Context, top string) ([]hiddenFile, error) {
 		}
 	}
 	return files, nil
+}
+
+// notSparse returns those of the names that a sparse checkout should have, which
+// are all of them when it is off or when git is too old to tell.
+func notSparse(ctx context.Context, top string, env, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	if on, _, err := gitRun(ctx, top, env, "config", "--type=bool", "--get", "core.sparseCheckout"); err != nil || on != "true" {
+		return names
+	}
+	out, ok, err := gitRunInput(ctx, top, env, strings.Join(names, "\x00")+"\x00", "sparse-checkout", "check-rules", "-z")
+	if err != nil || !ok {
+		return names
+	}
+	return splitNames(out)
+}
+
+// isGone reports whether an error says that there is no such file.
+func isGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func splitNames(out string) []string {
@@ -200,7 +224,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		f.Path = name
 		then[name] = then[name].with(f)
 	}
-	hidden, err := hiddenFiles(ctx, top)
+	hidden, err := hiddenFiles(ctx, top, env)
 	if err != nil {
 		return nil, "", err
 	}
@@ -244,13 +268,18 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		case wasDirty:
 			// It may be ignored by now, which git does not tell.
 			_, err := root.Lstat(name)
-			existed, exists = old.exists, !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)
+			existed, exists = old.exists, !isGone(err)
 		case isDirty:
 			exists = dirty.exists
 			if !inTree {
 				existed = dirty.inCommit
 			}
+		case inTree && !tree.after:
+			// The commit deleted it. If it is still there, git ignores it.
+			_, err := root.Lstat(name)
+			exists = !isGone(err)
 		}
+		kept := inTree && !tree.after && !isDirty && exists
 		if f.State = ChangeModified; !exists {
 			f.State = ChangeDeleted // identify does not look for it
 		}
@@ -264,13 +293,15 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 			r.Unknown = exists && (old.Hash == "" || f.Hash == "")
 			same = r.Unknown || !exists || old.Hash == f.Hash && old.Kind == f.Kind
 		}
-		if r.Committed && r.Uncommitted {
+		if inTree && (isDirty || tree.after != exists) {
 			// A commit has something else, whatever is in the checkout again.
 			same, r.Unknown = false, false
 		}
 		switch {
 		case same:
 			r.State = old.State
+		case kept:
+			r.State, r.Kept = ChangeDeleted, true
 		case dirty.State == ChangeConflict:
 			r.State = ChangeConflict
 		case !exists && !existed:
@@ -309,13 +340,15 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		return nil, "", err
 	}
 	list.NotListed = total - len(list.Changed) - len(list.Earlier)
+	var missing []string
 	for _, f := range hidden {
-		// A missing file with only assume-unchanged was deleted; with the other
-		// mark it most likely never was there.
-		if _, err := root.Lstat(f.name); err == nil || !f.sparse {
+		if _, err := root.Lstat(f.name); f.sparse && isGone(err) {
+			missing = append(missing, f.name)
+		} else {
 			list.Hidden++
 		}
 	}
+	list.Hidden += len(notSparse(ctx, top, env, missing))
 	var listed []ChangedFile
 	for _, f := range slices.Concat(list.Changed, list.Earlier) {
 		listed = append(listed, ChangedFile{Path: f.Path, Raw: f.Raw, Kind: f.Kind})

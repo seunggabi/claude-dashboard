@@ -225,6 +225,7 @@ func writeFileList(w io.Writer, files []handoff.ResultFile) {
 			{f.Outside, "OUTSIDE THE DESIGN"},
 			{f.Before, "changed before the start too"},
 			{f.Unknown, "cannot be told whether it changed since"},
+			{f.Kept, "still in the checkout, where git ignores it"},
 			{f.Committed, "committed"},
 			{f.Uncommitted, "not committed"},
 		} {

@@ -85,7 +85,10 @@ func listChanges(ctx context.Context, top, head string) (files []ChangedFile, en
 	// Without renames, one is a deleted and an added file, whatever the
 	// configuration says. With "dirty", git compares the commit of a submodule
 	// but runs nothing inside it, where the filters would not be off.
-	out, _, err := gitRun(ctx, top, env, "status", "--porcelain=v2", "--branch", "-z",
+	// The settings of -c are those that let git overlook a change: a file with the
+	// size and time it had, or a new name that differs only in case.
+	out, _, err := gitRun(ctx, top, env, "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+		"-c", "core.ignoreCase=false", "-c", "core.untrackedCache=false", "status", "--porcelain=v2", "--branch", "-z",
 		"--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")
 	if err != nil {
 		return nil, nil, nil, err
