@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -71,6 +72,7 @@ type Model struct {
 	// it is non-nil only while the prompt is shown.
 	confirmMsg  string
 	killTargets []session.Session
+	onlyIdle    bool // of these, kill the ones that are idle when the answer comes
 
 	// Sub-views
 	logView    ui.LogView
@@ -400,7 +402,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.err = errors.New("no idle sessions to kill")
 			return m, nil
 		}
-		m.killTargets = idle
+		m.killTargets, m.onlyIdle = idle, true
 		m.confirmMsg = fmt.Sprintf("Kill %d idle session(s)? (y/n)", len(idle))
 	case "l":
 		if s, ok := m.selected(); ok {
@@ -589,6 +591,9 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y", "Y":
 		targets := m.killTargets
 		m.killTargets = nil
+		if m.onlyIdle {
+			return m, m.killIdle(targets)
+		}
 		return m, m.killSessions(targets)
 	case "n", "N", "esc":
 		m.killTargets = nil
@@ -815,7 +820,7 @@ func (m *Model) confirmKill(s session.Session) {
 		m.err = errors.New("terminal sessions cannot be killed from dashboard")
 		return
 	}
-	m.killTargets = []session.Session{s}
+	m.killTargets, m.onlyIdle = []session.Session{s}, false
 	m.confirmMsg = fmt.Sprintf("Kill session '%s'? (y/n)", s.Name)
 }
 
@@ -899,6 +904,51 @@ func (m Model) listNotice(used int) string {
 		}
 	}
 	return ""
+}
+
+// killIdle kills the targets that are idle now. The others, and those whose status
+// cannot be read, are named in the error.
+func (m Model) killIdle(targets []session.Session) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+		defer cancel()
+		sessions, err := m.manager.List(ctx)
+		// Without ps a session may be missing, but what tmux says about the others is good.
+		noProcesses := errors.Is(err, session.ErrNoProcesses)
+		if err != nil && !noProcesses {
+			return KillMsg{Err: fmt.Errorf("%d left running, the sessions cannot be read: %w", len(targets), err)}
+		}
+		var idle []session.Session
+		var running, gone, texts []string
+		for _, t := range targets {
+			i := slices.IndexFunc(sessions, func(s session.Session) bool {
+				return s.ID == t.ID && s.Server == t.Server && s.StartedAt.Equal(t.StartedAt)
+			})
+			switch {
+			case i < 0 && !noProcesses:
+				gone = append(gone, t.Name)
+			case i < 0 || sessions[i].NoStatus:
+				running = append(running, t.Name+" (status unknown)")
+			case sessions[i].Status != session.StatusIdle:
+				running = append(running, fmt.Sprintf("%s (%s)", t.Name, sessions[i].Status))
+			default:
+				idle = append(idle, t)
+			}
+		}
+		if len(running) > 0 {
+			texts = append(texts, fmt.Sprintf("%d left running: %s", len(running), strings.Join(running, ", ")))
+		}
+		if len(gone) > 0 {
+			texts = append(texts, "no longer there: "+strings.Join(gone, ", "))
+		}
+		if err := m.killSessions(idle)().(KillMsg).Err; err != nil {
+			texts = append(texts, err.Error())
+		}
+		if len(texts) > 0 {
+			return KillMsg{Err: errors.New(strings.Join(texts, "; "))}
+		}
+		return KillMsg{}
+	}
 }
 
 func (m Model) killSessions(targets []session.Session) tea.Cmd {

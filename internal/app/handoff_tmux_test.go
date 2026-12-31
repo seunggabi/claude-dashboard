@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/seunggabi/claude-dashboard/internal/config"
@@ -170,56 +171,134 @@ esac
 	}
 }
 
+// ownServer points tmux at a server of the test and returns a function that runs tmux on it.
+func ownServer(t *testing.T) func(args ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("tmux is required in CI")
+		}
+		t.Skip("tmux not installed")
+	}
+	// Short paths: a socket path has a small limit.
+	dir, err := os.MkdirTemp("/tmp", "cd-ks-")
+	check(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	for name, value := range map[string]string{"HOME": dir, "TMUX_TMPDIR": dir, "SHELL": "/bin/sh", "TMUX": "", "TMUX_PANE": ""} {
+		t.Setenv(name, value)
+	}
+	os.Unsetenv("TMUX")
+	os.Unsetenv("TMUX_PANE")
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	return func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
+// quiet is how long a session shows nothing new before it can count as idle.
+const quiet = 2100 * time.Millisecond
+
+// listed is a dashboard with those sessions of the server that have one of the names,
+// all shown as idle.
+func listed(t *testing.T, names ...string) tea.Model {
+	t.Helper()
+	client, err := tmux.NewClient()
+	check(t, err)
+	manager := session.NewManager(client)
+	sessions, err := manager.List(context.Background())
+	check(t, err)
+	sessions = slices.DeleteFunc(sessions, func(s session.Session) bool { return !slices.Contains(names, s.Name) })
+	for i := range sessions {
+		sessions[i].Status = session.StatusIdle
+	}
+	return Model{manager: manager, cfg: config.DefaultConfig(), sessions: sessions, width: 80, height: 24}
+}
+
 // A session that ends while the question is open, and a new one with its name.
 func TestANewSessionWithTheNameIsNotKilled(t *testing.T) {
-	for _, press := range []tea.KeyMsg{key("K"), {Type: tea.KeyCtrlK}} {
-		t.Run(press.String(), func(t *testing.T) {
-			if _, err := exec.LookPath("tmux"); err != nil {
-				if os.Getenv("CI") != "" {
-					t.Fatal("tmux is required in CI")
-				}
-				t.Skip("tmux not installed")
+	for _, tt := range []struct {
+		press tea.KeyMsg
+		want  string
+	}{
+		{key("K"), "Error: failed to kill session cd-a b: that one has ended, any new one still runs"},
+		{tea.KeyMsg{Type: tea.KeyCtrlK}, "Error: no longer there: cd-a b"},
+	} {
+		t.Run(tt.press.String(), func(t *testing.T) {
+			run := ownServer(t)
+			// The name is not one that the dashboard would give.
+			for _, name := range []string{"cd-a b", "other"} {
+				run("new-session", "-d", "-s", name, "sleep 600")
 			}
-			// Short paths: a socket path has a small limit.
-			dir, err := os.MkdirTemp("/tmp", "cd-ks-")
-			check(t, err)
-			t.Cleanup(func() { _ = os.RemoveAll(dir) })
-			for name, value := range map[string]string{"HOME": dir, "TMUX_TMPDIR": dir, "SHELL": "/bin/sh", "TMUX": "", "TMUX_PANE": ""} {
-				t.Setenv(name, value)
-			}
-			os.Unsetenv("TMUX")
-			os.Unsetenv("TMUX_PANE")
-			run := func(args ...string) string {
-				t.Helper()
-				out, err := exec.Command("tmux", append([]string{"-f", "/dev/null"}, args...)...).CombinedOutput()
-				if err != nil {
-					t.Fatalf("tmux %v: %v: %s", args, err, out)
-				}
-				return strings.TrimSpace(string(out))
-			}
-			t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
-			run("new-session", "-d", "-s", "cd-a", "sleep 600")
-			run("new-session", "-d", "-s", "other", "sleep 600")
-			client, err := tmux.NewClient()
-			check(t, err)
-			manager := session.NewManager(client)
-			sessions, err := manager.List(context.Background())
-			check(t, err)
-			sessions = slices.DeleteFunc(sessions, func(s session.Session) bool { return s.Name != "cd-a" })
-			for i := range sessions {
-				sessions[i].Status = session.StatusIdle
-			}
-			var m tea.Model = Model{manager: manager, cfg: config.DefaultConfig(), sessions: sessions, width: 80, height: 24}
-
-			m, _ = m.Update(press)
-			run("kill-session", "-t", "=cd-a")
-			run("new-session", "-d", "-s", "cd-a", "sleep 600")
+			m, _ := listed(t, "cd-a b").Update(tt.press)
+			run("kill-session", "-t", "=cd-a b")
+			run("new-session", "-d", "-s", "cd-a b", "sleep 600")
 			m, kill := m.Update(key("y"))
 			m, _ = m.Update(kill())
-			contains(t, screen(m), "failed to kill session cd-a: that one has ended, any new one still runs")
-			if got := run("list-sessions", "-F", "#{session_name}"); got != "cd-a\nother" {
+			contains(t, m.View(), tt.want)
+			if got := run("list-sessions", "-F", "#{session_name}"); got != "cd-a b\nother" {
 				t.Errorf("sessions: %q", got)
 			}
+
+			time.Sleep(quiet)
+			m, _ = listed(t, "cd-a b").Update(tt.press)
+			m, kill = m.Update(key("y"))
+			m, _ = m.Update(kill())
+			if got := run("list-sessions", "-F", "#{session_name}"); got != "other" || m.(Model).err != nil {
+				t.Errorf("sessions: %q, %v", got, m.(Model).err)
+			}
 		})
+	}
+}
+
+// Ctrl+K kills those of the named sessions that are still idle when the answer comes.
+func TestOnlySessionsThatAreIdleNowAreKilled(t *testing.T) {
+	run := ownServer(t)
+	for _, name := range []string{"cd-busy", "cd-idle", "cd-late", "cd-mute"} {
+		run("new-session", "-d", "-s", name, "sleep 600")
+	}
+	names := []string{"cd-busy", "cd-idle", "cd-late", "cd-mute"}
+
+	// A tmux that does not say what is in the pane of one session, or nothing at all.
+	real, err := exec.LookPath("tmux")
+	check(t, err)
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+*list-sessions*) [ ! -e "$BIN/down" ] || { echo "error connecting (Permission denied)" >&2; exit 1; } ;;
+*capture-pane*"$MUTE"*) exit 1 ;;
+esac
+exec "$REAL" "$@"
+`
+	check(t, os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755))
+	t.Setenv("BIN", bin)
+	t.Setenv("REAL", real)
+	t.Setenv("MUTE", run("display-message", "-p", "-t", "=cd-mute:", "#{session_id}"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// cd-late became idle after the question was asked: it was not about that one.
+	open, _ := listed(t, "cd-busy", "cd-idle", "cd-mute").Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	contains(t, screen(open), "Kill 3 idle session(s)?")
+	run("set-option", "-t", "=cd-busy:", "@claude_state", "waiting:9999999999")
+	time.Sleep(quiet)
+
+	check(t, os.WriteFile(filepath.Join(bin, "down"), nil, 0o600))
+	m, kill := open.Update(key("y"))
+	m, _ = m.Update(kill())
+	contains(t, m.View(), "Error: 3 left running, the sessions cannot be read:", "Permission denied")
+	check(t, os.Remove(filepath.Join(bin, "down")))
+	if got := run("list-sessions", "-F", "#{session_name}"); got != strings.Join(names, "\n") {
+		t.Fatalf("sessions: %q", got)
+	}
+
+	m, kill = open.Update(key("y"))
+	m, _ = m.Update(kill())
+	contains(t, m.View(), "Error: 2 left running: cd-busy (waiting), cd-mute (status unknown)")
+	if got := run("list-sessions", "-F", "#{session_name}"); got != "cd-busy\ncd-late\ncd-mute" {
+		t.Errorf("sessions: %q", got)
 	}
 }

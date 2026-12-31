@@ -135,6 +135,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 				Name:      raw.Name,
 				Project:   extractProject(raw.Name, raw.Path),
 				Status:    status,
+				NoStatus:  err != nil,
 				StartedAt: raw.Created,
 				Activity:  raw.Activity,
 				Attached:  raw.Attached,
