@@ -49,11 +49,18 @@ part of the code follows. It is off by default; see "Opt-in".
   unreadable content still tells which task it belongs to.
 - This form of the file names is the same in every version, so that an older
   program always sees which sequences are used. Names that start with a dot are
-  ignored. Any other name is a leftover of an editor or a sync tool: it is reported
-  and changes nothing else, except that a name starting with 12 digits and `-`
-  keeps its sequence used: it may be a renamed record. A file with a name of this form but an unknown version
-  or above the size limit may come from a later version: it is reported, and the
-  project accepts no writes.
+  ignored. Any other name is reported as damaged. It is mostly a leftover of an
+  editor or a sync tool and then changes nothing else.
+- **Renamed records:** a name of another form that starts with 12 digits and `-` may
+  be a renamed record. What it said is not known, not even to which task or design it
+  belonged. So its sequence stays used, and whatever it could have made wrong is
+  refused with exit code 7 and the name of the file: a new version of an older design
+  (it may be a newer version), sending an older version (it may be a task with that
+  version), and accepting a task whose state last changed before it (it may be the
+  start, and the work would be done twice). Designs and tasks made after it are not
+  affected, nor is any other command.
+- A file with a name of the right form but an unknown version or above the size limit
+  may come from a later version: it is reported, and the project accepts no writes.
 - Only a missing root or project directory means "never enabled". A missing
   `log/` in a project with a `project.json` is an error, also for `enable`: a new
   log would use sequences again. A missing `tmp/` is created by the next writer.
@@ -289,16 +296,27 @@ task, whose ID both sides use.
   that are `sent` to it, and interrupted ones that the user assigned to it since.
   The wait looks at the state again and again, not at arrivals, so nothing is
   missed between two looks. It writes nothing: a task is returned until it is
-  accepted or rejected. A task that came before a pause is returned too, with the
-  reason why no answer can be sent. The wait ends with exit code 3 when the time is
-  over (then it names links that deliver nothing and damaged tasks), 130 on Ctrl-C,
-  and 4 when handoff is turned off or the last open link of the session is closed.
+  accepted or rejected. It uses the checks of accepting, so a task that would be
+  refused is not returned again and again:
+  - While the link of a task delivers nothing or its designer has ended, the wait
+    goes on, since the user may change that.
+  - A task that is stuck, because of a renamed record or a design that cannot be
+    read, needs the user. When there is no other task, the wait ends at once with exit
+    code 7 and names the task, the file and what the user can do.
+
+  A start on another commit is not checked here. The wait ends with exit code 3 when
+  the time is over (then it names what waits, links that deliver nothing and damaged
+  tasks), at most a second late even if the mailbox is locked; with 130 on Ctrl-C;
+  and with 4 when handoff is turned off or the last open link of the session is
+  closed.
 - **Accepting:** the implementer starts a task with a record of kind `task.accept`,
   over an active link, while the task is `sent` or `interrupted`. That is decided
   under the lock: of several processes, also of one session, one starts and the
   others get a conflict. A task that is accepted already is never reported as a
   success. The approved version must still be readable. A renamed record after the
-  last one of the task may have been its start, so the task is then not started.
+  last change of the state may have been the start, so the task is then not started.
+  The record that sent the task is no longer unread for the session that accepted
+  it. No read mark is written; it stays in the history.
 - **Commit of the start:** the commit of the checkout in which the command is run
   must be the Git base of the version that was sent. The branch does not matter.
   Otherwise the start is refused and nothing is stored; the message shows both
@@ -310,7 +328,8 @@ task, whose ID both sides use.
   again after an interruption is compared in the same way.
 - **Files changed before the start:** the record of the start lists the tracked files
   that differ from the commit and the untracked ones, so that the work can be told
-  from what was there. Ignored files are not listed.
+  from what was there. Ignored files are not listed, nor are changes to files marked
+  `assume-unchanged` or `skip-worktree`, which git does not report.
   - An entry has the name, `modified`, `added`, `deleted`, `conflict` or
     `untracked`, whether it is staged, and a SHA-256 of what is there now, never the
     content. A link is not followed; its target is hashed. A renamed file is a

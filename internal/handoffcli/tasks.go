@@ -42,12 +42,10 @@ func valueOption(args []string, name string) (rest []string, value string, set b
 	return rest, value, set, nil
 }
 
-// waitingInfo is a task that the caller can accept. Blocked says why its answer
-// would not be delivered now, "" when it would.
+// waitingInfo is a task that the caller can accept.
 type waitingInfo struct {
 	sentInfo
 	Designer handoff.Party `json:"designer"`
-	Blocked  string        `json:"blocked"`
 }
 
 // blocked says why nothing can be sent to the peer over this link, or "".
@@ -91,83 +89,64 @@ func runTaskWait(in invocation) (result, error) {
 	if len(args) == 1 {
 		return waitForAnswer(in, who, args[0], timeout)
 	}
-	tasks, err := waitForTasks(in, who, timeout)
-	if err != nil {
-		return result{}, err
-	}
-	now, err := look(in.ctx)
-	if err != nil {
-		return result{}, err
-	}
-	st, err := in.store.State()
-	if err != nil {
-		return result{}, err
-	}
-	waiting := make([]waitingInfo, len(tasks))
-	for i, t := range tasks {
-		l, err := st.Link(t.Link)
-		if err != nil {
-			return result{}, err
-		}
-		version, err := st.TaskVersion(t.ID)
-		if err != nil {
-			return result{}, err
-		}
-		waiting[i] = waitingInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, now.blocked(l, t.Designer)}
-	}
-	return result{
-		data: map[string]any{"tasks": waiting},
-		text: func(w io.Writer) {
-			for _, t := range waiting {
-				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: claude-dashboard handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
-				if t.Blocked != "" {
-					fmt.Fprintf(w, "  It cannot be answered now: %s\n", cell(t.Blocked))
-				}
-			}
-		},
-	}, nil
+	return waitForTasks(in, who, timeout)
 }
 
-// poll returns as soon as ready says yes or fails. It writes nothing. After the
-// timeout, late says why that may be.
+// pollGrace is what a look may take beyond the timeout. A look with the timeout 0
+// needs some time too.
+const pollGrace = time.Second
+
+// poll returns the state in which ready said yes, or the error of ready. It writes
+// nothing. After the timeout, late says why nothing came.
 //
 // It looks at the state and not at arrivals, so nothing can come unseen between
 // two looks. The whole log is only read again when something was added to it.
-func poll(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) error {
-	done := make(chan error, 1)
+func poll(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) (*handoff.State, error) {
+	type answer struct {
+		st  *handoff.State
+		err error
+	}
+	done := make(chan answer, 1)
 	// Aside, since a look can itself wait for the lock of the mailbox.
-	go func() { done <- pollNow(ctx, store, timeout, ready, late) }()
+	go func() {
+		st, err := pollNow(ctx, store, timeout, ready, late)
+		done <- answer{st, err}
+	}()
+	limit := time.NewTimer(timeout + pollGrace)
+	defer limit.Stop()
 	select {
-	case err := <-done:
-		return err
+	case a := <-done:
+		return a.st, a.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
+	case <-limit.C:
+		return nil, TimedOut("nothing arrived within %s; the last look at the mailbox did not end, as when another process holds its lock", timeout)
 	}
 }
 
-func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) error {
+func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, ready func(*handoff.State) (bool, error), late func(*handoff.State) string) (*handoff.State, error) {
 	deadline := time.Now().Add(timeout)
 	var st *handoff.State
 	var seen uint64 // the highest sequence in st
 	for {
 		// It may be turned off meanwhile, and then nothing arrives any more.
 		if on, err := store.Enabled(); err != nil {
-			return err
+			return nil, err
 		} else if !on {
-			return handoff.ErrNotEnabled
+			return nil, handoff.ErrNotEnabled
 		}
 		news := st == nil
 		if !news {
 			page, err := store.List(handoff.Query{After: seen, Limit: 1})
 			if err != nil {
-				return err
+				return nil, err
 			}
 			news = len(page.Records)+len(page.Damaged) > 0
 		}
 		if news {
 			var err error
 			if st, err = store.State(); err != nil {
-				return err
+				return nil, err
 			}
 			for _, r := range st.Records {
 				seen = max(seen, r.Seq)
@@ -176,39 +155,85 @@ func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, r
 				seen = max(seen, d.Seq)
 			}
 			if ok, err := ready(st); ok || err != nil {
-				return err
+				return st, err
 			}
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return TimedOut("nothing arrived within %s%s", timeout, late(st))
+			return nil, TimedOut("nothing arrived within %s%s", timeout, late(st))
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(min(left, waitStep)):
 		}
 	}
 }
 
-// waitForTasks waits until the session can accept a task. It returns the same
-// task again until that is accepted or rejected.
-func waitForTasks(in invocation, who actor, timeout time.Duration) (tasks []handoff.Task, err error) {
+// waitForTasks waits until the session can accept a task, and returns all that it
+// can. They are returned again until they are accepted or rejected. A task that
+// accept would refuse is not returned, or an agent would ask for it for ever:
+//   - One whose link does not deliver may become acceptable, so the wait goes on.
+//   - One that is stuck needs the user. If nothing else is left, that is an error.
+func waitForTasks(in invocation, who actor, timeout time.Duration) (result, error) {
 	self := who.caller.Instance
-	var found []handoff.Task
-	err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
-		if found = st.Waiting(self); len(found) > 0 {
+	// Written by ready and late, and read here only after they have ended.
+	var now scene
+	var found []waitingInfo
+	var held string
+	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		found, held = nil, ""
+		tasks, stuck := st.Waiting(self)
+		if len(tasks) > 0 {
+			var err error
+			if now, err = look(in.ctx); err != nil {
+				return false, err
+			}
+		}
+		for _, t := range tasks {
+			l, err := st.Link(t.Link)
+			if err != nil {
+				return false, err
+			}
+			if why := now.blocked(l, t.Designer); why != "" {
+				held += fmt.Sprintf("; task %s waits, but cannot be accepted over link %s: %s", t.ID, l.ID, why)
+				continue
+			}
+			version, err := st.TaskVersion(t.ID)
+			if err != nil {
+				return false, err
+			}
+			found = append(found, waitingInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer})
+		}
+		if len(found) > 0 {
 			return true, nil
+		}
+		var why []string
+		for _, err := range stuck {
+			why = append(why, err.Error())
+		}
+		if len(why) > 0 && held == "" {
+			return false, Storage("%s", strings.Join(why, "; "))
+		}
+		for _, w := range why {
+			held += "; " + w
 		}
 		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
 			return false, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
 		}
 		return false, nil
-	}, func(st *handoff.State) string { return whyNone(st, who) })
-	if err != nil {
-		return nil, err // found may still be written to
+	}, func(st *handoff.State) string { return held + whyNone(st, who) })
+	if err != nil || st == nil {
+		return result{}, err
 	}
-	return found, nil
+	return result{
+		data: map[string]any{"tasks": found},
+		text: func(w io.Writer) {
+			for _, t := range found {
+				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: claude-dashboard handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
+			}
+		},
+	}, nil
 }
 
 // waitForAnswer waits until a task of the session neither waits for an answer nor
@@ -217,7 +242,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 	paused := func(t handoff.Task) bool {
 		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
 	}
-	err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
 		if _, err := st.TaskVersion(id); err != nil {
 			return false, err
 		}
@@ -248,12 +273,8 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 	if err != nil {
 		return result{}, err
 	}
-	st, err := in.store.State()
-	if err != nil {
-		return result{}, err
-	}
 	t, _ := st.Task(id)
-	return answered(in, t, func(w io.Writer, _ *handoff.State) {
+	return answeredIn(st, t, func(w io.Writer, _ *handoff.State) {
 		fmt.Fprintf(w, "Task %s is %s. Read what was sent with: claude-dashboard handoff task show %s\n", id, t.State, id)
 	})
 }
@@ -604,6 +625,10 @@ func answered(in invocation, t handoff.Task, text func(io.Writer, *handoff.State
 	if err != nil {
 		return result{}, err
 	}
+	return answeredIn(st, t, text)
+}
+
+func answeredIn(st *handoff.State, t handoff.Task, text func(io.Writer, *handoff.State)) (result, error) {
 	version, err := st.TaskVersion(t.ID)
 	if err != nil {
 		return result{}, err
