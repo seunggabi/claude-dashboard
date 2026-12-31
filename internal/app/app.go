@@ -79,6 +79,12 @@ type Model struct {
 	summaries        map[string]conversation.Summary
 	loadingSummaries bool
 
+	// Collaboration of the sessions, see handoff.go. loader is nil in a model
+	// that never shows any.
+	handoff        ui.Handoff
+	loader         *handoffLoader
+	loadingHandoff bool
+
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
 }
@@ -120,19 +126,23 @@ func New() (Model, error) {
 	cfg := config.Load()
 	mgr := session.NewManager(client)
 
-	filterInput := textinput.New()
-	filterInput.Placeholder = "filter..."
-	filterInput.CharLimit = 50
-	filterInput.Width = 30
-
 	m := Model{
 		manager:    mgr,
 		cfg:        cfg,
 		view:       ViewDashboard,
-		filterText: filterInput,
+		filterText: newFilterInput(),
+		loader:     newHandoffLoader(client),
 	}
 
 	return m, nil
+}
+
+func newFilterInput() textinput.Model {
+	filterInput := textinput.New()
+	filterInput.Placeholder = "filter..."
+	filterInput.CharLimit = 50
+	filterInput.Width = 30
+	return filterInput
 }
 
 // Init implements tea.Model.
@@ -171,6 +181,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.Err
 		} else {
 			m.sessions = msg.Sessions
+		}
+		m.clampCursor()
+		cmd := m.startHandoff()
+		return m, cmd
+
+	case HandoffMsg:
+		m.loadingHandoff = false
+		if msg.Err == nil {
+			m.handoff = msg.Handoff
 		}
 		m.clampCursor()
 		return m, nil
@@ -494,12 +513,25 @@ func (m Model) View() string {
 		b.WriteString("\n")
 	}
 
+	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
+		b.WriteString(ui.HandoffNotice(m.handoff, m.width) + "\n")
+	}
+
 	// Main content
 	contentHeight := m.height - 4 // title + status + help
 	switch m.view {
 	case ViewDashboard:
 		visibleRows := m.visibleSessionRows()
-		content := ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		content := ""
+		if m.linked() {
+			contentHeight = m.height - m.extraLines()
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.cursor, m.width, m.scrollOffset, visibleRows)
+		} else {
+			if len(m.handoff.Notices) > 0 {
+				contentHeight--
+			}
+			content = ui.RenderDashboard(sessions, m.cursor, m.width, m.scrollOffset, visibleRows)
+		}
 		b.WriteString(content)
 		lines := strings.Count(content, "\n")
 		for i := lines; i < contentHeight; i++ {
@@ -637,6 +669,11 @@ func (m *Model) openLogs(s session.Session) tea.Cmd {
 // Subtracts: title(1) + error(1) + header(1) + status(1) + help(1) + padding(1) = 6
 func (m Model) visibleSessionRows() int {
 	rows := m.height - 6
+	if m.linked() {
+		rows = m.height - m.extraLines() - 3 // header and both scroll marks
+	} else if len(m.handoff.Notices) > 0 {
+		rows--
+	}
 	if rows < 1 {
 		rows = 1
 	}
