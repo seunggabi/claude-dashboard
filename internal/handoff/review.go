@@ -269,16 +269,23 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 	unsure := out.Unknown // why the designer has to confirm even the same commit
 	var committed []string
 	if now != nil {
-		if now.Hidden != result.Files.Hidden {
-			unsure = "hidden_files"
-		}
-		if now.Hidden > 0 || unsure != "" {
-			out.Unknown = "hidden_files"
+		if now.HiddenDigest != result.Files.HiddenDigest || now.hiddenNoHash {
+			unsure, out.Unknown = "hidden_files", "hidden_files"
 		}
 		var loose []string
 		loose, committed, out.NoHash = changedSince(result.Files, now, moved)
 		if len(loose) > 0 {
-			return out, fmt.Errorf("%w: files are not as they were submitted, and no new commit has them so: %s; ask for changes, so that they are submitted", ErrRefused, someNames(loose))
+			var added []string
+			for _, f := range diffFiles(result.Files, now) {
+				if f.Before == nil && f.After.State == ChangeAdded && slices.Contains(loose, f.Path) {
+					added = append(added, f.Path)
+				}
+			}
+			text := "ask for changes, so that they are submitted"
+			if len(added) > 0 {
+				text += "; new files that are not part of the work, such as the output of a build, can be moved away or ignored in git instead: " + someNames(added)
+			}
+			return out, fmt.Errorf("%w: files are not as they were submitted, and no new commit has them so: %s; %s", ErrRefused, someNames(loose), text)
 		}
 	}
 	if !moved && unsure == "" {
@@ -308,7 +315,7 @@ func whyUnknown(code string) string {
 	case "no_checkout":
 		return "the checkout is gone or cannot be read"
 	case "hidden_files":
-		return "git was told since then to look at other files (assume-unchanged or skip-worktree)"
+		return "files that git is told not to look at (assume-unchanged, skip-worktree) are other ones, have changed or have no hash"
 	case NoFilesOutsideGit:
 		return "the work was started or submitted outside git"
 	case NoFilesNoCommit:

@@ -267,16 +267,31 @@ func TestApproveWhatCannotBeCompared(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true, "gone or cannot be read", "no_checkout"},
+		"other files hidden": {func(t *testing.T, st state) {
+			git(t, st.in.Dir, "update-index", "--no-skip-worktree", "hidden")
+			git(t, st.in.Dir, "update-index", "--skip-worktree", "tracked")
+			write(t, "2", st.in.Dir, "tracked")
+		}, true, "assume-unchanged", "hidden_files"},
+		"hidden file changed": {func(t *testing.T, st state) {
+			write(t, "2", st.in.Dir, "hidden")
+		}, true, "assume-unchanged", "hidden_files"},
 		"hidden since": {func(t *testing.T, st state) {
 			git(t, st.in.Dir, "update-index", "--assume-unchanged", "tracked")
 		}, true, "assume-unchanged", "hidden_files"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, l, in, task := startedTask(t)
+			s, l, in, task := sentDesign(t)
 			write(t, "1", in.Dir, "tracked")
 			git(t, in.Dir, "branch", "-M", "main")
-			git(t, in.Dir, "add", "tracked")
+			write(t, "1", in.Dir, "hidden")
+			git(t, in.Dir, "add", "tracked", "hidden")
 			git(t, in.Dir, "commit", "-q", "-m", "x")
+			git(t, in.Dir, "update-index", "--skip-worktree", "hidden")
+			// Both are from before the start, so they are in no list.
+			_, err := s.AcceptTask(context.Background(), AcceptInput{Task: task.ID, Server: l.Server, By: l.Implementer, Dir: in.Dir, Head: headOf(t, in.Dir)})
+			if err != nil {
+				t.Fatal(err)
+			}
 			r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
 			if err != nil {
 				t.Fatal(err)
@@ -302,6 +317,57 @@ func TestApproveWhatCannotBeCompared(t *testing.T) {
 				t.Errorf("got %+v", got)
 			}
 		})
+	}
+}
+
+// The names and contents say nothing about a hidden file without a hash.
+func TestApproveWithAHiddenSecret(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	write(t, "1", in.Dir, "x.key")
+	git(t, in.Dir, "add", "x.key")
+	git(t, in.Dir, "commit", "-q", "-m", "x")
+	git(t, in.Dir, "update-index", "--skip-worktree", "x.key")
+	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) {
+		t.Errorf("got %v", err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, headOf(t, in.Dir)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Git calls the file deleted and ignores it, but it is there and changes.
+func TestApproveWithAFileOnlyOutOfTheIndex(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	write(t, "1", in.Dir, "a")
+	git(t, in.Dir, "add", "a")
+	git(t, in.Dir, "commit", "-q", "-m", "x")
+	git(t, in.Dir, "rm", "-q", "--cached", "a")
+	write(t, "a\n", in.Dir, ".git", "info", "exclude")
+	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.Files.Changed); n != 1 || !r.Files.Changed[0].Kept || r.Files.Changed[0].Hash != hashOf("1") {
+		t.Fatalf("got %+v", r.Files.Changed)
+	}
+	write(t, "2", in.Dir, "a")
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `"a"`) || strings.Contains(err.Error(), "moved away") {
+		t.Errorf("got %v", err)
+	}
+	write(t, "1", in.Dir, "a")
+	write(t, "x", in.Dir, "build.out")
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `moved away or ignored in git instead: "build.out"`) {
+		t.Errorf("got %v", err)
+	}
+	if err := os.Remove(filepath.Join(in.Dir, "build.out")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, ""); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -416,7 +482,7 @@ func TestApproveWithHiddenFiles(t *testing.T) {
 	if _, err := approve(s, r.ID, l.Designer, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustState(t, s).Approved(task.ID); got == nil || got.Unknown != "hidden_files" {
+	if got := mustState(t, s).Approved(task.ID); got == nil || got.Unknown != "" {
 		t.Errorf("got %+v", got)
 	}
 }

@@ -258,6 +258,30 @@ func TestCommittedDeletionOfAFileThatStays(t *testing.T) {
 	}
 }
 
+// The same without a commit, and with one that was so at the start.
+func TestFileThatStaysOnlyOutOfTheIndex(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	for _, name := range []string{"before", "dirty", "clean"} {
+		write(t, "1", dir, name)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	write(t, "before\ndirty\nclean\n", dir, ".git", "info", "exclude")
+	git(t, dir, "rm", "-q", "--cached", "before")
+	write(t, "2", dir, "dirty")
+	top, start := startAt(t, dir)
+	git(t, dir, "rm", "-q", "-f", "--cached", "dirty")
+	git(t, dir, "rm", "-q", "--cached", "clean")
+	f := filesSince(t, top, start, "**")
+	sameList(t, "changed", f.Changed, "deleted clean u", "deleted dirty u before")
+	sameList(t, "earlier", f.Earlier, "deleted before u before unknown")
+	for _, r := range slices.Concat(f.Changed, f.Earlier) {
+		if !r.Kept || r.Hash == "" {
+			t.Errorf("got %+v", r)
+		}
+	}
+}
+
 // Settings and references that make git overlook a change.
 func TestChangesThatSettingsHide(t *testing.T) {
 	base := t.TempDir()

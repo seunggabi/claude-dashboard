@@ -441,8 +441,8 @@ task, whose ID both sides use.
     number of these files is shown, without those that are missing because the
     patterns of a sparse checkout leave them out. Git before 2.41 cannot tell this, so
     they count too.
-  - A file that a commit deleted but that is still in the checkout, where git ignores
-    it, is listed as deleted with that note.
+  - A file that git has as deleted, in a commit or only in the index, but that is
+    still in the checkout, where git ignores it, is listed as deleted with that note.
   - The list helps the designer. It is no proof against an implementer who wants to
     hide something. Not found are: files ignored through a new entry in
     `.git/info/exclude`, a global exclude file or a `.gitignore` (the change of a
@@ -496,17 +496,19 @@ task, whose ID both sides use.
     is shown with `--head`, after a look at it. If the checkout has moved on again,
     that is a conflict.
   - A file that differs and is not in that commit cannot be confirmed: the
-    designer asks for changes, and it is submitted.
+    designer asks for changes, and it is submitted. A new file that is not part of the
+    work, such as the output of a build, counts too; it can be moved away or ignored.
   - When the files cannot be compared, the same confirmation is needed, also on the
     same commit: when the checkout is gone or was never in git, when the commit of the
-    start is gone, or when git was told since to look at other files. `--head none`
+    start is gone, or when the hidden files (`assume-unchanged`,
+    `skip-worktree`) are other ones, have other content or have no hash. `--head none`
     stands for a checkout without a commit. When the checkout is gone, the commit of
     the result is shown.
   - When git fails, the approval fails.
   - The record names the commit that was compared and the one of the result, whether the
     designer confirmed another commit or files that could not be compared, and why
-    these are not known. Files without a hash and hidden files that were there at the
-    submission need no confirmation, but the record and the output name them.
+    these are not known. A listed file without a hash needs no confirmation, but the
+    record and the output say so.
   - The checkout is not locked. What changes after the comparison is not part of the
     approval; the record says which commit was compared.
 - **The latest result only:** a change request and an approval name the result they

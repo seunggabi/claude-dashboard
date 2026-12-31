@@ -46,6 +46,9 @@ type ResultFiles struct {
 	// skip-worktree). They are not in the lists, changed or not. A file that the
 	// patterns of a sparse checkout leave out does not count.
 	Hidden int `json:"hidden,omitempty"`
+	// HiddenDigest stands for the names and contents of these files.
+	HiddenDigest string `json:"hidden_digest,omitempty"`
+	hiddenNoHash bool   // one has no hash, so it may have changed
 	// Filters is as in Changes.
 	Filters bool `json:"filters,omitempty"`
 }
@@ -69,7 +72,7 @@ type ResultFile struct {
 	// Unknown is set when it cannot be told whether such a file changed since,
 	// because there is no hash to compare.
 	Unknown bool `json:"unknown,omitempty"`
-	// Kept is set when a commit deleted the file but it is still in the checkout,
+	// Kept is set when git has the file as deleted but it is still in the checkout,
 	// where git ignores it. Hash is that of the file.
 	Kept bool `json:"still_in_checkout,omitempty"`
 	// Outside is set when the design does not allow this file to change.
@@ -274,12 +277,17 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 			if !inTree {
 				existed = dirty.inCommit
 			}
-		case inTree && !tree.after:
-			// The commit deleted it. If it is still there, git ignores it.
+		}
+		// Git has the file as deleted. If it is still there, git ignores it.
+		gone := inTree && !tree.after
+		if isDirty {
+			gone = !dirty.exists && dirty.State != ChangeConflict
+		}
+		if gone {
 			_, err := root.Lstat(name)
 			exists = !isGone(err)
 		}
-		kept := inTree && !tree.after && !isDirty && exists
+		kept := gone && exists
 		if f.State = ChangeModified; !exists {
 			f.State = ChangeDeleted // identify does not look for it
 		}
@@ -293,6 +301,12 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 			r.Unknown = exists && (old.Hash == "" || f.Hash == "")
 			same = r.Unknown || !exists || old.Hash == f.Hash && old.Kind == f.Kind
 		}
+		if kept && !inTree {
+			// Without a commit, it may have been so at the start, which has no hash.
+			same = wasDirty && !old.exists
+			r.Unknown = same
+		}
+		r.Kept = kept
 		if inTree && (isDirty || tree.after != exists) {
 			// A commit has something else, whatever is in the checkout again.
 			same, r.Unknown = false, false
@@ -301,7 +315,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		case same:
 			r.State = old.State
 		case kept:
-			r.State, r.Kept = ChangeDeleted, true
+			r.State = ChangeDeleted
 		case dirty.State == ChangeConflict:
 			r.State = ChangeConflict
 		case !exists && !existed:
@@ -340,15 +354,31 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		return nil, "", err
 	}
 	list.NotListed = total - len(list.Changed) - len(list.Earlier)
-	var missing []string
+	var missing, looked []string
 	for _, f := range hidden {
 		if _, err := root.Lstat(f.name); f.sparse && isGone(err) {
 			missing = append(missing, f.name)
 		} else {
-			list.Hidden++
+			looked = append(looked, f.name)
 		}
 	}
-	list.Hidden += len(notSparse(ctx, top, env, missing))
+	looked = append(looked, notSparse(ctx, top, env, missing)...)
+	slices.Sort(looked)
+	hiddenDigest := sha256.New()
+	for _, name := range looked {
+		f := ChangedFile{Path: name}
+		_, err := root.Lstat(name)
+		if !isGone(err) {
+			if err := f.identify(ctx, root, top, &left); err != nil {
+				return nil, "", err
+			}
+			list.hiddenNoHash = list.hiddenNoHash || f.Hash == ""
+		}
+		fmt.Fprintf(hiddenDigest, "%s\x00%t\x00%s\x00%s\x00", name, !isGone(err), f.Kind, f.Hash)
+	}
+	if list.Hidden = len(looked); list.Hidden > 0 {
+		list.HiddenDigest = hex.EncodeToString(hiddenDigest.Sum(nil))
+	}
 	var listed []ChangedFile
 	for _, f := range slices.Concat(list.Changed, list.Earlier) {
 		listed = append(listed, ChangedFile{Path: f.Path, Raw: f.Raw, Kind: f.Kind})
