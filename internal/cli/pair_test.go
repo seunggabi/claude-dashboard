@@ -130,7 +130,7 @@ func TestPair_reusesOneSession(t *testing.T) {
 	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {
 		t.Fatal(err)
 	}
-	s.says(0, []string{"pair"}, "cd-app-codex was running already", "Started cd-app.", "has ended is still open")
+	s.says(0, []string{"pair"}, "cd-app-codex was running already", "Started cd-app.", "Another link is open")
 	s.waitForAgents("claude []", askPrompt, waitPrompt)
 }
 
@@ -166,6 +166,72 @@ func TestPair_goesOnAfterAFailedStart(t *testing.T) {
 			s.waitForAgents(askPrompt, waitPrompt)
 			s.wantLinks(1)
 		})
+	}
+}
+
+// A session ended, so there are two links with the same names, and then tmux restarts.
+// The newest one goes on, also in later runs, and the other one is pointed out.
+func TestPair_twoLinksAndARestart(t *testing.T) {
+	s := pairSandbox(t)
+	s.run("handoff", "enable")
+	s.says(0, []string{"pair"}, "Linked")
+	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {
+		t.Fatal(err)
+	}
+	s.says(0, []string{"pair"}, "Linked", "Another link is open")
+	if _, err := s.tmux("kill-server"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		s.says(0, []string{"pair"}, "Linked", "Another link is open")
+		s.wantLinks(1)
+	}
+}
+
+// New sessions after a restart do not know the task of the old ones.
+func TestPair_namesTasksOfOldSessions(t *testing.T) {
+	s := pairSandbox(t)
+	s.run("handoff", "enable")
+	s.says(0, []string{"pair"}, "Linked")
+	f := &pair{sandbox: s, designer: s.seat("cd-app-codex"), user: func(c command) (reply, error) {
+		cmd := exec.Command(filepath.Join(s.bin, "agent9s"), c.Args...)
+		cmd.Env, cmd.Dir = s.env, s.work
+		return c.run(cmd)
+	}}
+	var saved struct{ Version struct{ ID string } }
+	f.designer.must(t, &saved, pairDesign, "design", "save")
+	f.user.must(t, nil, "", "design", "approve", saved.Version.ID)
+	var sent struct{ Task struct{ ID string } }
+	f.designer.must(t, &sent, "", "design", "send", saved.Version.ID)
+	if out := s.says(0, []string{"pair"}, "Linked"); strings.Contains(out, "does not belong") {
+		t.Errorf("the task has its sessions:\n%s", out)
+	}
+	if _, err := s.tmux("kill-server"); err != nil {
+		t.Fatal(err)
+	}
+	s.says(0, []string{"pair"}, "Task "+sent.Task.ID, "does not belong to these sessions yet", "#when-a-task-is-stuck")
+}
+
+const pairDesign = "# X\n\n## Goal\n\nIt runs.\n\n## Out of scope\n\nNone\n\n## Files to change\n\n- `main.go`\n\n## Done conditions\n\n- It runs.\n\n## Verification commands\n\n```sh\ntrue\n```\n"
+
+func TestPair_pausedLinkAndTakenName(t *testing.T) {
+	s := pairSandbox(t)
+	s.run("handoff", "enable")
+	s.says(0, []string{"pair"}, "Linked")
+	id := strings.Fields(strings.Split(s.run("handoff", "link", "status"), "\n")[1])[0]
+	s.run("handoff", "link", "pause", id)
+	s.says(1, []string{"pair"}, "paused by the user", "agent9s handoff link resume "+id)
+	s.run("handoff", "link", "resume", id)
+	s.says(0, []string{"pair"}, "Linked")
+
+	// Up to v0.24.0 codex had the name that claude has now.
+	if _, err := s.tmux("kill-server"); err != nil {
+		t.Fatal(err)
+	}
+	s.run("new", "--cli", "codex", "app")
+	s.waitForAgents(askPrompt, waitPrompt, "codex []")
+	if out := s.says(1, []string{"pair"}, "pair needs that name for claude"); strings.Contains(out, "agent9s new --name") {
+		t.Errorf("advice that does not help:\n%s", out)
 	}
 }
 

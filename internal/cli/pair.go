@@ -86,6 +86,10 @@ func runPair(args []string) error {
 	for _, e := range ends { // both, before anything is changed
 		e.opts = app.NewOptions{DefaultName: name, Agent: e.cli, Rest: []string{e.prompt}, DryRun: true}
 		if e.plan, err = app.CreateSession(e.opts); err != nil {
+			if e.plan.Taken { // the free name of the error is of no use here
+				why, _, _ := strings.Cut(err.Error(), "; to start ")
+				err = fmt.Errorf("%s, but pair needs that name for %s: end that session, or link two sessions with names of your choice, see \"agent9s handoff link create\"", why, e.cli)
+			}
 			return err
 		}
 	}
@@ -206,39 +210,81 @@ func whatRuns(ends []*pairEnd) string {
 	return "Running: " + strings.Join(there, " and ") + "."
 }
 
-// linkPair links the two sessions, unless they are. After a restart of tmux the link of
-// the sessions with these names is confirmed: it may have tasks.
-func linkPair(designer, implementer string) error {
-	type end struct {
+// pairLink is a link as "handoff link status" shows it.
+type pairLink struct {
+	ID, State, Reason     string
+	Damaged               bool
+	Designer, Implementer struct {
 		Name string
 		Gone bool
 	}
-	type link struct {
-		ID, State, Reason     string
-		Designer, Implementer end
-	}
-	var before struct{ Links []link }
-	if err := handoffJSON(&before, "link", "status"); err != nil {
+	OpenTasks []struct {
+		ID         string
+		Unassigned []string
+	} `json:"open_tasks"`
+}
+
+const stuckURL = "https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md#when-a-task-is-stuck"
+
+// linkPair links the two sessions, unless they are, and tells what older links and tasks
+// still need. After a restart of tmux the newest link of the sessions with these names is
+// confirmed: it may have tasks.
+func linkPair(designer, implementer string) error {
+	var status struct{ Links []pairLink }
+	if err := handoffJSON(&status, "link", "status"); err != nil {
 		return err
 	}
-	var made struct{ Link link }
-	step := []string{"link", "create", designer, implementer}
-	for _, l := range before.Links {
-		if l.State == "suspended" && l.Designer.Name == designer && l.Implementer.Name == implementer {
-			step = []string{"link", "confirm", l.ID}
+	step := []string{"link", "create", designer, implementer} // finds the link they have
+	for _, l := range status.Links {
+		if l.Designer.Name != designer || l.Implementer.Name != implementer {
+			continue
 		}
+		if l.State != "suspended" {
+			if l.Designer.Gone || l.Implementer.Gone {
+				continue // of an earlier session with the name
+			}
+			step = []string{"link", "create", designer, implementer}
+			break
+		}
+		if l.Damaged {
+			return fmt.Errorf("a record of link %s is damaged, and a pause may have been lost: confirm it yourself with \"agent9s handoff link confirm %s\", or close it with \"agent9s handoff link close %s\"", l.ID, l.ID, l.ID)
+		}
+		step = []string{"link", "confirm", l.ID}
 	}
+	var made struct{ Link pairLink }
 	if err := handoffJSON(&made, step...); err != nil {
 		return err
 	}
-	if made.Link.State != "active" {
-		return fmt.Errorf("link %s is %s: %s; see \"agent9s handoff link status\"", made.Link.ID, made.Link.State, made.Link.Reason)
+	switch id := made.Link.ID; made.Link.State {
+	case "active":
+	case "paused":
+		return fmt.Errorf("link %s delivers nothing: %s; who paused it ends that with \"agent9s handoff link resume %s\"", id, made.Link.Reason, id)
+	default:
+		return fmt.Errorf("link %s is %s: %s; see \"agent9s handoff link status\"", id, made.Link.State, made.Link.Reason)
 	}
 	fmt.Printf("Linked %s and %s.\n", designer, implementer)
-	for _, l := range before.Links {
-		if l.ID != made.Link.ID && l.Designer.Name == designer && !l.Designer.Gone && l.Implementer.Gone {
-			fmt.Printf("Link %s to a session that has ended is still open, and Codex has to name a session when it sends a design. Give its tasks to the new session or close it, see \"When a task is stuck\" in docs/handoff-start.md.\n", l.ID)
+
+	if err := handoffJSON(&status, "link", "status"); err != nil {
+		return err
+	}
+	stuck := false
+	for _, l := range status.Links {
+		if l.ID != made.Link.ID {
+			if l.Designer.Name != designer && l.Implementer.Name != implementer {
+				continue
+			}
+			fmt.Printf("Another link is open, %s between %s and %s: with two links Codex may have to name a session when it sends a design. Close it with: agent9s handoff link close %s\n",
+				l.ID, l.Designer.Name, l.Implementer.Name, l.ID)
 		}
+		for _, t := range l.OpenTasks {
+			if l.ID != made.Link.ID || len(t.Unassigned) > 0 {
+				stuck = true
+				fmt.Printf("Task %s of link %s is open and does not belong to these sessions yet: the new ones do not know it.\n", t.ID, l.ID)
+			}
+		}
+	}
+	if stuck {
+		fmt.Printf("How to give a task to a new session: %s\n", stuckURL)
 	}
 	return nil
 }

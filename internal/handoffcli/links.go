@@ -32,13 +32,16 @@ type taskInfo struct {
 }
 
 type linkInfo struct {
-	ID          string            `json:"id"`
-	State       handoff.LinkState `json:"state"`
-	Reason      string            `json:"reason,omitempty"`
-	LinkedAt    time.Time         `json:"linked_at"`
-	Designer    endInfo           `json:"designer"`
-	Implementer endInfo           `json:"implementer"`
-	PausedBy    []handoff.Role    `json:"paused_by,omitempty"`
+	ID     string            `json:"id"`
+	State  handoff.LinkState `json:"state"`
+	Reason string            `json:"reason,omitempty"`
+	// Damaged is set when the user has to confirm the link since a record of it is
+	// damaged: a pause may have been lost.
+	Damaged     bool           `json:"damaged,omitempty"`
+	LinkedAt    time.Time      `json:"linked_at"`
+	Designer    endInfo        `json:"designer"`
+	Implementer endInfo        `json:"implementer"`
+	PausedBy    []handoff.Role `json:"paused_by,omitempty"`
 	// Role and Peer are set for a caller that is one end of the link.
 	Role      handoff.Role `json:"role,omitempty"`
 	Peer      *endInfo     `json:"peer,omitempty"`
@@ -64,7 +67,7 @@ func describe(l handoff.Link, st *handoff.State, now scene, me string) linkInfo 
 	case 2:
 		reason = "sessions " + ended[0] + " and " + ended[1] + " have ended: close it and make a new link"
 	}
-	info := linkInfo{ID: l.ID, State: l.State(now.server), Reason: reason, LinkedAt: l.Time,
+	info := linkInfo{ID: l.ID, State: l.State(now.server), Reason: reason, Damaged: !l.Closed && l.Unsure, LinkedAt: l.Time,
 		Designer: end(l.Designer), Implementer: end(l.Implementer), PausedBy: l.PausedBy}
 	if self, peer, ok := l.Sides(me); ok {
 		p := end(peer)
