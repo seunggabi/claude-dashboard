@@ -351,13 +351,17 @@ func TestReviewIsComparedAgainOnAKeyOnly(t *testing.T) {
 	}
 }
 
-// twoResults is a designer with two tasks that both wait for a review.
-func twoResults(t *testing.T) (o *office, links [2]handoff.Link, results [2]handoff.Result) {
+// twoResults is a designer with two tasks that both wait for a review. It returns
+// slices, since Go 1.24 and 1.25 on arm64 lose an array of links that is indexed with
+// a variable: it shares its place on the stack with a temporary value, as in
+// https://go.dev/issue/84367.
+func twoResults(t *testing.T) (o *office, links []handoff.Link, results []handoff.Result) {
 	o = repository(t)
 	designer := o.hire("cd-design", handoff.RoleDesigner)
-	for i := range links {
-		links[i] = o.link(designer, o.hire(fmt.Sprint("cd-impl", i), handoff.RoleImplementer))
-		results[i] = o.result(o.task(links[i], reviewDesign), "done", "None", "- c1: shown\n- c2: shown")
+	for i := range 2 {
+		l := o.link(designer, o.hire(fmt.Sprint("cd-impl", i), handoff.RoleImplementer))
+		links = append(links, l)
+		results = append(results, o.result(o.task(l, reviewDesign), "done", "None", "- c1: shown\n- c2: shown"))
 	}
 	return o, links, results
 }
