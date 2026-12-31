@@ -1,0 +1,104 @@
+== ["--version"]
+claude-dashboard v9.9.9
+
+
+== ["new" "--dry-run"]
+Name:    cd-app
+Path:    $HOME/app
+CLI:     claude
+Command: claude
+Action:  create a new session
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+== ["new"]
+Session 'cd-app' created in $HOME/app
+open terminal failed: not a terminal
+Error attaching: exit status 1
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [has-session] [-t] [=cd-app:]
+tmux [new-session] [-d] [-s] [cd-app] [claude]
+tmux [has-session] [-t] [=cd-app:]
+tmux [set-option] [-t] [=cd-app:] [status-left] [#[bg=colour178,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-app:] [status-left-length] [40]
+tmux [attach-session] [-t] [=cd-app:]
+== ["new" "--cli" "codex" "solo" "--model" "o3" "--" "fix it"]
+Session 'cd-solo' created in $HOME/app
+open terminal failed: not a terminal
+Error attaching: exit status 1
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [has-session] [-t] [=cd-solo:]
+tmux [new-session] [-d] [-s] [cd-solo] [codex --model o3 'fix it']
+tmux [has-session] [-t] [=cd-solo:]
+tmux [set-option] [-t] [=cd-solo:] [status-left] [#[bg=colour141,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-solo:] [status-left-length] [40]
+tmux [attach-session] [-t] [=cd-solo:]
+== ["new"]
+Attaching to existing session 'cd-app'...
+open terminal failed: not a terminal
+Error attaching: exit status 1
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [-u] [list-panes] [-s] [-t] [=cd-app:] [-F] [#{window_active} #{pane_pid}]
+tmux [has-session] [-t] [=cd-app:]
+tmux [set-option] [-t] [=cd-app:] [status-left] [#[bg=colour178,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-app:] [status-left-length] [40]
+tmux [attach-session] [-t] [=cd-app:]
+== ["new" "--cli" "codex" "solo"]
+Attaching to existing session 'cd-solo'...
+open terminal failed: not a terminal
+Error attaching: exit status 1
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [-u] [list-panes] [-s] [-t] [=cd-solo:] [-F] [#{window_active} #{pane_pid}]
+tmux [has-session] [-t] [=cd-solo:]
+tmux [set-option] [-t] [=cd-solo:] [status-left] [#[bg=colour141,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-solo:] [status-left-length] [40]
+tmux [attach-session] [-t] [=cd-solo:]
+== ["new" "--cli" "claude" "solo"]
+Error: session already exists: cd-solo runs codex in $HOME/app; to start claude under a free name:
+  claude-dashboard new --name=solo-claude --cli claude
+
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [-u] [list-panes] [-s] [-t] [=cd-solo:] [-F] [#{window_active} #{pane_pid}]
+== ["attach" "cd-solo"]
+open terminal failed: not a terminal
+Error: exit status 1
+
+tmux [has-session] [-t] [=cd-solo:]
+tmux [set-option] [-t] [=cd-solo:] [status-left] [#[bg=colour141,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-solo:] [status-left-length] [40]
+tmux [attach-session] [-t] [=cd-solo:]
+== ["attach" "cd-none"]
+Error: no session named cd-none
+
+tmux [has-session] [-t] [=cd-none:]
+== hook waiting, in cd-app
+tmux [set-option] [-q] [-t] [%0] [@claude_state] [waiting:TIME]
+== ["status"]
+#[fg=black,bg=yellow,bold] ◎ 2 waiting #[default] | 
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [-u] [list-panes] [-s] [-t] [$0] [-F] [#{window_active} #{pane_pid}]
+tmux [-u] [list-panes] [-s] [-t] [$1] [-F] [#{window_active} #{pane_pid}]
+tmux [set-option] [-g] [status-interval] [9]
+== the dashboard: attach to and kill both
+tmux [-u] [list-panes] [-s] [-t] [$0] [-F] [#{window_active} #{pane_pid}]
+tmux [-u] [list-panes] [-s] [-t] [$1] [-F] [#{window_active} #{pane_pid}]
+tmux [-u] [list-sessions] [-F] [N|#{session_id}|#{session_name}] [;] [list-sessions] [-F] [S|#{session_id}|#{session_created}|#{session_attached}|#{session_windows}|#{window_activity}|#{@claude_state}|#{session_path}]
+tmux [attach-session] [-t] [=cd-app:]
+tmux [attach-session] [-t] [=cd-solo:]
+tmux [has-session] [-t] [=cd-app:]
+tmux [has-session] [-t] [=cd-solo:]
+tmux [kill-session] [-t] [=cd-app:]
+tmux [kill-session] [-t] [=cd-solo:]
+tmux [set-option] [-t] [=cd-app:] [mouse] [on]
+tmux [set-option] [-t] [=cd-app:] [status-left] [#[bg=colour178,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-app:] [status-left-length] [40]
+tmux [set-option] [-t] [=cd-solo:] [mouse] [on]
+tmux [set-option] [-t] [=cd-solo:] [status-left] [#[bg=colour141,fg=black,bold] #S #[default] ] [;] [set-option] [-t] [=cd-solo:] [status-left-length] [40]
+== agents started
+claude []
+codex ["--model" "o3" "fix it"]
+== files
+-rw------- .cache/claude-dashboard/status "#[fg=black,bg=yellow,bold] ◎ 2 waiting #[default] | "
+-rw------- .cache/claude-dashboard/status-interval "9"
+-rw------- .cache/claude-dashboard/status.lock ""
+-rw------- .claude-dashboard/config.yaml "refresh_interval: 300ms\nsession_prefix: \"cd-\"\ndefault_dir: \"\"\nlog_history: 500\ncli: claude\nnotify: false\n"
+-rw-r--r-- .cache/claude-dashboard/current-version "v9.9.9"
+drwx------ .claude-dashboard
+drwxr-xr-x app

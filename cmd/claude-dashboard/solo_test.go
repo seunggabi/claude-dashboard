@@ -1,0 +1,227 @@
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/session"
+)
+
+// oldConfig sets everything that v0.25.1 knows.
+const oldConfig = `refresh_interval: 300ms
+session_prefix: "cd-"
+default_dir: ""
+log_history: 500
+cli: claude
+notify: false
+`
+
+const soloGolden = "testdata/solo-v0.25.1.golden"
+
+// Without handoff, one claude and one codex session are created, attached to and
+// ended as in v0.25.1: the same output, tmux commands, agents and files.
+//
+// The golden file is what v0.25.1 itself did here. To record it again:
+//
+//	git worktree add /tmp/v0.25.1 v0.25.1
+//	(cd /tmp/v0.25.1 && go build -ldflags "-X main.version=v9.9.9" -o /tmp/cd-v0.25.1 ./cmd/claude-dashboard)
+//	CDT_BASELINE=/tmp/cd-v0.25.1 go test ./cmd/claude-dashboard -run TestSoloSessions
+func TestSoloSessionsAreAsBefore(t *testing.T) {
+	if old := os.Getenv("CDT_BASELINE"); old != "" {
+		if err := os.WriteFile(soloGolden, []byte(soloSessions(t, old, false)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	golden, err := os.ReadFile(soloGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, disabled := range map[string]bool{"never enabled": false, "enabled and disabled": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want, got := strings.Split(string(golden), "\n"), strings.Split(soloSessions(t, self, disabled), "\n")
+			for i := range max(len(want), len(got)) {
+				if i >= len(want) || i >= len(got) || want[i] != got[i] {
+					t.Fatalf("differs from v0.25.1 at line %d\n got: %q\nwant: %q\n\nall of it:\n%s",
+						i+1, got[min(i, len(got)):min(i+3, len(got))], want[min(i, len(want)):min(i+3, len(want))], strings.Join(got, "\n"))
+				}
+			}
+		})
+	}
+}
+
+// soloSessions uses the dashboard in a sandbox and returns what it did.
+func soloSessions(t *testing.T, dashboard string, disabled bool) string {
+	s := newSandbox(t)
+	s.isolate()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.env = append(s.env, "CDT_VERSION=v9.9.9") // so that it acts as a release
+	s.work = filepath.Join(s.home, "app")       // names come from the path below HOME
+	must(os.Mkdir(s.work, 0o755))
+	s.env = append(s.env, "PWD="+s.work) // as a shell sets it
+	if disabled {
+		s.run("handoff", "enable")
+		if out := s.run("handoff", "disable"); !strings.Contains(out, "off") {
+			t.Fatalf("disable: %s", out)
+		}
+	}
+	must(os.Remove(filepath.Join(s.bin, "claude-dashboard")))
+	must(os.Symlink(dashboard, filepath.Join(s.bin, "claude-dashboard")))
+	must(os.MkdirAll(filepath.Join(s.home, ".claude-dashboard"), 0o700))
+	must(os.WriteFile(filepath.Join(s.home, ".claude-dashboard", "config.yaml"), []byte(oldConfig), 0o600))
+
+	var did strings.Builder
+	log := filepath.Join(s.home, "tmux.log")
+	commands := func() []string {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			return nil
+		}
+		must(os.Remove(log))
+		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		// While a client is attached the pane is read again and again, by the clock.
+		return slices.DeleteFunc(lines, func(l string) bool {
+			return strings.HasPrefix(l, "tmux [capture-pane]") && strings.HasSuffix(l, " [-p]")
+		})
+	}
+	commands()
+	run := func(args ...string) {
+		out := s.run(args...)
+		fmt.Fprintf(&did, "== %q\n%s\n%s\n", args, out, strings.Join(commands(), "\n"))
+	}
+
+	run("--version")
+	run("new", "--dry-run")
+	run("new")
+	s.waitForAgents("claude []")
+	run("new", "--cli", "codex", "solo", "--model", "o3", "--", "fix it")
+	s.waitForAgents("claude []", `codex ["--model" "o3" "fix it"]`)
+	run("new")
+	run("new", "--cli", "codex", "solo")
+	run("new", "--cli", "claude", "solo")
+	run("attach", "cd-solo")
+	run("attach", "cd-none")
+	if _, err := s.seat("cd-app")(command{Args: []string{"hook", "waiting"}}); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(&did, "== hook waiting, in cd-app\n%s\n", strings.Join(commands(), "\n"))
+	for _, name := range []string{"cd-app", "cd-solo"} {
+		// A state that no output makes old: the status does not depend on the clock.
+		_, err := s.tmux("set-option", "-t", "="+name+":", "@claude_state", "waiting:9999999999")
+		must(err)
+	}
+	run("status")
+
+	// The dashboard, in a terminal that is a tmux server of its own.
+	socket := s.socket + "-terminal"
+	terminal := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-S", socket}, args...)...)
+		cmd.Env = s.env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	t.Cleanup(func() {
+		cmd := exec.Command("tmux", "-S", socket, "kill-server")
+		cmd.Env = s.env
+		_ = cmd.Run()
+		_ = os.Remove(socket)
+	})
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s; the terminal shows\n%s", what, terminal("capture-pane", "-p"))
+			}
+		}
+	}
+	shows := func(text string) {
+		t.Helper()
+		until("no "+text, func() bool { return strings.Contains(terminal("capture-pane", "-p"), text) })
+	}
+	clients := func() string { out, _ := s.tmux("list-clients", "-F", "#{session_name}"); return out }
+
+	terminal("new-session", "-d", "-x", "120", "-y", "30", "-c", s.work,
+		"unset TMUX TMUX_PANE; "+session.ShellQuote(filepath.Join(s.bin, "claude-dashboard"))+"; echo exit $?; read end")
+	shows("◎ waiting")
+	for _, name := range []string{"cd-app", "cd-solo"} { // the first in the list each time
+		terminal("send-keys", "Enter")
+		until("not attached to "+name, func() bool { return clients() == name })
+		_, err := s.tmux("detach-client", "-s", "="+name)
+		must(err)
+		shows("◎ waiting") // the list, and not what tmux says about the end of the client
+		terminal("send-keys", "K")
+		shows("Kill session '" + name + "'? (y/n)")
+		terminal("send-keys", "y")
+		until(name+" still runs", func() bool { return s.sessions()[name] == "" })
+		until(name+" is still shown", func() bool { return !strings.Contains(terminal("capture-pane", "-p"), name) })
+	}
+	terminal("send-keys", "q")
+	shows("exit 0")
+	// How often the list is read depends on the clock.
+	used := commands()
+	slices.Sort(used)
+	fmt.Fprintf(&did, "== the dashboard: attach to and kill both\n%s\n", strings.Join(slices.Compact(used), "\n"))
+
+	agents, err := os.ReadFile(filepath.Join(s.home, "agents.log"))
+	must(err)
+	fmt.Fprintf(&did, "== agents started\n%s== files\n", agents)
+	var files []string
+	must(filepath.WalkDir(s.home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name, _ := filepath.Rel(s.home, path)
+		switch name {
+		case ".", "Library", "agents.log", "tmux.log":
+			return nil
+		case "bin", ".claude-dashboard/handoff": // the mailbox stays when handoff is turned off
+			return fs.SkipDir
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		text := ""
+		if !d.IsDir() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			text = fmt.Sprintf(" %q", data)
+		}
+		// The cache of a user is somewhere else on macOS.
+		name = strings.Replace(name, "Library/Caches", ".cache", 1)
+		if name != ".cache" && name != ".cache/claude-dashboard" { // two directories on macOS
+			files = append(files, fmt.Sprintf("%s %s%s", info.Mode(), name, text))
+		}
+		return nil
+	}))
+	slices.Sort(files)
+	did.WriteString(strings.Join(slices.Compact(files), "\n") + "\n")
+
+	home, err := filepath.EvalSymlinks(s.home)
+	must(err)
+	text := strings.NewReplacer(home, "$HOME", s.home, "$HOME").Replace(did.String())
+	return regexp.MustCompile(`:1\d{9}\b`).ReplaceAllString(text, ":TIME")
+}
