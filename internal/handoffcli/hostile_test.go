@@ -44,11 +44,11 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	// asked that way; other second runs are refused.
 	try := func(session, stdin string, args ...string) (first int, errText string) {
 		t.Helper()
-		name := args[0]
-		if _, ok := commands[name]; !ok {
-			name += " " + args[1]
+		name := commandName(args)
+		before := ""
+		if slices.Contains(readOnly, name) {
+			before = newest(t)
 		}
-		used[name] = true
 		s.as(session, func() {
 			t.Helper()
 			for _, extra := range [][]string{nil, {"--json"}} {
@@ -57,12 +57,13 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 				if extra == nil {
 					first, errText = code, errOut.String()
 				}
+				used[name] = used[name] || code == 0
 				for _, r := range out.String() + errOut.String() {
 					if isHidden(r) && r != '\n' {
 						t.Fatalf("%v %v printed a raw %U", args, extra, r)
 					}
 				}
-				if strings.Contains(out.String(), "EVIL") {
+				if code == 0 && strings.Contains(out.String(), "EVIL") {
 					shown[name] = true
 				}
 				if strings.Contains(errOut.String(), "EVIL") && stdin != "" {
@@ -70,6 +71,9 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 				}
 			}
 		})
+		if before != "" && newest(t) != before {
+			t.Errorf("%v wrote a record", args)
+		}
 		return first, errText
 	}
 	do := func(session, stdin string, args ...string) {
@@ -133,11 +137,12 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	for _, question := range open.Questions {
 		do("design", hostile, "task", "answer", question.ID)
 	}
-	try("impl", "", "task", "wait", task, "--timeout", "0s")
+	do("impl", "", "task", "wait", task, "--timeout", "0s")
 	do("impl", two, "task", "block", task)
 	look("design")
 	do("impl", hostile, "task", "resolve", task)
 	message(t, l.ID, handoff.RoleDesigner, "", hostile)
+	do("impl", "", "inbox", "wait", "--timeout", "0s")
 	do("impl", "", "inbox", "ack", last().ID)
 	look("impl")
 	do("", "", "task", "interrupt", task)
@@ -146,16 +151,17 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	do("", "", "task", "cancel", task)
 	do("impl", hostile, "task", "stop", task)
 	refused := s.newTask(design("four")).ID
+	do("impl", "", "task", "wait", "--timeout", "0s")
 	do("impl", hostile, "task", "reject", refused)
 	task = refused
 	look("", "design", "impl")
 	do("", "", "prune", "preview", "--older", "0d")
-	try("", "", "prune", "run", "1-0123456789abcdef")
+	do("", "", "prune", "run", must[previewReply](t, "prune", "preview", "--older", "0d").Plan)
 	for _, verb := range []string{"pause", "resume", "confirm", "close"} {
-		try("", "", "link", verb, l.ID)
+		do("", "", "link", verb, l.ID)
 	}
 	for _, args := range [][]string{{"sessions"}, {"whoami"}, {"disable"}, {"enable"}} {
-		try("", "", args...)
+		do("", "", args...)
 	}
 	// The same text in the place of an argument.
 	for name := range commands {
@@ -163,16 +169,24 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 			try("", "", append(strings.Fields(name), hostile, hostile)...)
 		}
 	}
-	try("", "", "link", "create", "design", "impl")
+	do("", "", "link", "create", "design", "impl")
 
 	for name := range commands {
 		if !used[name] {
 			t.Errorf("%s was not tried", name)
 		}
 	}
-	for _, name := range []string{"design show", "design diff", "design preview", "task show", "task wait", "inbox list", "inbox show", "inbox wait", "thread"} {
-		if !shown[name] {
-			t.Errorf("%s never showed the text, so this proves nothing about it", name)
+	// These show no text of a record. Every other command has to have shown some, or
+	// this proves nothing about it.
+	quiet := []string{
+		"enable", "disable", "whoami", "sessions", "inbox ack", "inbox list", "inbox wait", "design template", "design send",
+		"task accept", "task answer", "task ask", "task assign", "task block", "task cancel", "task history",
+		"task interrupt", "task list", "task progress", "task reject", "task resolve", "task wait", "prune preview",
+		"prune run", "link create", "link status", "link confirm", "link pause", "link resume", "link close",
+	}
+	for name := range commands {
+		if shown[name] == slices.Contains(quiet, name) {
+			t.Errorf("%s showed the text: %v", name, shown[name])
 		}
 	}
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,6 +35,19 @@ func fullDisk(t *testing.T, f func()) {
 	f()
 }
 
+// readOnly are the commands that store nothing. TestHostileTextInEveryCommand checks
+// that they do not.
+var readOnly = []string{"sessions", "whoami", "design template", "design show", "design diff", "design preview",
+	"task wait", "task list", "task show", "task history", "inbox list", "inbox show", "inbox wait", "thread", "prune preview", "link status"}
+
+// commandName is the entry of the table that args call.
+func commandName(args []string) string {
+	if _, ok := commands[args[0]]; ok {
+		return args[0]
+	}
+	return args[0] + " " + args[1]
+}
+
 // Every command that stores something fails on a full disk, names its step and
 // task but no text, leaves the mailbox as it was, and works when it is repeated.
 func TestEveryCommandOnAFullDisk(t *testing.T) {
@@ -44,8 +58,10 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 	mailbox := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff")
 	const secret = "secret step\nsecret rest"
 	design := func(name string) string { return strings.Replace(designText, "- B", "- secret "+name, 1) }
+	tried := map[string]bool{}
 	step := func(session, stdin string, args ...string) {
 		t.Helper()
+		tried[commandName(args)] = true
 		s.as(session, func() {
 			t.Helper()
 			before := tree(t, mailbox)
@@ -112,6 +128,12 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 	s.session("impl", "claude", repo)
 	step("", "", "link", "confirm", l)
 	step("", "", "link", "close", l)
+
+	for name := range commands {
+		if tried[name] == slices.Contains(readOnly, name) {
+			t.Errorf("%s: tried on a full disk: %v, writes nothing: %v", name, tried[name], !tried[name])
+		}
+	}
 
 	// The texts are in the records and nowhere else.
 	err := filepath.WalkDir(os.Getenv("HOME"), func(path string, d fs.DirEntry, err error) error {
