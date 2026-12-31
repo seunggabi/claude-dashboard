@@ -2,6 +2,8 @@ package handoff
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -24,6 +26,9 @@ type ResultDiff struct {
 	// HiddenBefore and HiddenAfter are the Hidden of the two results.
 	HiddenBefore int `json:"hidden_before,omitempty"`
 	HiddenAfter  int `json:"hidden_after,omitempty"`
+	// HiddenChanged is set when these are not the same files with the same content,
+	// as far as can be told.
+	HiddenChanged bool `json:"hidden_changed,omitempty"`
 	// OtherStart is set when the results are compared with different starts.
 	OtherStart bool `json:"other_start,omitempty"`
 }
@@ -109,6 +114,7 @@ func diffResults(a, b Result) ResultDiff {
 		}
 		return d
 	}
+	d.HiddenChanged = !a.Files.sameHidden(b.Files)
 	d.NotListed = a.Files.NotListed+b.Files.NotListed > 0
 	d.Files = diffFiles(a.Files, b.Files)
 	return d
@@ -124,7 +130,7 @@ func diffFiles(a, b *ResultFiles) []FileDiff {
 		f := FileDiff{Path: names[name].Path, Before: x, After: y}
 		if x != nil && y != nil {
 			f.Unknown = x.exists() && y.exists() && (x.Hash == "" || y.Hash == "")
-			if !f.Unknown && x.exists() == y.exists() && x.Kept == y.Kept && x.Hash == y.Hash && x.Kind == y.Kind && (x.State == ChangeConflict) == (y.State == ChangeConflict) {
+			if !f.Unknown && x.content() == y.content() {
 				continue
 			}
 		}
@@ -145,6 +151,52 @@ func (f *ResultFiles) byName() map[string]*ResultFile {
 		}
 	}
 	return out
+}
+
+// Every comparison of two lists, of two results or of a result with the checkout,
+// is made with the functions below. TestEveryFieldIsCompared fails for a new field
+// that is neither part of them nor named there as one that says nothing new.
+
+// fileContent is what makes a file differ between two lists.
+type fileContent struct {
+	exists, kept, conflict bool
+	kind, hash             string
+}
+
+func (f *ResultFile) content() fileContent {
+	return fileContent{f.exists(), f.Kept, f.State == ChangeConflict, f.Kind, f.Hash}
+}
+
+// digestOf stands for the names and contents of files. It does not depend on
+// whether there is room to list them.
+func digestOf(files []ResultFile) string {
+	sum := sha256.New()
+	for i := range files {
+		f := &files[i]
+		name := f.Path
+		if f.Raw != nil {
+			name = string(f.Raw)
+		}
+		c := f.content()
+		fmt.Fprintf(sum, "%q %t %t %t %q %q\n", name, c.exists, c.kept, c.conflict, c.kind, c.hash)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// sameListed reports whether all files that are in the lists, or would be with
+// more room, are the same.
+func (f *ResultFiles) sameListed(other *ResultFiles) bool {
+	return f.Digest != "" && f.Digest == other.Digest
+}
+
+// sameHidden reports whether git is told not to look at the same files and these
+// are the same. A number without a digest says too little.
+func (f *ResultFiles) sameHidden(other *ResultFiles) bool {
+	return f.Hidden == other.Hidden && f.HiddenDigest == other.HiddenDigest && (f.Hidden == 0 || f.HiddenDigest != "")
+}
+
+func (f *ResultFiles) same(other *ResultFiles) bool {
+	return f.sameListed(other) && f.sameHidden(other)
 }
 
 // exists reports whether the file was in the checkout.

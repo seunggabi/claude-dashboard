@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -717,5 +718,134 @@ func TestAcceptAgainAfterAChangeRequest(t *testing.T) {
 	}
 	if _, err := s.Append(Draft{Kind: KindTaskAccept, Link: l.ID, Task: task.ID, State: StateAccepted, From: l.Implementer, To: l.Designer}, nil); !errors.Is(err, ErrConflict) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Each field of the lists takes part in the comparison, or is named here with the
+// reason why it does not. A new field fails until one of the two is decided.
+func TestEveryFieldIsCompared(t *testing.T) {
+	ignored := map[string]string{
+		"ResultFiles.Base":           "comes from the start, which is compared",
+		"ResultFiles.Changed":        "Digest stands for it",
+		"ResultFiles.Earlier":        "Digest stands for it",
+		"ResultFiles.NotListed":      "depends on the room only",
+		"ResultFiles.Outside":        "comes from the names and the design",
+		"ResultFiles.EarlierUnknown": "comes from the start",
+		"ResultFiles.LastChange":     "a time without a change is none",
+		"ResultFiles.Filters":        "comes from the settings and the names",
+		"ResultFiles.hiddenNoHash":   "is not stored; the approval asks for it",
+		"ResultFile.Secret":          "comes from the name",
+		"ResultFile.Committed":       "the commit is compared",
+		"ResultFile.Uncommitted":     "the commit is compared",
+		"ResultFile.Before":          "comes from the start",
+		"ResultFile.Unknown":         "comes from the hashes",
+		"ResultFile.Outside":         "comes from the name and the design",
+	}
+	other := func(t *testing.T, v reflect.Value) {
+		t.Helper()
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString(string(ChangeDeleted))
+		case reflect.Bool:
+			v.SetBool(!v.Bool())
+		case reflect.Int:
+			v.SetInt(v.Int() + 1)
+		case reflect.Slice:
+			v.SetBytes([]byte("other"))
+		default:
+			t.Fatalf("no other value for %s", v.Type())
+		}
+	}
+	list := func(f ResultFile) *ResultFiles {
+		return &ResultFiles{Digest: digestOf([]ResultFile{f}), Hidden: 1, HiddenDigest: "x"}
+	}
+	file := ResultFile{Path: "a", State: ChangeModified, Hash: "h"}
+	if !list(file).same(list(file)) {
+		t.Fatal("the same lists differ")
+	}
+	for _, typ := range []reflect.Type{reflect.TypeFor[ResultFiles](), reflect.TypeFor[ResultFile]()} {
+		for i := range typ.NumField() {
+			name := typ.Name() + "." + typ.Field(i).Name
+			if ignored[name] != "" {
+				delete(ignored, name)
+				continue
+			}
+			before, after := list(file), list(file)
+			if typ == reflect.TypeFor[ResultFile]() {
+				changed := file
+				other(t, reflect.ValueOf(&changed).Elem().Field(i))
+				after = list(changed)
+			} else {
+				other(t, reflect.ValueOf(after).Elem().Field(i))
+			}
+			if before.same(after) {
+				t.Errorf("a change of %s is not seen", name)
+			}
+		}
+	}
+	if len(ignored) > 0 {
+		t.Errorf("there is no field %v", ignored)
+	}
+	conflict := file
+	conflict.State = ChangeConflict
+	if list(file).same(list(conflict)) {
+		t.Error("a conflict is not seen")
+	}
+}
+
+func TestHiddenFilesInComparisons(t *testing.T) {
+	number := &ResultFiles{Digest: "d", Hidden: 1}
+	for _, other := range []*ResultFiles{number, {Digest: "d"}} {
+		if number.sameHidden(other) || other.sameHidden(number) {
+			t.Errorf("a number without a digest equals %+v", other)
+		}
+	}
+	s, l, in, task := sentDesign(t)
+	write(t, "1", in.Dir, "hidden")
+	git(t, in.Dir, "add", "hidden")
+	git(t, in.Dir, "commit", "-q", "-m", "x")
+	git(t, in.Dir, "update-index", "--skip-worktree", "hidden")
+	_, err := s.AcceptTask(context.Background(), AcceptInput{Task: task.ID, Server: l.Server, By: l.Implementer, Dir: in.Dir, Head: headOf(t, in.Dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	give := func() Result {
+		t.Helper()
+		r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := give()
+	// As a record without a digest would have it.
+	st := mustState(t, s)
+	r, _ := st.Record(first.ID)
+	var data resultData
+	if err := json.Unmarshal(r.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	data.Files.HiddenDigest = ""
+	for i := range st.Records {
+		if st.Records[i].ID == first.ID {
+			if st.Records[i].Data, err = json.Marshal(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	git(t, in.Dir, "update-index", "--no-skip-worktree", "hidden")
+	if _, err := s.asSubmitted(context.Background(), st, ApproveInput{Result: first.ID, By: l.Designer}); !errors.Is(err, ErrRefused) {
+		t.Errorf("without a digest: %v", err)
+	}
+	git(t, in.Dir, "update-index", "--skip-worktree", "hidden")
+
+	enter(t, s, l, task.ID, StateChangesRequested, l.Designer, l.Implementer)
+	write(t, "2", in.Dir, "hidden")
+	second := give()
+	if second.Unchanged {
+		t.Error("a hidden change is called unchanged")
+	}
+	if d, err := mustState(t, s).CompareResult(second.ID); err != nil || d.Unchanged || !d.HiddenChanged {
+		t.Errorf("got %+v, %v", d, err)
 	}
 }
