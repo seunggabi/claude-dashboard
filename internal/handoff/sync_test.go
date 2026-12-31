@@ -231,3 +231,29 @@ func TestRepeatedAfterTheLastSyncFailed(t *testing.T) {
 		}
 	}
 }
+
+// Neither stored for sure nor taken back: the error names the record.
+func TestRecordThatCannotBeTakenBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Log("running as root: modes stop no removal")
+		return
+	}
+	s := newStore(t)
+	s.sync = func(f *os.File) error {
+		if syncName(s, f) != "log" {
+			return f.Sync()
+		}
+		if err := os.Chmod(s.path("log"), 0o500); err != nil {
+			t.Error(err)
+		}
+		return syscall.EIO
+	}
+	_, err := s.Append(message("x"), nil)
+	if e := os.Chmod(s.path("log"), 0o700); e != nil {
+		t.Fatal(e)
+	}
+	all := mustState(t, s).Records
+	if len(all) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "record "+all[0].ID+" may be stored") {
+		t.Errorf("%d records, %v", len(all), err)
+	}
+}
