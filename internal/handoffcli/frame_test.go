@@ -135,18 +135,20 @@ func TestUnknownCommandAndHelp(t *testing.T) {
 
 func TestVisible(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain 한글 ✓\n\tnext":                   "plain 한글 ✓\n\tnext",
-		"\x1b[31mred":                          `\x1b[31mred`,
-		"a\rb\x00c\x07\x7f":                    `a\x0db\x00c\x07\x7f`,
-		"\u009b2J\u0085":                       `\u009b2J\u0085`,
-		"\u202egnp.exe\u2066x":                 `\u202egnp.exe\u2066x`,
-		"\u200e\u200f\u061c":                   `\u200e\u200f\u061c`,
-		"a\u2028b\u2029c\u200bd\ufeffe\u00adf": `a\u2028b\u2029c\u200bd\ufeffe\u00adf`,
-		"x\U000e0041\U000e007f":                `x\U000e0041\U000e007f`,
-		"\u1112\u1161\u11ab 한글 👍🏽 ❤\ufe0f 🇰🇷": "\u1112\u1161\u11ab 한글 👍🏽 ❤\ufe0f 🇰🇷",
-		"👨\u200d👩":                `👨\u200d👩`,
-		"raw\x9b\xff":             `raw\x9b\xff`,
-		"already \ufffd replaced": "already \ufffd replaced",
+		"plain 한글 ✓\n\tnext":                         "plain 한글 ✓\n\tnext",
+		"\x1b[31mred":                                `\x1b[31mred`,
+		"a\rb\x00c\x07\x7f":                          `a\x0db\x00c\x07\x7f`,
+		"\u009b2J\u0085":                             `\u009b2J\u0085`,
+		"\u202egnp.exe\u2066x":                       `\u202egnp.exe\u2066x`,
+		"\u200e\u200f\u061c":                         `\u200e\u200f\u061c`,
+		"a\u2028b\u2029c\u200bd\ufeffe\u00adf":       `a\u2028b\u2029c\u200bd\ufeffe\u00adf`,
+		"a\u3164b\u115f\u1160c\uffa0d\u2800":         `a\u3164b\u115f\u1160c\uffa0d\u2800`,
+		"⠁\U000e00ff\U000e0100\U000e01ef\U000e01f0ㅏ": "⠁\U000e00ff" + `\U000e0100\U000e01ef` + "\U000e01f0ㅏ",
+		"x\U000e0041\U000e007f":                      `x\U000e0041\U000e007f`,
+		"\u1112\u1161\u11ab 한글 👍🏽 ❤\ufe0f 🇰🇷":        "\u1112\u1161\u11ab 한글 👍🏽 ❤\ufe0f 🇰🇷",
+		"👨\u200d👩":                                   `👨\u200d👩`,
+		"raw\x9b\xff":                                `raw\x9b\xff`,
+		"already \ufffd replaced":                    "already \ufffd replaced",
 	} {
 		if got := Visible(in); got != want {
 			t.Errorf("Visible(%q) = %q, want %q", in, got, want)
@@ -158,7 +160,7 @@ func TestVisible(t *testing.T) {
 }
 
 func TestJSONKeepsExactTextEscaped(t *testing.T) {
-	text := "\x1b[31m\x7f\u009b\u202e한글\u2028\u200b\U000e0041👍\n"
+	text := "\x1b[31m\x7f\u009b\u202e한글\u2028\u200b\u3164\U000e0100\U000e0041👍\n"
 	out, err := marshal(map[string]string{"body": text})
 	if err != nil {
 		t.Fatal(err)

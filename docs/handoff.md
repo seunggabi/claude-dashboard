@@ -518,8 +518,10 @@ setup and before stdin is drained, because designs may arrive on stdin.
   version is only named: it is not part of the task.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:
-  zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
-  `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
+  zero width, bidirectional, tags), the separators U+2028 and U+2029, the Hangul
+  fillers, the braille blank and the variation selectors from U+E0100 on, as `\x1b`,
+  `\u200b` or `\U000e0041`. This list cannot be complete: a font may show nothing for
+  other characters too. U+FE0F stays, since ordinary emoji have it. The joiner in an emoji sequence is no exception: the
   sequence is shown as its parts with `\u200d` between them. JSON output keeps the
   exact text, with the same characters escaped.
 - An error message names the task ID and the failed step, never body text.

@@ -179,7 +179,8 @@ type taskSend struct {
 	// data makes the data of the record, between these two.
 	data func() ([]byte, error)
 	// state is the state that the record leads to, where that depends on the
-	// task. If another record gets in between, it is asked again.
+	// task. If another record gets in between, it is asked again. The state may
+	// also have changed and changed back, so a few conflicts are not believed.
 	state func(Task) TaskState
 }
 
@@ -226,7 +227,7 @@ func (s *Store) sendTask(d Draft, server string, with taskSend) (Record, Task, e
 	if with.state != nil {
 		d.State = with.state(t)
 	}
-	for {
+	for again := 3; ; {
 		r, failed := s.Append(d, allowed)
 		if failed != nil && !errors.Is(failed, ErrConflict) {
 			return Record{}, Task{}, failed
@@ -238,9 +239,13 @@ func (s *Store) sendTask(d Draft, server string, with taskSend) (Record, Task, e
 		if failed == nil {
 			return r, t, nil
 		}
-		if with.state == nil || with.state(t) == d.State {
+		if with.state == nil {
 			return Record{}, Task{}, failed
 		}
-		d.State = with.state(t)
+		if next := with.state(t); next != d.State {
+			d.State = next
+		} else if again--; again < 0 {
+			return Record{}, Task{}, failed
+		}
 	}
 }
