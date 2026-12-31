@@ -27,6 +27,9 @@ const (
 	ChangeDeleted   ChangeState = "deleted"
 	ChangeConflict  ChangeState = "conflict" // a merge has not been resolved
 	ChangeUntracked ChangeState = "untracked"
+	// ChangeDropped is only in a result: a file that was added since the start and
+	// is gone from the checkout, but still in its commit or index.
+	ChangeDropped ChangeState = "dropped"
 )
 
 // Changes are the files of a checkout that differ from its commit.
@@ -56,6 +59,8 @@ type ChangedFile struct {
 	// Secret is set for a name that is excluded from attachments. Such a file is
 	// not opened: the hash of a short secret would give it away.
 	Secret bool `json:"secret,omitempty"`
+
+	newInIndex bool // the commit does not have it
 }
 
 // maxHashed bounds how many bytes of files are read for one list. It is lowered
@@ -117,6 +122,7 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 			return nil, err
 		}
 		f.Path, f.Raw = readableName(f.Path)
+		f.newInIndex = false // not part of the record
 		data, err := encode(f)
 		if err != nil {
 			return nil, err
@@ -167,7 +173,7 @@ func parseStatus(out string) (files []ChangedFile, commit string, err error) {
 			continue
 		case "1": // XY sub mH mI mW hH hI path
 			if p := field(8); p != nil {
-				f := ChangedFile{Path: p[7], State: ChangeModified, Staged: p[0][0] != '.'}
+				f := ChangedFile{Path: p[7], State: ChangeModified, Staged: p[0][0] != '.', newInIndex: p[2] == "000000"}
 				switch {
 				case strings.Contains(p[0], "D"):
 					f.State = ChangeDeleted

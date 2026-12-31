@@ -90,6 +90,10 @@ func TestSubmitAResult(t *testing.T) {
 	enter(t, s, l, task.ID, StateCancelled, l.Implementer, l.Designer)
 	refused("after the cancellation", l.Implementer, in.Dir, form, ErrConflict)
 
+	if _, ok := readResultRecord(Record{Draft: Draft{Kind: KindTaskSubmit, Data: []byte(`{"files":{}}`)}}); ok {
+		t.Error("a result with files and without a commit is used")
+	}
+
 	// The rules hold for the log too, whoever wrote it.
 	s, l, _, task = startedTask(t)
 	for _, d := range []Draft{

@@ -142,7 +142,8 @@ func (s *State) resultStart(t Task) (string, Start, error) {
 
 func readResultRecord(r Record) (Result, bool) {
 	out := Result{ID: r.ID, Time: r.Time, By: r.From, Body: r.Body}
-	return out, r.Kind == KindTaskSubmit && json.Unmarshal(r.Data, &out.resultData) == nil
+	return out, r.Kind == KindTaskSubmit && json.Unmarshal(r.Data, &out.resultData) == nil &&
+		(out.Files == nil || out.Git != nil)
 }
 
 // Results returns what was submitted for a task, oldest first.

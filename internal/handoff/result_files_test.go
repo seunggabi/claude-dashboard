@@ -112,6 +112,9 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 	remove("deleted", "short lived", "old new gone")
 
 	git(t, dir, "rm", "-q", "--cached", "untracked")
+	write(t, "x", dir, "staged only")
+	git(t, dir, "add", "staged only")
+	remove("staged only")
 
 	before := files(t, dir)
 	f := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed")
@@ -120,17 +123,17 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 	}
 	sameList(t, "changed", f.Changed,
 		"modified modified u", "modified committed c", "modified both c u", "deleted deleted u", "deleted removed c",
-		"modified untracked again c u OUT", "modified untracked u OUT", "modified back c u", "deleted short lived c u OUT", "added added c OUT",
+		"modified untracked again c u OUT", "modified untracked u OUT", "modified back c u", "dropped short lived c u OUT", "dropped staged only u OUT", "added added c OUT",
 		"added a dir/한글\n u", "modified secret.yml u OUT",
 		"modified old more u before OUT", "modified old undone before OUT", "added old restored before OUT", "deleted old new gone before OUT")
 	sameList(t, "earlier", f.Earlier,
 		"modified old same u before", "deleted old deleted u before", "modified old committed c before OUT",
 		"modified old.key u before unknown OUT", "untracked old new same u before", "untracked old new ignored before")
-	if f.Base != start.Git.Commit || f.Outside != 11 || f.NotListed != 0 {
+	if f.Base != start.Git.Commit || f.Outside != 12 || f.NotListed != 0 {
 		t.Errorf("got %+v", f)
 	}
 	for i, r := range append(slices.Clone(f.Changed), f.Earlier...) {
-		if want := r.State != ChangeDeleted && !r.Secret; (r.Hash != "") != want {
+		if want := r.State != ChangeDeleted && r.State != ChangeDropped && !r.Secret; (r.Hash != "") != want {
 			t.Errorf("%s: hash %q", r.Path, r.Hash)
 		}
 		if i > 0 && i < len(f.Changed) && r.Outside && !f.Changed[i-1].Outside {

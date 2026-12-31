@@ -55,11 +55,11 @@ type Evidence struct {
 // resultForm is what the text of a result says.
 type resultForm struct {
 	Summary string    `json:"summary"`
-	Tests   []TestRun `json:"tests"`
+	Tests   []TestRun `json:"reported_tests"`
 	// NotReported are commands of the design that Tests does not name.
 	NotReported []string `json:"not_reported,omitempty"`
 	// Evidence has one entry for each condition, in the order of the design.
-	Evidence []Evidence `json:"evidence"`
+	Evidence []Evidence `json:"reported_evidence"`
 }
 
 // ResultForm returns the form for the result of a task. It names the task and the

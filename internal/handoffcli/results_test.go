@@ -48,6 +48,7 @@ func form(t *testing.T, task string) string {
 func TestSubmitAResult(t *testing.T) {
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	waiting := s.newTask(designText).ID
 	task := s.started(checkedDesign)
 	cmd := []string{"task", "submit", task}
 	reviews := func(session string) (got []reviewInfo) {
@@ -72,6 +73,12 @@ func TestSubmitAResult(t *testing.T) {
 		refuse(t, 2, "empty", "task", "template", "")
 		refuse(t, 5, "", "task", "template", handoff.NewID())
 		refuse(t, 2, "unexpected", "task", "reviews", "x")
+		if code, r := say(t, text, "task", "submit", waiting); code != 6 || !strings.Contains(r.Error.Message, "is sent") {
+			t.Errorf("not accepted: exit %d, %+v", code, r.Error)
+		}
+		if code, r := say(t, strings.ReplaceAll(text, task, waiting), cmd...); code != 2 || !strings.Contains(r.Error.Message, "Task: "+task) {
+			t.Errorf("the form of another task: exit %d, %+v", code, r.Error)
+		}
 		t.Chdir(other)
 		if code, r := say(t, text, cmd...); code != 4 || !strings.Contains(r.Error.Message, "another checkout") {
 			t.Errorf("another checkout: exit %d, %+v", code, r.Error)
@@ -143,6 +150,18 @@ func TestSubmitAResult(t *testing.T) {
 	if n := unread(t, l.Designer.Instance); n != 2 { // the start and the result
 		t.Errorf("the designer has %d messages", n)
 	}
+}
+
+func TestSubmitWithoutAReceiver(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	closed := s.started(designText)
+	must[linkReply](t, "link", "close", l.ID)
+	s.as("impl", func() { refuseText(t, 4, "closed", "task", "submit", closed) })
+	must[linkReply](t, "link", "create", "design", "impl")
+	ended := s.started(checkedDesign)
+	s.tmux("kill-session", "-t", "=design")
+	s.as("impl", func() { refuseText(t, 4, "session design has ended", "task", "submit", ended) })
 }
 
 // Each command in a process of its own. Two submissions at once give one result.

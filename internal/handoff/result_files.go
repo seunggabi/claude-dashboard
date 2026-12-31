@@ -42,7 +42,7 @@ type ResultFiles struct {
 type ResultFile struct {
 	Path string `json:"path"` // as in ChangedFile, like Raw, Kind, Hash and Secret
 	Raw  []byte `json:"raw,omitempty"`
-	// State is added, modified, deleted or conflict, compared with the start. In
+	// State is added, modified, deleted, dropped or conflict, compared with the start. In
 	// ResultFiles.Earlier it is what the file was at the start.
 	State  ChangeState `json:"state"`
 	Kind   string      `json:"kind,omitempty"`
@@ -120,7 +120,7 @@ func (c changedName) with(f ChangedFile) changedName {
 		c.ChangedFile = f
 	}
 	c.exists = c.exists || f.State != ChangeDeleted
-	c.inCommit = c.inCommit || f.State != ChangeAdded && f.State != ChangeUntracked
+	c.inCommit = c.inCommit || !f.newInIndex && f.State != ChangeUntracked
 	return c
 }
 
@@ -228,6 +228,8 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 			r.State = old.State
 		case dirty.State == ChangeConflict:
 			r.State = ChangeConflict
+		case !exists && !existed:
+			r.State = ChangeDropped
 		case !exists:
 			r.State = ChangeDeleted
 		case !existed:

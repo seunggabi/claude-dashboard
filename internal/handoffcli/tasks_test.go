@@ -772,7 +772,7 @@ func TestDamagedTaskTakesNoReports(t *testing.T) {
 	}
 	damage(t, st.Records[len(st.Records)-1].ID)
 	s.as("impl", func() {
-		for _, verb := range []string{"block", "resolve", "ask", "progress"} {
+		for _, verb := range []string{"block", "resolve", "ask", "progress", "submit"} {
 			refuseText(t, 7, task, "task", verb, task)
 		}
 	})

@@ -394,14 +394,16 @@ task, whose ID both sides use.
     without one, or with "None", is accepted and shown as without evidence. Where the
     text names a reported command in backticks, its exit code is shown with it.
   - This program runs no command and never says that a test passed: exit codes, times
-    and evidence are shown as reported by the implementer.
+    and evidence are shown as reported by the implementer (`reported_tests` and
+    `reported_evidence` in JSON).
 - **Files of a result:** the checkout is compared with the start. The command has to
   run in the checkout in which the task was started. After an interruption the first
   start in that checkout counts, since what was done before belongs to the task.
   - Both commits since the start and what is not committed count, also when the
     commit was amended or another branch is checked out. What others committed and
     was merged meanwhile is listed too.
-  - A file is `added`, `modified`, `deleted` or `conflict` compared with the start. It
+  - A file is `added`, `modified`, `deleted` or `conflict` compared with the start, or
+    `dropped`: added since, gone from the checkout, but still in its commit or index. It
     is marked as committed, not committed, or both. A file that a commit changed is
     listed even if the checkout has the old content again. One that was only removed
     from the index is still there, so it is `modified`.
