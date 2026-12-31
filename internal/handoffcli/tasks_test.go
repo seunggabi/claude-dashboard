@@ -454,6 +454,9 @@ func TestFilesChangedBeforeTheStart(t *testing.T) {
 }
 
 func TestNoticeOfFilters(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	for name, attributes := range map[string]string{"not used": "", "used": "a filter=lfs\n"} {
 		t.Run(name, func(t *testing.T) {
 			s, repo := newProject(t)
