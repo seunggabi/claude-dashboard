@@ -46,8 +46,10 @@ When the install finishes in a terminal, the script offers once to star this rep
 ### Go
 
 ```bash
-go install github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
 ```
+
+The flag avoids a [bug of the Go compiler](https://github.com/golang/go/issues/84367); the releases are built with it too.
 
 ### From source
 
@@ -106,7 +108,7 @@ brew upgrade claude-dashboard
 curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash
 
 # Go
-go install github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
 ```
 
 After upgrading, run setup again to apply new tmux configuration:
