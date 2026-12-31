@@ -224,10 +224,15 @@ func (s *State) Tasks() []Task {
 func (s *State) Read(id string) bool { return s.read[id] }
 
 // Unread returns the records sent to this session that it has not marked as
-// read, in sequence order.
+// read, in sequence order. A task that is over needs no work any more, so the
+// record that sent it is left out: one that was cancelled before it was accepted
+// leaves nothing behind.
 func (s *State) Unread(instance string) []Record {
 	var out []Record
 	for _, r := range s.Records {
+		if t := s.tasks[r.Task]; t != nil && r.ID == r.Task && t.State.Final() {
+			continue
+		}
 		if instance != "" && r.To.ID == instance && !s.read[r.ID] {
 			out = append(out, r)
 		}

@@ -30,6 +30,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// pause is how long a helper waits before it asks again. The lock goes to whoever
+// asks at the right moment, so processes that ask without a break can keep it from
+// the others until they give up.
+const pause = 20 * time.Millisecond
+
 func helper(mode string, args []string) error {
 	s, err := Open(args[0], args[1])
 	if err != nil {
@@ -44,6 +49,53 @@ func helper(mode string, args []string) error {
 			if _, err := s.Append(message(fmt.Sprintf("%s/%d", args[2], i)), nil); err != nil {
 				return err
 			}
+		}
+	case "send-design": // args: version, count; until this process made that many tasks
+		count, _ := strconv.Atoi(args[3])
+		time.AfterFunc(time.Minute, func() { os.Exit(2) })
+		st, err := s.State()
+		if err != nil {
+			return err
+		}
+		l := st.Links()[0]
+		fmt.Println("ready")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		for count > 0 {
+			_, made, err := s.SendDesign(args[2], l.ID, l.Server, l.Designer, l.Implementer)
+			if err != nil {
+				return err
+			}
+			if made {
+				count--
+			} else {
+				time.Sleep(pause)
+			}
+		}
+	case "cancel-tasks": // args: count; until there are that many tasks and all are cancelled
+		count, _ := strconv.Atoi(args[2])
+		time.AfterFunc(time.Minute, func() { os.Exit(2) })
+		st, err := s.State()
+		if err != nil {
+			return err
+		}
+		l := st.Links()[0]
+		fmt.Println("ready")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		for cancelled := 0; cancelled < count; {
+			st, err := s.State()
+			if err != nil {
+				return err
+			}
+			cancelled = 0
+			for _, t := range st.Tasks() {
+				if t.State == StateSent {
+					if _, err := s.CancelSent(t.ID, l.Server, l.Designer); err != nil {
+						return err
+					}
+				}
+				cancelled++
+			}
+			time.Sleep(pause)
 		}
 	case "hang": // stop in the middle of a write
 		s.write = func(f *os.File, data []byte) error {
