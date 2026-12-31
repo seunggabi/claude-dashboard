@@ -17,6 +17,18 @@ func wrongCommands(text string) (wrong []string, n int) {
 	for _, m := range guideCommand.FindAllStringSubmatch(text, -1) {
 		line := m[0]
 		words := strings.Fields(m[1])
+		if len(words) > 0 && words[0] == "pair" {
+			// It takes one option, and any text after "--".
+			for _, w := range words[1:] {
+				if w == "--" {
+					break
+				}
+				if w != "--dry-run" {
+					wrong = append(wrong, line)
+				}
+			}
+			continue
+		}
 		if len(words) == 0 || words[0] != "handoff" {
 			if len(words) == 0 || words[0] != "new" && words[0] != "attach" {
 				wrong = append(wrong, line)
@@ -66,7 +78,7 @@ func TestGuidesNameRealCommands(t *testing.T) {
 			t.Errorf("%s names %d handoff commands; these do not exist: %q", file, n, wrong)
 		}
 	}
-	for _, bad := range []string{"handoff task nope x", "handoff nope", "handoff design show --nope", "handoff enable x", "nope"} {
+	for _, bad := range []string{"handoff task nope x", "handoff nope", "handoff design show --nope", "handoff enable x", "nope", "pair x", "pair --nope"} {
 		if wrong, _ := wrongCommands(fmt.Sprintf("`agent9s %s`", bad)); len(wrong) != 1 {
 			t.Errorf("%q is not noticed", bad)
 		}

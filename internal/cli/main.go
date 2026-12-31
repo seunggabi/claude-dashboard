@@ -58,6 +58,14 @@ func Main(v string) {
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(handoffcli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	// It asks one question of its own, so not the one about the setup as well.
+	if len(os.Args) > 1 && os.Args[1] == "pair" {
+		if err := runPair(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// stdin and stdout belong to the protocol: no question, no version cache, no output.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := mcpserver.Run(version); err != nil {
@@ -201,7 +209,7 @@ func checkArgs(args []string) (help bool, err error) {
 			}
 		case command == "new" || !strings.HasPrefix(a, "-"):
 		case i == 0 && (a == "--version" || a == "-v"):
-		case command == "setup" && a == "--dry-run":
+		case (command == "setup" || command == "pair") && a == "--dry-run":
 		case unknown == "":
 			unknown = a
 		}
@@ -214,6 +222,10 @@ func checkArgs(args []string) (help bool, err error) {
 	}
 	if command == "mcp" && len(args) > 1 {
 		return false, fmt.Errorf("mcp takes no argument %q", args[1])
+	}
+	if command == "pair" {
+		_, _, err := parsePairArgs(args[1:])
+		return false, err
 	}
 	if command == "setup" {
 		for _, a := range args[1:] {
@@ -418,6 +430,7 @@ Usage:
   agent9s setup [--dry-run]                   Install helper scripts, configure tmux and Claude hooks
                                               (--dry-run only shows what would change)
   agent9s new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
+  agent9s pair [--dry-run] [-- TASK]          Open Codex and Claude for this directory, linked for a handoff
   agent9s attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   agent9s status                              Print waiting/active counts for the tmux status bar
   agent9s hook STATE                          Record active/waiting/idle from a Claude Code hook
@@ -455,6 +468,7 @@ Keybindings:
   Linked handoff sessions have more keys: ? shows those of the selected one.
 
 Handoff (Codex designs and reviews, Claude does the work):
+  Start both:    agent9s pair -- "what to build"
   All commands:  agent9s handoff --help
   How to start:
   https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md

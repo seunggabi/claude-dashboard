@@ -15,9 +15,29 @@ all this are in [the design notes](handoff.md).
   `claude`, not with the real ones; those may ask you to allow access to tmux or to
   `~/.agent9s` (`~/.claude-dashboard` if you had it before the rename).
 
-Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you: run them in a
-**normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
+The commands on this page are for you, except where it says that an agent runs them: use
+a **normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
 session. The IDs are examples; use those that your commands print.
+
+## Start with one command
+
+```sh
+cd ~/app
+agent9s pair -- "Add a --json option to status"
+```
+
+It shows what it will do and asks before it turns handoff on for this repository. Then it
+starts both sessions, links them and opens the one of Codex, which writes the design.
+Leave it with `Ctrl+B d`; it keeps running. Go on with [step 5](#5-read-and-approve-the-design).
+
+- Without `-- "..."` Codex asks you what to design. `--dry-run` only shows the plan.
+- The sessions have the names that `agent9s new` gives them. One that runs already is
+  used, and nothing is typed into it: `pair` prints the instruction for you to copy.
+- When a session does not start, `pair` says what is running. Run it again after you
+  solved that.
+
+Steps 1 to 4 do the same by hand, with names of your choice. In the rest of this page the
+sessions are called `cd-design` and `cd-impl`, as there.
 
 ## 1. Start both sessions
 

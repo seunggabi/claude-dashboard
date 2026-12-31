@@ -184,3 +184,24 @@ func (a actor) partyIn(l handoff.Link) (handoff.Party, error) {
 	}
 	return self, nil
 }
+
+// CheckUser returns an error unless the user runs this, in a terminal outside tmux.
+// what goes on after "only the user can".
+func CheckUser(ctx context.Context, what string) error {
+	who, err := claimedActor(ctx)
+	if err == nil && !who.user {
+		err = userOnly(what)
+	}
+	return err
+}
+
+// Project returns the path of the project of the current directory, and whether handoff
+// is turned on for it. It writes nothing.
+func Project() (path string, on bool, err error) {
+	s, err := openHere()
+	if err != nil {
+		return "", false, err
+	}
+	on, err = s.Enabled()
+	return s.ProjectPath(), on, err
+}
