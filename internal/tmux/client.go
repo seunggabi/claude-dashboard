@@ -86,6 +86,35 @@ var ErrNoSocket = fmt.Errorf("%w: it has no socket", ErrNoServer)
 // there, so nothing may take it for an empty server.
 var ErrHangs = errors.New("tmux did not answer in time")
 
+// A server that ends with its last session drops the commands that come too late for
+// it. They had no effect, and the next one starts a new server or finds none.
+const (
+	endingTries = 10
+	endingPause = 100 * time.Millisecond
+)
+
+// whileEnding runs a tmux command again as long as it meets a server that is ending.
+// After the last try that is the error, and no ErrNoServer: nothing is known then.
+func whileEnding(ctx context.Context, run func() (string, error)) (string, error) {
+	for try := 1; ; try++ {
+		out, err := run()
+		if err == nil || try == endingTries || !serverEnding(err) {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(endingPause):
+		}
+	}
+}
+
+// serverEnding reports whether the connection was cut. tmux 2 has the second text.
+func serverEnding(err error) bool {
+	msg := err.Error() // holds what tmux wrote to stderr
+	return strings.Contains(msg, "server exited unexpectedly") || strings.Contains(msg, "lost server")
+}
+
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
 	msg := err.Error() // holds what tmux wrote to stderr
@@ -132,12 +161,25 @@ func (c *Client) NewSession(ctx context.Context, name, startDir, command string)
 	if command != "" {
 		args = append(args, command)
 	}
-	cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
-	// Not "-c": tmux expands formats in it, so a directory named "x#S" or
-	// "x#(command)" would not be taken literally. Without -c the session starts
-	// in the directory tmux is run from.
-	cmd.Dir = startDir
-	return cmd.Run()
+	_, err := whileEnding(ctx, func() (string, error) {
+		cmd := exec.CommandContext(ctx, c.tmuxPath, args...)
+		// Not "-c": tmux expands formats in it, so a directory named "x#S" or
+		// "x#(command)" would not be taken literally. Without -c the session starts
+		// in the directory tmux is run from.
+		cmd.Dir = startDir
+		cmd.WaitDelay = pipeDelay
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // tmux itself succeeded, only the pipe stayed open
+		}
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return "", err
+	})
+	return err
 }
 
 // HasSession reports whether a session with exactly this name exists.

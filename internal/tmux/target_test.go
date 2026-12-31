@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -271,4 +272,60 @@ func TestKillReachesOnlyTheChosenSession(t *testing.T) {
 		t.Fatalf("test setup: ID %s after the restart, %s before", again.ID, old.ID)
 	}
 	refused("the same name and ID after a restart", old.ID, old.Created, ErrSessionEnded)
+}
+
+// A command that comes while the server ends with its last session is run again.
+func TestServerThatIsEnding(t *testing.T) {
+	for what, call := range map[string]func(c *Client) error{
+		"list": func(c *Client) error {
+			raws, err := c.RawSessions(context.Background())
+			if len(raws) != 0 {
+				t.Errorf("sessions = %+v", raws)
+			}
+			return err
+		},
+		"new": func(c *Client) error {
+			if err := c.NewSession(context.Background(), "b", "", "sleep 600"); err != nil {
+				return err
+			}
+			find(t, c, "b")
+			return nil
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			run := newServer(t)
+			// The server writes the history when it ends, and here it waits for a reader.
+			fifo := filepath.Join(os.Getenv("HOME"), "history")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run("new-session", "-d", "-s", "last", "sleep 600")
+			run("set-option", "-g", "history-file", fifo)
+			run("kill-session", "-t", "=last")
+			time.AfterFunc(500*time.Millisecond, func() { _, _ = os.ReadFile(fifo) })
+			if err := call(testClient(t)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// A server that goes on like that is a failure, and not one without sessions.
+func TestServerThatDoesNotEnd(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\necho >> '" + dir + "/calls'\necho 'server exited unexpectedly' >&2\nexit 1\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, ctx := &Client{tmuxPath: fake}, context.Background()
+	_, listErr := c.RawSessions(ctx)
+	for what, err := range map[string]error{"list": listErr, "new": c.NewSession(ctx, "a", "", "")} {
+		if err == nil || errors.Is(err, ErrNoServer) || !strings.Contains(err.Error(), "server exited unexpectedly") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); len(calls) != 2*endingTries {
+		t.Errorf("%d calls, want %d", len(calls), 2*endingTries)
+	}
 }
