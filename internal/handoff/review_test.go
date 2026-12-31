@@ -140,9 +140,7 @@ func TestApproveAResult(t *testing.T) {
 			t.Fatalf("%s, %v", got.State, err)
 		}
 	}
-	if files(t, in.Dir) != before {
-		t.Error("the approval changed the checkout or the repository")
-	}
+	sameFiles(t, before, files(t, in.Dir))
 	st := mustState(t, s)
 	if st.Approved(task.ID) == nil || *st.Approved(task.ID) != (ResultApproval{Result: r.ID, Version: r.Version, Commit: headOf(t, in.Dir), Submitted: headOf(t, in.Dir)}) || len(st.Reviews("")) != 0 || slices.ContainsFunc(st.Unread(l.Designer.ID), func(u Record) bool { return u.ID == r.ID }) {
 		t.Errorf("approved %+v, %+v", st.Approved(task.ID), st.Reviews(""))
