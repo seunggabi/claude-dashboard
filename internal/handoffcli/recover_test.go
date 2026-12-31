@@ -2,6 +2,7 @@ package handoffcli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -298,12 +299,30 @@ func TestCopiedIDWithoutARecordedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	caller := session.Caller{Instance: "0123456789abcdef"}
+	caller.ID = "$999"
+	silent := func(what, want string) {
+		t.Helper()
+		err := genuine(context.Background(), st, caller)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "take it away") || asError(err).Exit != exitFailure {
+			t.Errorf("%s: %v, want exit %d with %q", what, err, exitFailure, want)
+		}
+	}
+	silent("the session has ended", "does not list session")
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("ends after the first answer", func(t *testing.T) {
+		shadow(t, "tmux", `case "$*" in *list-sessions*) echo "no server running" >&2; exit 1 ;; esac`+"\nexec '"+real+`' "$@"`+"\n")
+		silent("no list", "tmux does not answer")
+	})
+	socket := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
 	s.tmux("kill-server")
-	if err := genuine(context.Background(), st, caller); err == nil {
-		t.Error("passed without a tmux server")
+	silent("no server", "tmux does not answer")
+	t.Setenv("TMUX", socket) // a session whose server has gone since it was asked who it is
+	if _, err := look(context.Background()); !errors.Is(err, errNoAnswer) {
+		t.Errorf("look from a session: %v", err)
 	}
 	shadow(t, "tmux", "echo broken >&2; exit 1\n")
-	if err := genuine(context.Background(), st, caller); err == nil {
-		t.Error("passed with a broken tmux")
-	}
+	silent("broken", "broken")
 }

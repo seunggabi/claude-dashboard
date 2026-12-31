@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -27,6 +28,10 @@ type liveSession struct {
 	foreign  bool   // badID, since it carries the ID of another session
 	group    string // its session group, "" for none
 }
+
+// errNoAnswer is for a caller that is in tmux, or needs it: no server there says
+// nothing about any session.
+var errNoAnswer = errors.New("tmux does not answer: try again")
 
 var errForeign = errors.New("it carries the instance ID of another session")
 
@@ -52,12 +57,21 @@ func look(ctx context.Context) (scene, error) {
 	if now.st, err = store.State(); err != nil {
 		return scene{}, err
 	}
-	if now.server, err = client.ServerID(ctx); err != nil || now.server == "" {
+	if now.server, err = client.ServerID(ctx); err != nil {
 		return now, err
+	}
+	if now.server == "" {
+		if os.Getenv("TMUX") != "" {
+			return scene{}, errNoAnswer
+		}
+		return now, nil
 	}
 	refs, err := client.Sessions(ctx)
 	if err != nil {
 		return scene{}, err
+	}
+	if len(refs) == 0 { // as when the server ended after its first answer
+		return scene{}, errNoAnswer
 	}
 	groups, err := client.Groups(ctx)
 	if err != nil {

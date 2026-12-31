@@ -3,7 +3,9 @@ package handoffcli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -48,13 +50,18 @@ func genuine(ctx context.Context, st *handoff.State, caller session.Caller) erro
 	foreign := foreignID(st, caller.Instance, caller.Server, caller.ID)
 	if !foreign && st.Place(caller.Instance).Session == "" {
 		// Not linked yet, or the record is damaged: only the other sessions can tell.
-		// A tmux that does not answer now shows no session, which refuses as well.
 		now, err := look(ctx)
 		if err != nil {
 			return err
 		}
-		_, ok := now.live(handoff.Party{ID: caller.Instance})
-		foreign = !ok
+		i := slices.IndexFunc(now.sessions, func(l liveSession) bool { return l.ID == caller.ID })
+		switch {
+		case now.server == "":
+			return errNoAnswer
+		case i < 0:
+			return fmt.Errorf("tmux does not list session %s any more: it cannot act", caller.Name)
+		}
+		foreign = now.sessions[i].foreign
 	}
 	if foreign {
 		return Refused("session %s: %v, so it cannot act; take it away with: tmux set-option -u -t '%s' @cd_instance", caller.Name, errForeign, caller.ID)

@@ -505,7 +505,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   link is made by name. A refused `link create` or `link confirm` gives no IDs.
 - After `--` nothing is an option. An empty argument of a command other than
   `link` is invalid input, never one that was left out.
-- Exit codes: 0 success, 1 other failure, 2 invalid input, 3 wait timed out,
+- Exit codes: 0 success, 1 other failure (also a tmux that does not answer), 2 invalid input, 3 wait timed out,
   4 refused (role, approval, not enabled, link not active), 5 not found,
   6 conflict (state or request key), 7 storage failure, 130 interrupted.
 - **Designs:** a version is always named by its ID.
