@@ -61,11 +61,23 @@ func (s scene) blocked(l handoff.Link, peer handoff.Party) string {
 	return ""
 }
 
+// timeoutOption takes --timeout out of args.
+func timeoutOption(args []string) (rest []string, timeout time.Duration, err error) {
+	rest, value, set, err := valueOption(args, "--timeout")
+	if err != nil || !set {
+		return rest, defaultWait, err
+	}
+	if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 {
+		return nil, 0, Invalid("--timeout needs a time such as 90s or 10m, not %q", value)
+	}
+	return rest, timeout, nil
+}
+
 func runTaskWait(in invocation) (result, error) {
 	if err := noEmpty(in.args); err != nil {
 		return result{}, err
 	}
-	args, value, set, err := valueOption(in.args, "--timeout")
+	args, timeout, err := timeoutOption(in.args)
 	if err != nil {
 		return result{}, err
 	}
@@ -74,12 +86,6 @@ func runTaskWait(in invocation) (result, error) {
 	}
 	if len(args) > 1 {
 		return result{}, Invalid("unexpected argument %q", args[1])
-	}
-	timeout := defaultWait
-	if set {
-		if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 {
-			return result{}, Invalid("--timeout needs a time such as 90s or 10m, not %q", value)
-		}
 	}
 	who, err := currentActor(in.ctx)
 	if err != nil {
@@ -196,15 +202,16 @@ func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, r
 func waitForTasks(in invocation, who actor, timeout time.Duration) (tasks []handoff.Task, err error) {
 	self := who.caller.Instance
 	var found []handoff.Task
+	mine := func(l handoff.Link) bool { return self != "" && l.Implementer.ID == self }
 	err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
 		if found = st.Waiting(self); len(found) > 0 {
 			return true, nil
 		}
-		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
+		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && mine(l) }) {
 			return false, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
 		}
 		return false, nil
-	}, func(st *handoff.State) string { return whyNone(st, who) })
+	}, func(st *handoff.State) string { return whyNone(st, mine) })
 	if err != nil {
 		return nil, err // found may still be written to
 	}
@@ -258,16 +265,16 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 	})
 }
 
-// whyNone names what may keep tasks from the session: links that deliver nothing
-// and damaged tasks.
-func whyNone(st *handoff.State, who actor) string {
+// whyNone names what may keep records from a session: those of its links that
+// deliver nothing, and damaged tasks.
+func whyNone(st *handoff.State, mine func(handoff.Link) bool) string {
 	var b strings.Builder
-	mine := map[string]bool{}
+	open := map[string]bool{}
 	for _, l := range st.Links() {
-		if l.Closed || l.Implementer.ID != who.caller.Instance {
+		if l.Closed || !mine(l) {
 			continue
 		}
-		mine[l.ID] = true
+		open[l.ID] = true
 		// The session is alive, so the server is the one it was linked on.
 		if why := l.Reason(l.Server); why != "" {
 			fmt.Fprintf(&b, "; link %s delivers nothing: %s", l.ID, why)
@@ -275,7 +282,7 @@ func whyNone(st *handoff.State, who actor) string {
 	}
 	damaged := map[string]bool{}
 	for _, d := range st.Damaged {
-		if d.Task != "" && mine[d.Link] && !damaged[d.Task] {
+		if d.Task != "" && open[d.Link] && !damaged[d.Task] {
 			damaged[d.Task] = true
 			fmt.Fprintf(&b, "; task %s is damaged and cannot be used", d.Task)
 		}
