@@ -76,7 +76,18 @@ func (c *Client) Target(ctx context.Context, name string) (string, error) {
 
 // Sessions lists the live sessions, oldest first. No server means none.
 func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
-	raws, err := c.RawSessions(ctx)
+	refs, err := c.AnsweredSessions(ctx)
+	if errors.Is(err, ErrNoServer) {
+		return nil, nil
+	}
+	return refs, err
+}
+
+// AnsweredSessions is Sessions for a caller that takes a missing session for ended:
+// without an answer it fails with ErrNoServer. An empty list is a server that has no
+// session.
+func (c *Client) AnsweredSessions(ctx context.Context) ([]SessionRef, error) {
+	raws, err := c.answeredSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +104,11 @@ func sessionNumber(id string) int {
 	return n
 }
 
-// Groups returns the session group of every live session in one, by session ID.
+// Groups returns the session group of every live session in one, by session ID. It
+// fails with ErrNoServer without an answer.
 func (c *Client) Groups(ctx context.Context) (map[string]string, error) {
-	out, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_group}")
+	out, err := c.answered(ctx, "list-sessions", "-F", "#{session_id}|#{session_group}")
 	if err != nil {
-		if noServer(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	groups := map[string]string{}

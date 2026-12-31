@@ -66,22 +66,14 @@ func look(ctx context.Context) (scene, error) {
 		}
 		return now, nil
 	}
-	refs, err := client.Sessions(ctx)
-	if err != nil {
-		return scene{}, err
+	refs, err := client.AnsweredSessions(ctx)
+	groups := map[string]string{}
+	if err == nil {
+		groups, err = client.Groups(ctx)
 	}
-	if len(refs) == 0 {
-		// A server can run without a session (exit-empty off): all have ended then. Or
-		// it ended itself after its first answer, which says nothing.
-		again, err := client.ServerID(ctx)
-		if err != nil {
-			return scene{}, err
-		}
-		if again != now.server {
-			return scene{}, errNoAnswer
-		}
+	if errors.Is(err, tmux.ErrNoServer) {
+		return scene{}, errNoAnswer
 	}
-	groups, err := client.Groups(ctx)
 	if err != nil {
 		return scene{}, err
 	}
