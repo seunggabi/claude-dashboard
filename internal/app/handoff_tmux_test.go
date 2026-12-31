@@ -99,7 +99,8 @@ esac
 				t.Errorf("after the next good one:\n%s", got)
 			}
 
-			// A server that has really ended leaves nothing behind.
+			// A server that has really ended leaves nothing behind in the list.
+			m = press(m, "esc")
 			check(t, os.WriteFile(filepath.Join(bin, "down"), nil, 0o600))
 			refresh()
 			if got := m.(Model); len(got.sessions) != 0 || got.err != nil {
