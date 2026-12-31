@@ -74,7 +74,19 @@ func (i HandoffItem) Compare(ctx context.Context) (c *Comparison, checkout strin
 // ReviewLoading stands for a ReviewDoc that is not there yet.
 func (i HandoffItem) ReviewLoading() Doc {
 	d := Doc{Name: ReviewDocName, Title: "Result: " + i.Title}
-	d.add("", "Reading the result...", styles.Muted, false)
+	d.add(answerBlock, "Reading the result...", styles.Muted, false)
+	return d
+}
+
+// answerBlock is what a ReviewDoc says about an answer, with the commands.
+const answerBlock = "answer"
+
+// Ended is a ReviewDoc whose task is no longer there to look at: what was read stays,
+// but there is nothing to answer.
+func (d Doc) Ended() Doc {
+	note := Doc{}
+	note.add("", "This is no longer up to date: the link of the task was closed, or the session has ended.", styles.Waiting, false)
+	d.lines = append(note.lines, slices.DeleteFunc(slices.Clone(d.lines), func(l docLine) bool { return l.block == answerBlock })...)
 	return d
 }
 
@@ -132,12 +144,14 @@ func (i HandoffItem) ReviewDoc(now *Comparison) Doc {
 	r := results[len(results)-1]
 
 	// What rules out an approval comes first. The parts find the other warnings.
+	var newer *handoff.DesignDiff
 	if !i.State.Final() {
 		switch diff, err := i.log.Outdated(r.Version); {
 		case err != nil:
 			d.warn("It is not known whether a newer version of the design was approved: %s", oneLine(err.Error()))
 		case diff != nil:
-			d.warn("A newer version of the design was approved since, so this result cannot be approved: see \"claude-dashboard handoff design diff %s %s\"", diff.From, diff.To)
+			d.warn("A newer version of the design was approved since, so this result cannot be approved")
+			newer = diff
 		}
 	}
 	if i.Damaged {
@@ -153,7 +167,7 @@ func (i HandoffItem) ReviewDoc(now *Comparison) Doc {
 
 	d.lines = nil
 	d.add("", fmt.Sprintf("Result %s by %s, %s", r.ID, who(r.By), r.Time.Local().Format(timeFormat)), styles.Muted, false)
-	d.state(i, r, now)
+	d.state(i, r, now, newer)
 	if len(d.warnings) == 0 {
 		d.line("", "\nNothing stands out. What the implementer reports was not checked.")
 	} else {
@@ -168,7 +182,7 @@ func (i HandoffItem) ReviewDoc(now *Comparison) Doc {
 }
 
 // state says what became of the result and names the commands to answer it.
-func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison) {
+func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison, newer *handoff.DesignDiff) {
 	if a := i.log.Approved(i.Task); a != nil {
 		d.line("", "The designer approved result %s.", oneLine(a.Result))
 		if a.Confirmed {
@@ -183,7 +197,7 @@ func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison) {
 		d.line("", "This result does not wait for a review. The task: %s", i.word())
 		return
 	}
-	approve, revise := "  claude-dashboard handoff task approve "+r.ID, "  claude-dashboard handoff task revise "+r.ID
+	approve, revise := "claude-dashboard handoff task approve "+r.ID, "claude-dashboard handoff task revise "+r.ID
 	text := "It waits for the designer. To answer, run one of these in the designer session:"
 	switch {
 	case now == nil || now.Err != nil:
@@ -195,16 +209,22 @@ func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison) {
 		if n := len(now.Changed); n > 0 {
 			why = count(n, "file changed", "files changed") + " since the result and not in a new commit, so an approval is refused"
 		}
-		d.warnings = append([]string{why}, d.warnings...)
+		if newer == nil || len(now.Changed) > 0 {
+			d.warnings = append([]string{why}, d.warnings...)
+		}
 	case now.Head != "":
 		text = "It waits for the designer. An approval has to confirm what is checked out now, after a look at it. To answer, run one of these in the designer session:"
-		approve += " \\\n    --head " + now.Head // a line break in the hash would be copied
+		approve += " --head " + now.Head
 	}
-	d.line("", "%s", text)
+	d.line(answerBlock, "%s", text)
 	for _, command := range []string{approve, revise} {
 		if command != "" {
-			d.add("", command, styles.StatusVal, true)
+			d.addCommand(answerBlock, command)
 		}
+	}
+	if newer != nil {
+		d.line(answerBlock, "To see what is new in the design:")
+		d.addCommand(answerBlock, "claude-dashboard handoff design diff "+newer.From+" "+newer.To)
 	}
 }
 
@@ -416,6 +436,14 @@ func fileName(path string, sides ...*handoff.ResultFile) string {
 	return oneLine(path)
 }
 
+// reason is an error in words.
+func reason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "it took too long and was stopped, press r to try again"
+	}
+	return oneLine(err.Error())
+}
+
 // checkout says what changed after the result.
 func (d *review) checkout(now *Comparison) {
 	const at = "checkout"
@@ -425,8 +453,9 @@ func (d *review) checkout(now *Comparison) {
 	d.heading(at, "The checkout since the result")
 	d.add(at, "  Compared "+now.Time.Local().Format("2006-01-02 15:04:05")+", press r to compare again", styles.Muted, false)
 	if now.Err != nil {
-		d.alert(at, "! The comparison failed: %s", oneLine(now.Err.Error()))
-		d.warn("It is not known what changed since the result: the comparison failed")
+		why := reason(now.Err)
+		d.alert(at, "! No comparison: %s", why)
+		d.warn("It is not known what changed since the result: %s", why)
 		return
 	}
 	name := func(commit string) string {
@@ -446,7 +475,7 @@ func (d *review) checkout(now *Comparison) {
 		}
 		switch n := len(now.Later); {
 		case now.LaterErr != nil:
-			d.alert(at, "! The later commits are not known: %s", oneLine(now.LaterErr.Error()))
+			d.alert(at, "! The later commits are not known: %s", reason(now.LaterErr))
 			d.warn("The checkout is on another commit than the result")
 		case now.More:
 			d.alert(at, "! and more")
@@ -463,10 +492,10 @@ func (d *review) checkout(now *Comparison) {
 		d.alert(at, "! changed since: %s", oneLine(f))
 	}
 	for _, f := range now.Committed {
-		d.alert(at, "! changed in a later commit: %s", oneLine(f))
+		d.alert(at, "! differs on the commit that is checked out now: %s", oneLine(f))
 	}
 	if n := len(now.Committed); n > 0 {
-		d.warn("%s in a later commit", count(n, "file changed", "files changed"))
+		d.warn("%s from the result on the commit that is checked out now", count(n, "file differs", "files differ"))
 	}
 	if now.Unknown != "" {
 		d.alert(at, "! Files cannot be compared: %s", oneLine(now.Unknown))

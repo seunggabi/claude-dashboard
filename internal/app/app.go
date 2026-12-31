@@ -225,6 +225,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.keepSelection(func() { m.sessions = msg.Sessions })
 		} // else the last good list stays, and View says when it is old
 		m.clampCursor()
+		m.leaveEnded()
 		cmd := m.startHandoff()
 		return m, cmd
 
@@ -389,6 +390,7 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if selected, ok := m.selected(); ok {
+			m.item = ""
 			if item, ok := m.currentItem(); ok {
 				m.item = item.Key()
 			}
@@ -510,10 +512,16 @@ func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.view = ViewDetail
+		m.leaveEnded()
 	case "q":
 		return m, tea.Quit
 	case "r":
-		if item, ok := m.currentItem(); ok && m.doc.Doc.Name == ui.ReviewDocName && item.HasResult() && m.stopReview == nil {
+		if m.doc.Doc.Name != ui.ReviewDocName {
+			break
+		}
+		if item, ok := m.currentItem(); !ok {
+			m.endReview()
+		} else if item.HasResult() && m.stopReview == nil {
 			return m, m.loadReview(item)
 		}
 	default:

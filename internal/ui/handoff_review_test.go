@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"context"
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -35,5 +38,36 @@ func TestRowsOfADocEndWithTheirText(t *testing.T) {
 		if strings.HasSuffix(line, " ") {
 			t.Errorf("%q", line)
 		}
+	}
+}
+
+func TestCommandsAreBrokenBetweenWordsOnly(t *testing.T) {
+	command := "claude-dashboard handoff task approve 3gqg3lpwfl2hqfiw --head 51179c2d66ee671002e1c62f532ce73f07ed07b3"
+	for _, width := range []int{20, 39, 40, 41, 56, 80, 120} {
+		var d Doc
+		d.addCommand("", command)
+		view := NewDocView(d, width, 40)
+		text := strings.TrimSpace(ansi.Strip(view.view.View()))
+		if width < 40 {
+			if !strings.HasPrefix(text, "(A wider") || strings.Contains(text, "51179") {
+				t.Errorf("at %d:\n%s", width, text)
+			}
+			continue
+		}
+		rows := strings.Split(text, "\n")
+		for i := range rows {
+			rows[i] = strings.TrimRight(rows[i], " ")
+		}
+		script := "claude-dashboard() { echo claude-dashboard \"$@\"; }\n" + strings.Join(rows, "\n")
+		out, err := exec.Command("bash", "-c", script).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != command {
+			t.Errorf("at %d the shell gets %q, %v from\n%s", width, out, err, text)
+		}
+	}
+}
+
+func TestATimeoutIsSaidInWords(t *testing.T) {
+	if got := reason(fmt.Errorf("git: %w", context.DeadlineExceeded)); !strings.Contains(got, "took too long") || !strings.Contains(got, "press r") {
+		t.Error(got)
 	}
 }

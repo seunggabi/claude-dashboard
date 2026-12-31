@@ -48,6 +48,21 @@ func (m *Model) loadReview(item ui.HandoffItem) tea.Cmd {
 	}
 }
 
+// endReview keeps the result on the screen without the commands when its task is no
+// longer listed. No other task may take its place. If it comes back it is read again.
+func (m *Model) endReview() {
+	if m.doc.Doc.Name != ui.ReviewDocName || m.reviewPrint == "" {
+		return
+	}
+	if m.stopReview != nil {
+		m.stopReview()
+		m.stopReview = nil
+	}
+	m.reviewSeq++ // an answer that comes now is late
+	m.reviewPrint = ""
+	m.doc.SetDoc(m.doc.Doc.Ended())
+}
+
 // showReview shows what loadReview read, if that is still on the screen.
 func (m *Model) showReview(msg reviewMsg) {
 	if msg.seq == m.reviewSeq {

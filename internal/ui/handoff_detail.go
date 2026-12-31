@@ -15,7 +15,7 @@ import (
 var detailOrder = []string{"Name", "Status", "Path", "Branch", "Agent", "Uptime", "Project", "Attached", "Started", "PID", "CPU", "Memory"}
 
 // RenderHandoffDetail is RenderDetail for a linked session, in at most height
-// lines. selected is the item that the keys act on.
+// lines. selected is the item that the keys act on, or -1 when the chosen one is gone.
 func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, height int) string {
 	const around = 7 // title, heading, note and keys, two rules, an empty line
 	// The items come first up to four of them, then the fields, then more items.
@@ -49,7 +49,9 @@ func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, heig
 		}
 	}
 	note := ""
-	if reason := r.Items[selected].Reason; reason != "" {
+	if selected < 0 {
+		note = styles.Waiting.Render(cut("    the chosen task or link is gone, choose another one with ↑/↓", width))
+	} else if reason := r.Items[selected].Reason; reason != "" {
 		note = styles.Waiting.Render(cut("    the link delivers nothing: "+reason, width))
 	}
 	b.WriteString(note + "\n" + rule)

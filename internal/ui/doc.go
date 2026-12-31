@@ -28,6 +28,7 @@ type docLine struct {
 	text  string
 	style lipgloss.Style
 	code  bool // broken at the edge only, with all its spaces
+	cmd   bool // a command, broken only between its words and so that a shell can read it
 	hang  int  // how many bytes in front, all one cell wide, the next rows leave empty
 }
 
@@ -38,6 +39,47 @@ func (d *Doc) add(block, text string, style lipgloss.Style, code bool) {
 	for _, line := range strings.Split(text, "\n") {
 		d.lines = append(d.lines, docLine{block: block, text: line, style: style, code: code})
 	}
+}
+
+// addCommand adds a command to copy.
+func (d *Doc) addCommand(block, text string) {
+	d.add(block, text, styles.StatusVal, true)
+	d.lines[len(d.lines)-1].cmd = true
+}
+
+// commandRows breaks a command between its words, with a backslash at the end of each
+// row but the last. A part of a word would be copied as another word, so when there
+// is no room for one the rows say that instead, and ok is false.
+func commandRows(text string, width int) (rows []string, ok bool) {
+	words := strings.Fields(text)
+	for _, indent := range []string{"   ", ""} {
+		rows, ok = []string{indent}, true
+		for i, w := range words {
+			end := " \\"
+			if i == len(words)-1 {
+				end = ""
+			}
+			row := &rows[len(rows)-1]
+			switch joined := *row + " " + w; {
+			case i == 0:
+				*row += w
+			case len(joined+end) <= width:
+				*row = joined
+			default:
+				*row += " \\"
+				next := ""
+				if indent != "" {
+					next = indent + "  "
+				}
+				rows = append(rows, next+w)
+			}
+			ok = ok && len(rows[len(rows)-1]+end) <= width
+		}
+		if ok {
+			return rows, true
+		}
+	}
+	return strings.Split(ansi.Wrap("(A wider terminal shows the command to copy here.)", width, ""), "\n"), false
 }
 
 // addMarkdown is add for a Markdown text: headings and code blocks stand out.
@@ -110,6 +152,15 @@ func (v *DocView) layout() {
 	v.rows = v.rows[:0:0]
 	at := map[string]int{}
 	for _, l := range v.Doc.lines {
+		if l.cmd {
+			rows, _ := commandRows(l.text, v.view.Width)
+			for _, row := range rows {
+				out = append(out, l.style.Render(row))
+				v.rows = append(v.rows, spot{block: l.block, line: at[l.block]})
+			}
+			at[l.block]++
+			continue
+		}
 		hang := min(l.hang, width/4)
 		broken := ansi.Hardwrap(l.text[hang:], width-hang, true)
 		if !l.code {

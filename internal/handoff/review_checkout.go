@@ -18,7 +18,7 @@ type CheckoutDiff struct {
 	// Changed are the files that are not as submitted and that no new commit has so.
 	// With one of them the result cannot be approved.
 	Changed []string `json:"changed,omitempty"`
-	// Committed are the files that a new commit changed.
+	// Committed are the files that differ in the commit that is checked out now.
 	Committed []string `json:"committed,omitempty"`
 	// NoHash is as in ResultApproval.
 	NoHash bool `json:"no_hash,omitempty"`
@@ -32,10 +32,10 @@ type CheckoutDiff struct {
 
 // CompareCheckout does what ApproveResult does for the designer of the task up to
 // the point where that would write. It stores nothing. An error means that there is
-// no comparison, and an approval would fail as well.
+// no comparison, and unless ctx ended it, an approval would fail as well.
 func (s *Store) CompareCheckout(ctx context.Context, result string) (CheckoutDiff, error) {
 	out := CheckoutDiff{Result: result, Time: time.Now()}
-	st, err := s.State()
+	st, err := s.stateWithin(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -53,6 +53,9 @@ func (s *Store) CompareCheckout(ctx context.Context, result string) (CheckoutDif
 		out.Refused = err.Error()
 	}
 	approval, err := s.compareSubmitted(ctx, st, in, &out)
+	if ctx.Err() != nil {
+		return out, ctx.Err() // whatever git could not say in time
+	}
 	out.Commit, out.Submitted, out.NoHash = approval.Commit, approval.Submitted, approval.NoHash
 	if approval.Unknown != "" {
 		out.Unknown = whyUnknown(approval.Unknown)

@@ -88,6 +88,9 @@ func gitRunInput(ctx context.Context, top string, env []string, input string, ar
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		return "", false, fmt.Errorf("git did not answer in time: %w", ctx.Err())
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if exit.ExitCode() == 1 {

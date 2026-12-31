@@ -3,8 +3,12 @@ package handoff
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestCompareCheckout(t *testing.T) {
@@ -42,5 +46,34 @@ func TestCompareCheckout(t *testing.T) {
 	}
 	if _, err := s.CompareCheckout(context.Background(), NewID()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no result: %v", err)
+	}
+}
+
+func TestComparisonEndsWithItsLimit(t *testing.T) {
+	s, _, _, _, r := submittedTask(t)
+	unlock, err := s.lock(syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err = s.CompareCheckout(ctx, r.ID)
+	unlock()
+	if took := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || took > 10*time.Second {
+		t.Errorf("%v after %v", err, took)
+	}
+}
+
+func TestAGitThatHangsIsNotCalledKilled(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, _, err := gitQuery(ctx, bin, "rev-parse", "HEAD"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v", err)
 	}
 }

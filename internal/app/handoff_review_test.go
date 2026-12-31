@@ -39,6 +39,8 @@ func repository(t *testing.T) *office {
 	}
 	o.git("add", ".")
 	o.git("commit", "-qm", "first")
+	o.write("a.go", "1b\n")
+	o.git("commit", "-qam", "second")
 	var err error
 	o.store, err = handoff.Open(o.root, o.dir) // another project than without git
 	check(t, err)
@@ -215,7 +217,7 @@ func TestLongReviewScrollsAndIsNotReadInTheUpdate(t *testing.T) {
 func TestCommitsSince(t *testing.T) {
 	o := repository(t)
 	head := o.git("rev-parse", "HEAD")
-	if got, _, err := commitsSince(context.Background(), o.dir, "", head); err != nil || len(got) != 1 {
+	if got, _, err := commitsSince(context.Background(), o.dir, "", head); err != nil || len(got) != 2 {
 		t.Errorf("without a commit before: %q, %v", got, err)
 	}
 	for _, since := range []string{"--output=x", strings.Repeat("a", 40)} {
@@ -238,7 +240,9 @@ func TestReviewAgreesWithTheApproval(t *testing.T) {
 			[]string{"! 2 files changed since the result and not in a new commit", "! changed since: a.go", `! changed since: new\x1b.go`}},
 		"later commit": {func(o *office) { o.git("commit", "-qam", "as submitted") }, confirm, []string{"! 1 later commit is not in the result", "The files are as submitted"}},
 		"later commit with another content": {func(o *office) { o.write("a.go", "3\n"); o.git("commit", "-qam", "other") }, confirm,
-			[]string{"! changed in a later commit: a.go", "! 1 file changed in a later commit"}},
+			[]string{"! 1 later commit", "! differs on the commit that is checked out now: a.go", "! 1 file differs from the result"}},
+		"reset back": {func(o *office) { o.git("reset", "-q", "--hard", "HEAD~1") }, confirm,
+			[]string{"! The checkout is on another commit than the result", "! differs on the commit that is checked out now: a.go"}},
 		"later commit and uncommitted change": {func(o *office) { o.git("commit", "-qam", "x"); o.write("a.go", "4\n") }, refused, []string{"! changed since: a.go", "! 1 later commit"}},
 		"hidden file": {func(o *office) { o.git("update-index", "--assume-unchanged", "hidden.go"); o.write("hidden.go", "2\n") }, confirm,
 			[]string{"! Files cannot be compared with the result: files that git is told not to look at"}},
@@ -254,7 +258,7 @@ func TestReviewAgreesWithTheApproval(t *testing.T) {
 			check(o.t, err)
 			_, err = o.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false)
 			check(o.t, err)
-		}, refused, []string{"An approval is refused now", "but", "was approved since"}},
+		}, refused, []string{"An approval is refused now", "! A newer version of the design was approved since", "claude-dashboard handoff design diff "}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := repository(t)
@@ -270,16 +274,15 @@ func TestReviewAgreesWithTheApproval(t *testing.T) {
 			text := all(press(m, "d", "w"))
 			contains(t, text, append(c.says, "task revise "+r.ID)...)
 			safe(t, m)
+			if name == "reset back" {
+				lacks(t, text, "later")
+			}
 			if after, err := o.store.State(); err != nil || len(after.Records) != len(before.Records) {
 				t.Errorf("the view wrote something: %v", err)
 			}
 
 			command, head := "", ""
-			lines := strings.Split(text, "\n")
-			for i, line := range lines {
-				if first, more := strings.CutSuffix(strings.TrimSpace(line), "\\"); more {
-					line = first + strings.TrimSpace(lines[i+1])
-				}
+			for _, line := range strings.Split(text, "\n") {
 				if line = strings.TrimSpace(line); strings.HasPrefix(line, "claude-dashboard handoff task approve ") {
 					command = line
 					_, head, _ = strings.Cut(line, " --head ")
@@ -346,4 +349,89 @@ func TestReviewIsComparedAgainOnAKeyOnly(t *testing.T) {
 	if _, again := m.Update(key("r")); again == nil {
 		t.Error("the key works only once")
 	}
+}
+
+// twoResults is a designer with two tasks that both wait for a review.
+func twoResults(t *testing.T) (o *office, links [2]handoff.Link, results [2]handoff.Result) {
+	o = repository(t)
+	designer := o.hire("cd-design", handoff.RoleDesigner)
+	for i := range links {
+		links[i] = o.link(designer, o.hire(fmt.Sprint("cd-impl", i), handoff.RoleImplementer))
+		results[i] = o.result(o.task(links[i], reviewDesign), "done", "None", "- c1: shown\n- c2: shown")
+	}
+	return o, links, results
+}
+
+func TestReviewNeverSwitchesToAnotherTask(t *testing.T) {
+	o, links, results := twoResults(t)
+	m := o.open(120, 40)
+	mine, other := 0, 1
+	if strings.Contains(all(m), results[1].ID) {
+		mine, other = 1, 0
+	}
+	contains(t, all(m), "task approve "+results[mine].ID)
+	m, running := m.Update(key("r"))
+	_, err := o.store.CloseLink(links[mine].ID, testServer, handoff.Party{Role: handoff.RoleUser})
+	check(t, err)
+
+	ended := func(m tea.Model) {
+		t.Helper()
+		contains(t, all(m), "This is no longer up to date", "Result "+results[mine].ID, "The checkout since the result")
+		lacks(t, all(m), "handoff task", results[other].ID)
+	}
+	m, again := m.Update(o.loader.load(context.Background(), o.sessions))
+	if again != nil {
+		t.Error("another result is read")
+	}
+	ended(m)
+	m, _ = m.Update(running())
+	ended(m) // the answer came late
+	m, again = m.Update(key("r"))
+	if again != nil {
+		t.Error("the key reads another result")
+	}
+	ended(m)
+
+	// The detail view does not choose another task either.
+	m = press(m, "esc")
+	contains(t, screen(m), "the chosen task or link is gone", "↑/↓:choose")
+	for _, k := range []string{"v", "a", "w", "p"} {
+		if got := press(m, k).(Model); got.view != ViewDetail || got.viewed != "cd-design" {
+			t.Errorf("%s acts on another task", k)
+		}
+	}
+	contains(t, all(press(m, "j", "w")), "task approve "+results[other].ID)
+}
+
+func TestViewsOfASessionThatEndedShowNoOtherOne(t *testing.T) {
+	o, _, _ := twoResults(t)
+	rest := SessionsMsg{Sessions: o.sessions[1:]}
+
+	m, _ := press(o.model(120, 40), "d").Update(rest)
+	if m.(Model).view != ViewDashboard {
+		t.Errorf("the detail view shows another session:\n%s", screen(m))
+	}
+	contains(t, screen(m), `session "cd-design" has ended`)
+
+	m, _ = o.open(120, 40).Update(rest)
+	m, again := m.Update(key("r")) // before the next look at the log
+	if again != nil {
+		t.Error("the key reads the result of another session")
+	}
+	contains(t, all(m), "This is no longer up to date")
+	lacks(t, all(m), "handoff task")
+	if m = press(m, "esc"); m.(Model).view != ViewDashboard {
+		t.Errorf("the way back leads to another session:\n%s", screen(m))
+	}
+
+	// It is read again when the session is back.
+	m, _ = o.open(120, 40).Update(rest)
+	m, _ = m.Update(key("r"))
+	m, _ = m.Update(SessionsMsg{Sessions: o.sessions})
+	m, back := m.Update(o.loader.load(context.Background(), o.sessions))
+	if back == nil {
+		t.Fatal("not read again")
+	}
+	m, _ = m.Update(back())
+	contains(t, all(m), "handoff task approve")
 }
