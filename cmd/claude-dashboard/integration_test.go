@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,7 +50,14 @@ func fakeAgent() {
 		return
 	}
 	go serveCommands(seatSocket(os.Getenv("TMUX_TMPDIR"), os.Getenv("TMUX_PANE")))
-	time.Sleep(2 * time.Minute) // a limit, in case the cleanup never runs
+	// The cleanup of a test ends the tmux server. When the test process was killed,
+	// there is none: then the agents end by themselves, and the server ends with its
+	// last session. The folders of that run stay, which only a cleanup can remove.
+	// The limit is for a process ID that is in use again.
+	test, _ := strconv.Atoi(os.Getenv("CDT_PID"))
+	for start := time.Now(); time.Since(start) < time.Hour && !errors.Is(syscall.Kill(test, 0), syscall.ESRCH); {
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // requireTool skips a test that needs a missing program, except in CI, where
@@ -161,6 +171,7 @@ func newSandbox(t *testing.T) *sandbox {
 	s.env = []string{
 		"HOME=" + s.home, "TMUX_TMPDIR=" + tmuxDir, "SHELL=/bin/sh", "TERM=xterm",
 		"PATH=" + s.bin + ":" + os.Getenv("PATH"), "CLAUDE_DASHBOARD_NO_SETUP=1",
+		"CDT_PID=" + strconv.Itoa(os.Getpid()),
 	}
 	t.Cleanup(func() {
 		_, _ = s.tmux("kill-server")

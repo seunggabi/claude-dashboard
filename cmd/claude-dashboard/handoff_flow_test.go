@@ -156,7 +156,7 @@ func (f *flow) send() {
 // returns reads what the wait brought.
 func (f *flow) wait(task ...string) func(v any) {
 	f.t.Helper()
-	args := append(append([]string{"--json", "task", "wait"}, task...), "--timeout", "60s")
+	args := append(append([]string{"--json", "task", "wait"}, task...), "--timeout", "5m")
 	done := make(chan reply, 1)
 	go func() { done <- f.implementer.handoff("", args...) }()
 	return func(v any) {
@@ -170,15 +170,19 @@ func (f *flow) wait(task ...string) func(v any) {
 }
 
 // next is step 4 of the designer: wait, look at each record and mark it as read,
-// until one of this kind is there.
-func (f *flow) next(kind string) string {
+// until one of this kind is there, which has to have this text.
+func (f *flow) next(kind, text string) string {
 	f.t.Helper()
 	for {
 		var inbox struct{ Records []struct{ ID, Kind string } }
-		f.do(f.designer, &inbox, "", "inbox", "wait", "--timeout", "60s")
+		f.do(f.designer, &inbox, "", "inbox", "wait", "--timeout", "5m")
 		for _, r := range inbox.Records {
-			f.do(f.designer, nil, "", "inbox", "show", r.ID)
+			var shown struct{ Record handoff.Record }
+			f.do(f.designer, &shown, "", "inbox", "show", r.ID)
 			if r.Kind == kind {
+				if !strings.Contains(shown.Record.Body, text) {
+					f.t.Errorf("%s has not the text %q: %q", kind, text, shown.Record.Body)
+				}
 				return r.ID
 			}
 			f.do(f.designer, nil, "", "inbox", "ack", r.ID)
@@ -203,7 +207,7 @@ func (f *flow) submit(summary string) string {
 		f.t.Fatalf("the form is different:\n%s", form)
 	}
 	f.do(f.implementer, nil, text, "task", "submit", f.task)
-	id := f.next(handoff.KindTaskSubmit)
+	id := f.next(handoff.KindTaskSubmit, summary)
 	var open struct{ Reviews []struct{ Result string } }
 	f.do(f.designer, &open, "", "task", "reviews")
 	if len(open.Reviews) != 1 || open.Reviews[0].Result != id {
@@ -213,7 +217,11 @@ func (f *flow) submit(summary string) string {
 }
 
 type shown struct {
-	Task     struct{ State handoff.TaskState }
+	Task struct {
+		State     handoff.TaskState
+		Questions []handoff.Question
+		Progress  []handoff.Progress
+	}
 	Version  handoff.DesignVersion
 	Results  []handoff.Result
 	Requests []handoff.ChangeRequest `json:"change_requests"`
@@ -279,8 +287,8 @@ func TestFlowFromDesignToApproval(t *testing.T) {
 	f.do(f.designer, nil, "", "task", "approve", result)
 	waiting(nil)
 	end := f.finish(result)
-	if got := kinds(end.Events); !slices.Equal(got, []string{"task", "accept", "submit", "approve"}) || len(end.Results) != 1 {
-		t.Errorf("got %q, %d results", got, len(end.Results))
+	if got := kinds(end.Events); !slices.Equal(got, []string{"task", "accept", "submit", "approve"}) || len(end.Results) != 1 || end.Results[0].Summary != "Prints hello." {
+		t.Errorf("got %q, %+v", got, end.Results)
 	}
 }
 
@@ -292,7 +300,7 @@ func TestFlowWithAQuestionAndRework(t *testing.T) {
 	f.send()
 	f.do(f.implementer, nil, "hello or Hello?", "task", "ask", f.task)
 	waiting := f.wait(f.task)
-	question := f.next(handoff.KindTaskQuestion)
+	question := f.next(handoff.KindTaskQuestion, "hello or Hello?")
 	f.do(f.designer, nil, "hello", "task", "answer", question)
 	f.do(f.designer, nil, "", "inbox", "ack", question)
 	var answered struct{ Replies []handoff.Reply }
@@ -305,10 +313,11 @@ func TestFlowWithAQuestionAndRework(t *testing.T) {
 	f.git(f.impl, "commit", "-q", "-a", "-m", "greeting")
 	first := f.submit("Prints hello.")
 	waiting = f.wait(f.task)
-	f.do(f.designer, nil, "- `main.go`: say what main does\n", "task", "revise", first)
+	const rework = "- `main.go`: say what main does\n"
+	f.do(f.designer, nil, rework, "task", "revise", first)
 	var sentBack struct{ Replies []handoff.Reply }
 	waiting(&sentBack)
-	if len(sentBack.Replies) != 1 || sentBack.Replies[0].ReplyTo != first {
+	if len(sentBack.Replies) != 1 || sentBack.Replies[0].ReplyTo != first || sentBack.Replies[0].Text != rework {
 		t.Errorf("got %+v", sentBack)
 	}
 
@@ -331,6 +340,20 @@ func TestFlowWithAQuestionAndRework(t *testing.T) {
 	}
 	if len(end.Results) != 2 || end.Results[0].ID != first || end.Results[1].ID != second || len(end.Requests) != 1 || end.Requests[0].Result != first {
 		t.Fatalf("got %+v, %+v", end.Results, end.Requests)
+	}
+	if r := end.Requests[0]; r.Body != rework || !slices.Equal(r.Files, []handoff.RequestedChange{{Path: "main.go", Reason: "say what main does"}}) {
+		t.Errorf("the change request is %+v", r)
+	}
+	if q := end.Task.Questions; len(q) != 1 || q[0].ID != question || q[0].Text != "hello or Hello?" || q[0].Answer == nil || q[0].Answer.Text != "hello" {
+		t.Errorf("the questions are %+v", q)
+	}
+	if p := end.Task.Progress; len(p) != 1 || p[0].Step != "going on" || p[0].Left != "- the comment" {
+		t.Errorf("the progress is %+v", p)
+	}
+	for i, summary := range []string{"Prints hello.", "Says what main does."} {
+		if r := end.Results[i]; r.Summary != summary || len(r.Evidence) != 1 || r.Evidence[0].Text != "`go run main.go` prints it" {
+			t.Errorf("result %d is %+v", i+1, r)
+		}
 	}
 	for _, r := range end.Results {
 		if r.Version != end.Version.ID || r.Git == nil || r.Git.Commit == f.git(f.work, "rev-parse", "HEAD") {

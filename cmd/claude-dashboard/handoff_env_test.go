@@ -53,7 +53,7 @@ TMUX_TMPDIR=`+q(filepath.Dir(filepath.Dir(s.socket)))+` exec `+q(requireTool(s.t
 		s.t.Fatal(err)
 	}
 	s.env = append(s.env, "PATH="+s.bin, "GIT_CONFIG_NOSYSTEM=1",
-		"CDT_PS="+requireTool(s.t, "ps"), "CDT_TMUX="+requireTool(s.t, "tmux"), "CDT_SOCKET="+s.socket, "CDT_PID="+strconv.Itoa(os.Getpid()))
+		"CDT_PS="+requireTool(s.t, "ps"), "CDT_TMUX="+requireTool(s.t, "tmux"), "CDT_SOCKET="+s.socket)
 }
 
 // fakePS is ps without the processes that neither the test nor its tmux server
@@ -267,18 +267,23 @@ func TestPair(t *testing.T) {
 	}
 }
 
-// The test runs itself in a new process, where it fails with a pair in use.
+// The test runs itself in a new process, where it fails, or is killed, with a pair
+// in use.
 func TestPairLeavesNothingAfterAFailure(t *testing.T) {
 	if os.Getenv("CDT_FAIL") != "" {
 		p := newPair(t)
 		server, _ := p.tmux("display-message", "-p", "#{pid}")
 		fmt.Println("LEFT", filepath.Dir(filepath.Dir(p.socket)), server, p.sessions()["cd-design"], p.sessions()["cd-impl"])
+		if os.Getenv("CDT_FAIL") == "killed" {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
 		t.Fatal("on purpose")
 	}
 	child := func(env ...string) string {
 		t.Helper()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestPairLeavesNothingAfterAFailure$")
-		cmd.Env = append(append(os.Environ(), "CDT_FAIL=1"), env...)
+		cmd.Env = append(os.Environ(), env...)
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			t.Fatalf("it did not fail:\n%s", out)
@@ -287,30 +292,36 @@ func TestPairLeavesNothingAfterAFailure(t *testing.T) {
 	}
 
 	requireTool(t, "tmux")
-	out := child()
-	_, left, _ := strings.Cut(out, "LEFT ")
-	left, _, _ = strings.Cut(left, "\n")
-	f := strings.Fields(left)
-	if len(f) != 4 {
-		t.Fatalf("no pair was started:\n%s", out)
-	}
-	if _, err := os.Lstat(f[0]); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("%s is still there: %v", f[0], err)
-	}
-	for _, text := range f[1:] {
-		pid, err := strconv.Atoi(text)
-		if err != nil {
-			t.Fatal(err)
+	for _, how := range []string{"fails", "killed"} {
+		out := child("CDT_FAIL="+how, "TMPDIR="+t.TempDir())
+		_, left, _ := strings.Cut(out, "LEFT ")
+		left, _, _ = strings.Cut(left, "\n")
+		f := strings.Fields(left)
+		if len(f) != 4 {
+			t.Fatalf("%s: no pair was started:\n%s", how, out)
 		}
-		for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Errorf("process %d still runs", pid)
-				break
+		for _, text := range f[1:] {
+			pid, err := strconv.Atoi(text)
+			if err != nil {
+				t.Fatal(err)
 			}
+			for deadline := time.Now().Add(20 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Errorf("%s: process %d still runs", how, pid)
+					break
+				}
+			}
+		}
+		if how == "killed" { // nothing could remove its folder in /tmp
+			if err := os.RemoveAll(f[0]); err != nil {
+				t.Error(err)
+			}
+		} else if _, err := os.Lstat(f[0]); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", f[0], err)
 		}
 	}
 
-	if out := child("CI=1", "PATH="+t.TempDir()); !strings.Contains(out, "tmux is required in CI") {
+	if out := child("CDT_FAIL=fails", "CI=1", "PATH="+t.TempDir()); !strings.Contains(out, "tmux is required in CI") {
 		t.Errorf("without tmux in CI:\n%s", out)
 	}
 }
