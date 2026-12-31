@@ -92,8 +92,13 @@ func (o *office) look(m tea.Model) tea.Model {
 func press(m tea.Model, keys ...string) tea.Model {
 	for _, k := range keys {
 		msg := key(k)
-		if k == "esc" {
+		switch k {
+		case "esc":
 			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "home":
+			msg = tea.KeyMsg{Type: tea.KeyHome}
+		case "end":
+			msg = tea.KeyMsg{Type: tea.KeyEnd}
 		}
 		var cmd tea.Cmd
 		m, cmd = m.Update(msg)

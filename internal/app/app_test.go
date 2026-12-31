@@ -331,21 +331,35 @@ func TestPlanSession_unknownAgentStopsOnlyWhenItMatters(t *testing.T) {
 	}
 }
 
-// Keys that Bubble Tea reads at once, as after a stall. Only moves are taken out of
-// them, and nothing out of pasted text.
+// Keys that Bubble Tea reads at once, as after a stall, count one after the other. The
+// answer to a question never comes with the key that asks, and pasted text is no key.
 func TestKeysReadTogether(t *testing.T) {
 	const quit = "\x03"
 	for _, tt := range []struct {
 		input  string
 		cursor int
+		view   View
+		kill   string // the session that the question is about
+		filter string
+		name   string // in the form
 	}{
-		{"jjj", 3},
-		{"jjjkk", 1},
-		{"\x1b[200~jjj\x1b[201~", 0},
-		{"jjK", 0},
-		{"Ky", 0},
-		{"jjjn", 0},
-		{"/jjj", 0},
+		{input: "jjj", cursor: 3},
+		{input: "jjjkk", cursor: 1},
+		{input: "jjd", cursor: 2, view: ViewDetail},
+		{input: "jj?q", cursor: 2},
+		{input: "jj?jq", cursor: 2}, // this j scrolls the help
+		{input: "jjK", cursor: 2, kill: "cd-c"},
+		{input: "Ky", kill: "cd-a"},
+		{input: "KY", kill: "cd-a"},
+		{input: "jdKyy", cursor: 1, view: ViewDetail, kill: "cd-b"},
+		{input: "Knjy", kill: "cd-a"},
+		{input: "j/cd-Ky", filter: "cd-Ky"},
+		{input: "jnjKy", cursor: 1, view: ViewCreate, name: "jKy"},
+		{input: "\x1b[200~jjj\x1b[201~"},
+		{input: "\x1b[200~jjd\x1b[201~"},
+		{input: "\x1b[200~K\x1b[201~"},
+		{input: "\x1b[200~Ky\x1b[201~"},
+		{input: "K\x1b[200~y\x1b[201~", kill: "cd-a"},
 	} {
 		start := Model{sessions: managed("cd-a", "cd-b", "cd-c", "cd-d", "cd-e"), cfg: config.DefaultConfig(), filterText: newFilterInput(),
 			width: 80, height: 24, stopRefresh: func() {}} // no query for the sessions
@@ -353,8 +367,15 @@ func TestKeysReadTogether(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m := result.(Model); m.cursor != tt.cursor || m.killTargets != nil || m.view != ViewDashboard || m.filtering {
-			t.Errorf("%q: cursor %d, want %d; to kill %v, view %v, filter %v", tt.input, m.cursor, tt.cursor, m.killTargets, m.view, m.filtering)
+		m, kill, name := result.(Model), "", ""
+		if len(m.killTargets) > 0 {
+			kill = m.killTargets[0].Name
+		}
+		if m.view == ViewCreate {
+			name = m.createForm.NameInput.Value()
+		}
+		if m.cursor != tt.cursor || m.view != tt.view || kill != tt.kill || m.filterQuery != tt.filter || m.filtering != (tt.filter != "") || name != tt.name {
+			t.Errorf("%q: cursor %d, view %v, to kill %q, filter %q, name %q; want %+v", tt.input, m.cursor, m.view, kill, m.filterQuery, name, tt)
 		}
 	}
 	// In a text field they are text.
