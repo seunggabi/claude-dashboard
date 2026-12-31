@@ -78,7 +78,7 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 		return code
 	}
 
-	in := invocation{ctx: ctx, args: cmdArgs, stdin: stdin}
+	in := invocation{ctx: rememberCaller(ctx), args: cmdArgs, stdin: stdin}
 	var res result
 	var err error
 	if !cmd.withoutEnable {

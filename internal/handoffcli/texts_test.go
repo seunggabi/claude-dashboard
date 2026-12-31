@@ -3,6 +3,7 @@ package handoffcli
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -180,4 +181,41 @@ func TestStatusAfterARestart(t *testing.T) {
 	if got := must[statusReply](t, "link", "status").Links[0]; got.State != handoff.LinkSuspended {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// A refused command asks tmux only once which session it is in.
+func TestRefusalLooksUpTheSessionOnce(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(designText)
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "log")
+	shadow(t, "tmux", `echo "$*" >>'`+log+`'; exec '`+real+`' "$@"`)
+	once := func(exit int, text string, args ...string) {
+		t.Helper()
+		s.as("impl", func() {
+			if err := os.WriteFile(log, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			refuse(t, exit, text, args...)
+			data, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(data), "#{pane_id}|#{session_id}"); n != 1 {
+				t.Errorf("%v: %d lookups:\n%s", args, n, data)
+			}
+		})
+	}
+	once(4, "only its designer", "task", "cancel", task)
+	once(5, "", "task", "interrupt", handoff.NewID())
+	s.tmux("set-option", "-u", "-t", "=impl:", "@cd_instance")
+	once(4, "@cd_instance", "task", "interrupt", task)
+	once(5, "@cd_instance", "task", "interrupt", handoff.NewID())
 }

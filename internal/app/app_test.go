@@ -331,6 +331,22 @@ func TestPlanSession_unknownAgentStopsOnlyWhenItMatters(t *testing.T) {
 	}
 }
 
+// A terminal without bracketed paste sends pasted text as letters that come together,
+// one message for each word. Taken apart, these would end a session, quit and open the
+// form.
+func TestWordsAreNoKeys(t *testing.T) {
+	for _, text := range []string{"OK y ", "query", "npm", "jjd"} {
+		var m tea.Model = Model{sessions: managed("cd-a", "cd-b", "cd-c"), cfg: config.DefaultConfig(), filterText: newFilterInput(), width: 80, height: 24}
+		before := m.View()
+		for _, word := range strings.Fields(text) {
+			var cmd tea.Cmd
+			if m, cmd = m.Update(key(word)); cmd != nil || m.View() != before {
+				t.Errorf("%q: %q does something:\n%s", text, word, m.View())
+			}
+		}
+	}
+}
+
 // Keys that Bubble Tea reads at once, as after a stall. Only moves are taken out of
 // them, and nothing out of pasted text.
 func TestKeysReadTogether(t *testing.T) {

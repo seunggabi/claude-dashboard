@@ -275,3 +275,38 @@ func submittedTaskIsAssigned(t *testing.T, how string) {
 		t.Errorf("got %+v", task())
 	}
 }
+
+// The results that wait for a review go to the new designer with the task.
+func TestNewDesignerTakesOverTheReviews(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(checkedDesign)
+	r := s.submitted(task)
+	s.session("next", "codex", repo)
+	second := must[linkReply](t, "link", "create", "next", "impl").Link
+	reviews := func(session, designer string) {
+		t.Helper()
+		s.as(session, func() {
+			got := must[reviewsReply](t, "task", "reviews").Reviews
+			if designer == "" {
+				if len(got) != 0 {
+					t.Errorf("%q still has %+v", session, got)
+				}
+			} else if len(got) != 1 || got[0].ID != task || got[0].Result != r.ID || got[0].Designer.Name != designer {
+				t.Errorf("%q has %+v, want %s from %s", session, got, r.ID, designer)
+			}
+		})
+	}
+	reviews("design", "design")
+	reviews("next", "")
+	must[recoverReply](t, "task", "assign", task, "designer", second.ID)
+	reviews("design", "")
+	reviews("next", "next")
+	reviews("", "next")
+	s.as("design", func() { refuse(t, 4, "", "task", "approve", r.ID) })
+	s.as("next", func() { must[acceptReply](t, "task", "approve", r.ID) })
+	reviews("next", "")
+}

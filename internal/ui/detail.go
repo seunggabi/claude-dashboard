@@ -27,8 +27,33 @@ func detailRows(s *session.Session) []detailRow {
 	}
 }
 
-// RenderDetail renders the session detail view.
-func RenderDetail(s *session.Session, width int) string {
+// DetailFields is the number of fields that a session has in the detail view.
+const DetailFields = 12
+
+// VisibleFields is how many of them fit on a screen with height lines for the view of
+// a session with this many tasks and links, 0 for one that is not linked.
+func VisibleFields(items, height int) int {
+	if items == 0 {
+		const around = 6 // title, two empty lines, two rules, keys
+		return min(DetailFields, max(1, height-around))
+	}
+	room := detailRoom(height)
+	return min(DetailFields, room-visibleItems(items, room))
+}
+
+// detailHint is the line with the keys. It names the ones that scroll when not all
+// fields are on the screen.
+func detailHint(visible int) string {
+	hint := "  Press 'l' for logs, 'K' to kill, 'esc' to go back"
+	if visible < DetailFields {
+		hint += ", PgUp/PgDn for more"
+	}
+	return hint
+}
+
+// RenderDetail renders the session detail view in height lines, with the fields from
+// first on.
+func RenderDetail(s *session.Session, width, height, first int) string {
 	if s == nil {
 		return styles.Error.Render("  No session selected")
 	}
@@ -41,7 +66,8 @@ func RenderDetail(s *session.Session, width int) string {
 	b.WriteString(strings.Repeat("─", width))
 	b.WriteString("\n\n")
 
-	for _, row := range detailRows(s) {
+	visible := VisibleFields(0, height)
+	for _, row := range detailRows(s)[first : first+visible] {
 		label := styles.DetailLabel.Render(row.label + ":")
 		value := styles.DetailValue.Render(row.value)
 		b.WriteString(fmt.Sprintf("  %s %s\n", label, value))
@@ -50,7 +76,7 @@ func RenderDetail(s *session.Session, width int) string {
 	b.WriteString("\n")
 	b.WriteString(strings.Repeat("─", width))
 	b.WriteString("\n")
-	b.WriteString(styles.Help.Render("  Press 'l' for logs, 'K' to kill, 'esc' to go back"))
+	b.WriteString(styles.Help.Render(detailHint(visible)))
 	b.WriteString("\n")
 
 	return b.String()

@@ -100,7 +100,7 @@ func lostID(st *handoff.State, caller session.Caller) error {
 // explainLostID adds to an error that the session lost its instance ID, which is most
 // likely the reason. A failure to find that out changes nothing.
 func explainLostID(in invocation, refused *Error) error {
-	caller, err := currentCaller(in.ctx)
+	caller, err := knownCaller(in.ctx)
 	if err != nil || caller.External || caller.Instance != "" {
 		return refused
 	}
@@ -135,12 +135,37 @@ func claimedActor(ctx context.Context) (actor, error) {
 	return actor{user: true}, nil
 }
 
+// callerLookup is what currentCaller found, for explainLostID.
+type callerLookup struct {
+	done   bool
+	caller session.Caller
+	err    error
+}
+
+type callerKey struct{}
+
+// rememberCaller returns a context in which currentCaller keeps what it finds.
+func rememberCaller(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callerKey{}, &callerLookup{})
+}
+
 func currentCaller(ctx context.Context) (session.Caller, error) {
 	caller, err := session.CurrentCaller(ctx)
 	if errors.Is(err, tmux.ErrNoPane) {
-		return caller, NotFound("%v", err)
+		err = NotFound("%v", err)
+	}
+	if found, ok := ctx.Value(callerKey{}).(*callerLookup); ok {
+		*found = callerLookup{true, caller, err}
 	}
 	return caller, err
+}
+
+// knownCaller is currentCaller without a second look at tmux.
+func knownCaller(ctx context.Context) (session.Caller, error) {
+	if found, ok := ctx.Value(callerKey{}).(*callerLookup); ok && found.done {
+		return found.caller, found.err
+	}
+	return currentCaller(ctx)
 }
 
 func userOnly(what string) error {

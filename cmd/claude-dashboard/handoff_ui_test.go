@@ -37,6 +37,8 @@ func (s *sandbox) view(width, height int) *viewer {
 		_ = cmd.Run()
 		_ = os.Remove(v.socket)
 	})
+	// Nothing cleans up after a test that was killed. The agents end by themselves.
+	v.do("run-shell", "-b", "-d", "300", "-C", "kill-server")
 	return v
 }
 
@@ -51,17 +53,23 @@ func (v *viewer) do(args ...string) string {
 	return string(out)
 }
 
-// signal sends a signal to the dashboard, if it runs.
-func (v *viewer) signal(sig syscall.Signal) bool {
+// pid is the process ID of the dashboard, or 0 when it does not run.
+func (v *viewer) pid() int {
 	cmd := exec.Command("tmux", "-f", "/dev/null", "-S", v.socket, "display-message", "-p", "-t", "view", "#{pane_pid}")
 	cmd.Env = v.env
 	shell, err := cmd.Output()
 	if err != nil {
-		return false
+		return 0
 	}
 	out, _ := exec.Command("pgrep", "-P", strings.TrimSpace(string(shell))).Output()
-	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	return err == nil && syscall.Kill(pid, sig) == nil
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return pid
+}
+
+// signal sends a signal to the dashboard, if it runs.
+func (v *viewer) signal(sig syscall.Signal) bool {
+	pid := v.pid()
+	return pid > 0 && syscall.Kill(pid, sig) == nil
 }
 
 // busy does something while the dashboard does not answer, as on a slow computer. It
@@ -69,6 +77,9 @@ func (v *viewer) signal(sig syscall.Signal) bool {
 // the old one each time, and not once in a hundred runs.
 func (v *viewer) busy(do func()) {
 	v.t.Helper()
+	// The terminal wakes it up when the test is killed meanwhile: stopped, it would
+	// outlive the terminal.
+	v.do("run-shell", "-b", "-d", "10", fmt.Sprintf("kill -CONT %d", v.pid()))
 	if !v.signal(syscall.SIGSTOP) {
 		v.t.Fatal("the dashboard could not be stopped")
 	}
