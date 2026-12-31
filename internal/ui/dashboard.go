@@ -100,8 +100,8 @@ func RenderDashboard(sessions []session.Session, cursor int, width int, scrollOf
 			truncate(s.Branch, DashboardColumns[4].Width-2),
 			s.StatusString(),
 			s.Uptime(),
-			fmt.Sprintf("%.1f%%", s.CPU),
-			fmt.Sprintf("%.1f%%", s.Memory),
+			percent(s, s.CPU),
+			percent(s, s.Memory),
 			truncatePath(s.Path, pathWidth),
 			nameWidth, cliWidth, pathWidth,
 		)
@@ -174,4 +174,12 @@ func truncatePath(s string, maxLen int) string {
 		return "..." + s[len(s)-(maxLen-3):]
 	}
 	return s
+}
+
+// percent shows a value from ps, if there is one.
+func percent(s session.Session, value float64) string {
+	if s.NoProcess {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%%", value)
 }

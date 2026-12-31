@@ -38,8 +38,8 @@ func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter, wi
 		{"TASK", 12, 0, func(_ session.Session, r HandoffRow) string { return r.task(filter) }},
 		{"NEW", 5, 0, func(_ session.Session, r HandoffRow) string { return r.unread() }},
 		{"UPTIME", 10, 4, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
-		{"CPU", 8, 5, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.CPU) }},
-		{"MEM", 8, 6, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.Memory) }},
+		{"CPU", 8, 5, func(s session.Session, _ HandoffRow) string { return percent(s, s.CPU) }},
+		{"MEM", 8, 6, func(s session.Session, _ HandoffRow) string { return percent(s, s.Memory) }},
 		{"PATH", 12, 7, func(s session.Session, _ HandoffRow) string { return s.Path }},
 	}
 	// The marker and the number take 6, and the last column needs no gap.
