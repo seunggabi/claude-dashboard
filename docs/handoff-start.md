@@ -15,9 +15,9 @@ all this are in [the design notes](handoff.md).
   `claude`, not with the real ones; those may ask you to allow access to tmux or to
   `~/.claude-dashboard`.
 
-Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you alone: run them in a
-**normal terminal outside tmux**. In a session, turning handoff on and linking are refused. The IDs are examples; use those that your
-commands print.
+Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you: run them in a
+**normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
+session. The IDs are examples; use those that your commands print.
 
 ## 1. Start both sessions
 
