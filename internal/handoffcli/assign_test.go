@@ -1,0 +1,166 @@
+package handoffcli
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+func TestReassignRefusesTheOldImplementer(t *testing.T) {
+	s, repo := newProject(t)
+	first := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.session("next", "claude", repo)
+	second := must[linkReply](t, "link", "create", "design", "next").Link
+	task := s.started(designText)
+	question := s.ask(task, "Which port?")
+	assign := []string{"task", "assign", task, "implementer", second.ID}
+
+	for _, session := range []string{"design", "impl", "next"} {
+		s.as(session, func() { refuse(t, 4, "only the user", assign...) })
+	}
+	for _, args := range [][]string{{}, {task}, {task, "implementer"}, {task, "user", second.ID}, {task, "implementer", ""}, {task, "implementer", "x"}, {"", "implementer", second.ID}} {
+		refuse(t, 2, "", append([]string{"task", "assign"}, args...)...)
+	}
+	refuse(t, 5, "", "task", "assign", handoff.NewID(), "implementer", second.ID)
+	refuse(t, 5, "", "task", "assign", task, "implementer", handoff.NewID())
+	refuse(t, 6, "only an interrupted task", assign...)
+	must[recoverReply](t, "task", "interrupt", task)
+	if got := must[recoverReply](t, assign...); !got.Assigned || got.Task.State != handoff.StateInterrupted || got.Task.Assignee.ID != second.Implementer.Instance ||
+		got.Task.Link != second.ID || !slices.Equal(got.Open, []string{question}) || got.Unassigned != "" {
+		t.Errorf("got %+v", got)
+	}
+	size := logSize(t)
+	if got := must[recoverReply](t, assign...); got.Assigned || logSize(t) != size {
+		t.Errorf("assigned twice: %+v", got)
+	}
+
+	s.as("impl", func() {
+		for _, verb := range []string{"progress", "ask", "block", "stop", "reject"} {
+			refuseText(t, 4, "", "task", verb, task)
+		}
+		refuse(t, 4, "", "task", "accept", task)
+		refuse(t, 4, "not part of", "task", "interrupt", task)
+	})
+	if n := logSize(t); n != size {
+		t.Errorf("%d late records were stored", n-size)
+	}
+	s.as("next", func() {
+		if got := must[inboxReply](t, "inbox", "list").Records; len(got) != 1 || got[0].Kind != handoff.KindAssign {
+			t.Errorf("got %+v", got)
+		}
+		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || got[0].ID != task {
+			t.Errorf("got %+v", got)
+		}
+		must[acceptReply](t, "task", "accept", task)
+		mustSay(t, "server\ntests", "task", "progress", task)
+	})
+	s.as("design", func() { mustSay(t, "8080", "task", "answer", question) })
+	if text := plain(t, "task", "history", task); !strings.Contains(text, "assign to implementer next") {
+		t.Errorf("got %s", text)
+	}
+
+	// A link whose designer is another live session does not fit.
+	s.session("design2", "codex", repo)
+	third := must[linkReply](t, "link", "create", "design2", "impl").Link
+	must[recoverReply](t, "task", "interrupt", task)
+	refuse(t, 4, "does not join the designer", "task", "assign", task, "implementer", third.ID)
+	must[linkReply](t, "link", "close", first.ID)
+	refuse(t, 4, "is closed", "task", "assign", task, "implementer", first.ID)
+	s.tmux("kill-session", "-t", "=impl")
+	refuse(t, 4, "has ended", "task", "assign", task, "implementer", third.ID)
+}
+
+// The old implementer reports while the user takes the task away: what comes after
+// the assignment is not stored.
+func TestReassignWhileTheOldImplementerWrites(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	s.session("next", "claude", repo)
+	second := must[linkReply](t, "link", "create", "design", "next").Link
+	task := s.started(designText)
+	var late []*background
+	for range 4 {
+		b := s.prepare("task", "progress", task, "--json")
+		b.cmd.Stdin = strings.NewReader("a\nb")
+		s.launch("impl", b)
+		late = append(late, b)
+	}
+	must[recoverReply](t, "task", "interrupt", task)
+	must[recoverReply](t, "task", "assign", task, "implementer", second.ID)
+	for _, b := range late {
+		if code, r := b.end(); code != 0 && code != 4 && code != 6 {
+			t.Errorf("exit %d, %+v", code, r.Error)
+		}
+	}
+	assigned := false
+	for _, e := range must[historyReply](t, "task", "history", task).Events {
+		if assigned {
+			t.Errorf("stored after the assignment: %+v", e)
+		}
+		assigned = assigned || e.Kind == handoff.KindAssign
+	}
+	if !assigned {
+		t.Error("it was not assigned")
+	}
+}
+
+func TestDesignerReconnects(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	waiting, blocked := s.started(designText), s.started(other("C"))
+	question := s.ask(waiting, "Which port?")
+	s.as("impl", func() { mustSay(t, "npm\nproxy", "task", "block", blocked) })
+	s.tmux("kill-server")
+	s.session("design", "codex", repo)
+	s.session("impl", "claude", repo)
+	s.as("design", func() {
+		refuse(t, 4, "only the user", "task", "assign", waiting, "designer", l.ID)
+		refuseText(t, 4, "only its designer", "task", "answer", question)
+	})
+	refuse(t, 4, "suspended", "task", "assign", waiting, "designer", l.ID)
+	must[linkReply](t, "link", "confirm", l.ID)
+	s.as("design", func() { refuseText(t, 4, "only its designer", "task", "answer", question) })
+
+	for task, state := range map[string]handoff.TaskState{waiting: handoff.StateWaitingAnswer, blocked: handoff.StateBlocked} {
+		if got := must[recoverReply](t, "task", "assign", task, "designer", l.ID); !got.Assigned || got.Task.State != state || got.Unassigned != "implementer" {
+			t.Errorf("got %+v", got)
+		}
+		must[recoverReply](t, "task", "interrupt", task)
+		if got := must[recoverReply](t, "task", "assign", task, "implementer", l.ID); got.Unassigned != "" {
+			t.Errorf("got %+v", got)
+		}
+	}
+	if open := must[statusReply](t, "link", "status").Links[0].OpenTasks; len(open) != 2 || len(open[0].Unassigned)+len(open[1].Unassigned) != 0 {
+		t.Errorf("got %+v", open)
+	}
+	s.as("design", func() {
+		if got := must[showReply](t, "task", "show", waiting).Task; len(got.Questions) != 1 || got.Questions[0].Answer != nil {
+			t.Errorf("got %+v", got)
+		}
+		mustSay(t, "8080", "task", "answer", question)
+	})
+	s.as("impl", func() { must[acceptReply](t, "task", "accept", waiting) })
+}
+
+// An accepted task on a closed link goes on over a new one.
+func TestTaskOfAClosedLinkGoesOn(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	going, cancelled := s.started(designText), s.started(other("C"))
+	must[recoverReply](t, "task", "cancel", cancelled)
+	must[linkReply](t, "link", "close", l.ID)
+	next := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.as("impl", func() {
+		refuseText(t, 4, "closed", "task", "progress", going)
+		refuseText(t, 4, "closed", "task", "stop", cancelled)
+	})
+	must[recoverReply](t, "task", "interrupt", going)
+	must[recoverReply](t, "task", "assign", going, "implementer", next.ID)
+	must[recoverReply](t, "task", "assign", cancelled, "designer", next.ID)
+	s.as("impl", func() {
+		must[acceptReply](t, "task", "accept", going)
+		mustSay(t, "None", "task", "stop", cancelled)
+	})
+}
