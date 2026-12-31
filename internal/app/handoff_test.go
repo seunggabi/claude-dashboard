@@ -595,3 +595,65 @@ func TestHostileTextsAreShownNotObeyed(t *testing.T) {
 	contains(t, screen(m), `목표\x1b]52;c;ZXZpbA==\x07\x1b[2J\x0d\u009b31m\u202e\u200b`, "    tab")
 	safe(t, m)
 }
+
+func TestQuestionsWithTheirAnswersOpenOnesFirst(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	l := o.link(d, i)
+	task := o.task(l, designText)
+	m := press(o.model(80, 40), "d")
+	lacks(t, screen(m), "a:questions")
+	if press(m, "a").(Model).view != ViewDetail {
+		t.Error("the questions of a task without any were opened")
+	}
+
+	first, second := o.ask(task, "첫째 질문?"), o.ask(task, "둘째 질문?")
+	third := o.ask(task, "셋째 질문?")
+	o.answer(task, first, "첫째 답")
+	o.answer(task, third, "셋째 답")
+	m = o.look(m)
+	contains(t, screen(m), "a:questions")
+	order := func(m tea.Model, want ...string) {
+		t.Helper()
+		text, at := screen(m), 0
+		for _, w := range want {
+			n := strings.Index(text[at:], w)
+			if n < 0 {
+				t.Fatalf("no %q at its place in\n%s", w, text)
+			}
+			at += n
+		}
+	}
+	m = press(m, "a")
+	order(m, "Questions: 결제 화면", "1 open, 2 answered", "Open question", "둘째 질문?", "Answered question", "첫째 질문?", "Answer,", "첫째 답", "Answered question", "셋째 질문?", "셋째 답")
+
+	// Answered while the view is open; the other session reads the same.
+	o.answer(task, second, "둘째 답")
+	m = o.look(m)
+	order(m, "0 open, 3 answered", "첫째 질문?", "첫째 답", "둘째 질문?", "둘째 답", "셋째 질문?", "셋째 답")
+	order(press(m, "esc", "p", "a"), "0 open, 3 answered", "둘째 답")
+
+	// On a low screen the text that is read stays, wherever its question moves.
+	fourth := o.ask(task, strings.Repeat("넷째 질문의 긴 설명\n", 30))
+	m = resize(o.look(m), 80, 16)
+	for range 12 {
+		m = press(m, "j")
+	}
+	before := body(m)[0]
+	contains(t, before, "넷째")
+	o.answer(task, fourth, "넷째 답")
+	m = o.look(m)
+	if body(m)[0] != before || m.(Model).doc.Doc.Name != "questions" {
+		t.Errorf("the top was %q and is %q", before, body(m)[0])
+	}
+	order(press(m, "end"), "넷째 답")
+
+	// Reading wrote nothing.
+	st, err := o.store.State()
+	check(t, err)
+	for _, r := range st.Records {
+		if r.Kind == handoff.KindRead {
+			t.Error("the dashboard marked a message as read")
+		}
+	}
+}

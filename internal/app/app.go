@@ -202,6 +202,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingHandoff = false
 		if msg.Err == nil {
 			m.keepSelection(func() { m.handoff = msg.Handoff })
+			m.refreshDoc()
 		}
 		m.clampCursor()
 		return m, nil
@@ -449,6 +450,11 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "v":
 		if item, ok := m.currentItem(); ok && item.HasDesign() {
 			m.openDoc(item.DesignDoc())
+		}
+	case "a":
+		if item, ok := m.currentItem(); ok && item.HasQuestions() {
+			m.item = item.Key() // another task may become the first one
+			m.openDoc(item.QuestionsDoc())
 		}
 	}
 	return m, nil

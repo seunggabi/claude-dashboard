@@ -55,3 +55,37 @@ func who(p handoff.Party) string {
 	}
 	return oneLine(p.Name)
 }
+
+// HasQuestions reports whether anything was asked about the task.
+func (i HandoffItem) HasQuestions() bool { return len(i.questions) > 0 }
+
+// QuestionsDoc is every question about the task with its answer, the open ones
+// first and otherwise in the order they were asked.
+func (i HandoffItem) QuestionsDoc() Doc {
+	d := Doc{Name: "questions", Title: "Questions: " + i.Title}
+	var open, answered []handoff.Question
+	for _, q := range i.questions {
+		if q.Answer == nil {
+			open = append(open, q)
+		} else {
+			answered = append(answered, q)
+		}
+	}
+	plain := lipgloss.NewStyle()
+	d.add("", fmt.Sprintf("%d open, %d answered", len(open), len(answered)), styles.Muted, false)
+	for _, q := range append(open, answered...) {
+		state, style := "Open question", styles.Waiting.Bold(true)
+		if q.Answer != nil {
+			state, style = "Answered question", styles.Header.Underline(false)
+		}
+		d.add(q.ID, "", plain, false)
+		d.add(q.ID, state+", "+q.Time.Local().Format(timeFormat), style, false)
+		d.addMarkdown(q.ID, q.Text)
+		if a := q.Answer; a != nil {
+			d.add(q.ID, "", plain, false)
+			d.add(q.ID, "Answer, "+a.Time.Local().Format(timeFormat), style, false)
+			d.addMarkdown(q.ID, a.Text)
+		}
+	}
+	return d
+}

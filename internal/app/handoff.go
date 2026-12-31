@@ -263,6 +263,14 @@ func (m *Model) openDoc(doc ui.Doc) {
 	m.doc = ui.NewDocView(doc, m.width, m.height)
 }
 
+// refreshDoc brings the questions on the screen up to date. A design never changes.
+func (m *Model) refreshDoc() {
+	item, ok := m.currentItem()
+	if m.view == ViewDoc && m.doc.Doc.Name == "questions" && ok && item.Key() == m.item && item.HasQuestions() {
+		m.doc.SetDoc(item.QuestionsDoc())
+	}
+}
+
 func (m Model) listed(name string) bool {
 	return name != "" && slices.ContainsFunc(m.sessions, func(s session.Session) bool { return s.Name == name })
 }
@@ -354,6 +362,9 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		}
 		if item.HasDesign() && view == ViewDetail {
 			keys = append(keys, ui.Key{Name: "v", Short: "design", Desc: "Read the design of the task"})
+		}
+		if item.HasQuestions() && view == ViewDetail {
+			keys = append(keys, ui.Key{Name: "a", Short: "questions", Desc: "Read the questions and answers of the task"})
 		}
 	}
 	if m.canJumpBack() {

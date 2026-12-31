@@ -42,6 +42,8 @@ type HandoffItem struct {
 
 	design *handoff.DesignVersion // what it was sent with, nil if that cannot be read
 	newer  bool                   // the design has a newer version
+
+	questions []handoff.Question
 }
 
 // TaskFilter selects sessions by the state of their tasks.
@@ -223,6 +225,7 @@ func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]
 			some = true
 			it := item
 			it.Task, it.State, it.Damaged = t.ID, t.State, t.Damaged
+			it.questions = st.Questions(t.ID)
 			if id, err := st.TaskVersion(t.ID); err == nil {
 				if v, ok := versions[id]; ok {
 					it.design, it.newer, it.Title = v.DesignVersion, v.newer, oneLine(v.Title)
