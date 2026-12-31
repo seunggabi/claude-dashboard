@@ -16,6 +16,10 @@ type endInfo struct {
 	Role     handoff.Role `json:"role"`
 	Instance string       `json:"instance"`
 	Gone     bool         `json:"gone"`
+	// Unknown is set when no tmux server answered: it may be there or gone.
+	Unknown bool `json:"unknown"`
+	// LostID says what helps when the session is there without its instance ID.
+	LostID string `json:"lost_id,omitempty"`
 }
 
 // taskInfo is a task of the link that is not over. Unassigned names the roles
@@ -44,9 +48,23 @@ type linkInfo struct {
 // describe shows a link to the session with this instance ID, "" for the user.
 func describe(l handoff.Link, st *handoff.State, now scene, me string) linkInfo {
 	end := func(p handoff.Party) endInfo {
-		return endInfo{Name: now.name(p), Role: p.Role, Instance: p.ID, Gone: now.gone(p)}
+		e := endInfo{Name: now.name(p), Role: p.Role, Instance: p.ID, Gone: now.gone(p), Unknown: now.server == ""}
+		if there, ok := now.lost(p); ok && !l.Closed {
+			e.Name, e.LostID = there.Name, "give it back with: "+restore(there.ID, p.ID)
+			if _, last, _ := linkedAs(st, st.Place(p.ID)); there.instance != "" || last.ID != p.ID {
+				e.LostID = "it was given another one since: close this link"
+			}
+		}
+		return e
 	}
-	info := linkInfo{ID: l.ID, State: l.State(now.server), Reason: l.Reason(now.server), LinkedAt: l.Time,
+	reason := l.Reason(now.server)
+	switch ended := now.endedWith(l); len(ended) {
+	case 1:
+		reason = "session " + ended[0] + " has ended: close it and make a new link"
+	case 2:
+		reason = "sessions " + ended[0] + " and " + ended[1] + " have ended: close it and make a new link"
+	}
+	info := linkInfo{ID: l.ID, State: l.State(now.server), Reason: reason, LinkedAt: l.Time,
 		Designer: end(l.Designer), Implementer: end(l.Implementer), PausedBy: l.PausedBy}
 	if self, peer, ok := l.Sides(me); ok {
 		p := end(peer)
@@ -68,10 +86,32 @@ func describe(l handoff.Link, st *handoff.State, now scene, me string) linkInfo 
 	return info
 }
 
+// endedWith returns the names of the sessions of a suspended link that a confirmation
+// would not find: they ended, and no other session has the name.
+func (s scene) endedWith(l handoff.Link) (ended []string) {
+	if s.server == "" || l.State(s.server) != handoff.LinkSuspended || l.Server != s.server && serverRuns(l.Server, s.server) {
+		return nil
+	}
+	for _, p := range []handoff.Party{l.Designer, l.Implementer} {
+		there := l.Server == s.server && !s.gone(p) ||
+			l.Server != s.server && slices.ContainsFunc(s.sessions, func(k liveSession) bool { return k.Name == p.Name })
+		if !there {
+			ended = append(ended, p.Name)
+		}
+	}
+	return ended
+}
+
 func writeLinks(w io.Writer, links []linkInfo) {
 	name := func(e endInfo) string {
 		if e.Gone {
 			return cell(e.Name) + " (gone)"
+		}
+		if e.Unknown {
+			return cell(e.Name) + " (unknown)"
+		}
+		if e.LostID != "" {
+			return cell(e.Name) + " (no ID)"
 		}
 		return cell(e.Name)
 	}
@@ -88,7 +128,12 @@ func writeLinks(w io.Writer, links []linkInfo) {
 	_ = tw.Flush()
 	for _, l := range links {
 		if l.Reason != "" {
-			fmt.Fprintf(w, "Link %s delivers nothing: %s.\n", l.ID, l.Reason)
+			fmt.Fprintf(w, "Link %s delivers nothing: %s.\n", l.ID, cell(l.Reason))
+		}
+		for _, e := range []endInfo{l.Designer, l.Implementer} {
+			if e.LostID != "" {
+				fmt.Fprintf(w, "Session %s of link %s is there, but does not carry its instance ID, so it cannot act and gets nothing; %s\n", cell(e.Name), l.ID, e.LostID)
+			}
 		}
 		for _, t := range l.OpenTasks {
 			fmt.Fprintf(w, "Task %s of link %s is open (%s)", t.ID, l.ID, t.State)
@@ -253,12 +298,15 @@ func runLinkStatus(in invocation) (result, error) {
 		}
 	}
 	return result{
-		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged},
+		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged, "tmux_answered": now.server != ""},
 		text: func(w io.Writer) {
 			if len(list) > 0 {
 				writeLinks(w, list)
 			} else {
 				fmt.Fprintln(w, "No open links.")
+			}
+			if now.server == "" && len(list) > 0 {
+				fmt.Fprintln(w, "No tmux server answered, so it is not known which sessions are there.")
 			}
 			if closed > 0 {
 				fmt.Fprintf(w, "%d closed not shown: use --all.\n", closed)

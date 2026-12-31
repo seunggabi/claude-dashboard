@@ -97,6 +97,9 @@ func (l Link) Reason(server string) string {
 		if l.Unsure {
 			return "it is suspended until the user confirms it: one of its records is damaged"
 		}
+		if server == "" {
+			return "no tmux server answered, so it is not known whether it can deliver"
+		}
 		return "it is suspended until the user confirms it: it was made on another tmux server"
 	case LinkPaused:
 		by := make([]string, len(l.PausedBy))

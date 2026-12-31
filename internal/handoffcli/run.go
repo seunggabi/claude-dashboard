@@ -87,6 +87,11 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 	if err == nil {
 		res, err = cmd.run(in)
 	}
+	if err != nil && in.store != nil {
+		if e := asError(err); e.Exit == exitRefused || e.Exit == exitNotFound {
+			err = explainLostID(in, e)
+		}
+	}
 	// A command that failed because of Ctrl-C reports the interrupt.
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()

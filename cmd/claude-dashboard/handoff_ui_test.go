@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,8 +28,10 @@ func (s *sandbox) view(width, height int) *viewer {
 	// A new socket each time: a server that is about to end may still hold the old one.
 	v := &viewer{sandbox: s, socket: filepath.Join(filepath.Dir(s.socket), "view-"+handoff.NewID()), width: width}
 	v.do("new-session", "-d", "-x", strconv.Itoa(width), "-y", strconv.Itoa(height), "-s", "view",
-		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "claude-dashboard"))
+		// tmux wakes up a program of its own that is stopped, but not one of a shell.
+		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "claude-dashboard")+"; exit")
 	s.t.Cleanup(func() {
+		v.signal(syscall.SIGCONT)
 		cmd := exec.Command("tmux", "-S", v.socket, "kill-server")
 		cmd.Env = s.env
 		_ = cmd.Run()
@@ -47,18 +51,52 @@ func (v *viewer) do(args ...string) string {
 	return string(out)
 }
 
-// wait returns the screen once it shows every text. With UI_SHOTS set to a
-// directory the screen is also saved there under the name.
+// signal sends a signal to the dashboard, if it runs.
+func (v *viewer) signal(sig syscall.Signal) bool {
+	cmd := exec.Command("tmux", "-f", "/dev/null", "-S", v.socket, "display-message", "-p", "-t", "view", "#{pane_pid}")
+	cmd.Env = v.env
+	shell, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	out, _ := exec.Command("pgrep", "-P", strings.TrimSpace(string(shell))).Output()
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	return err == nil && syscall.Kill(pid, sig) == nil
+}
+
+// busy does something while the dashboard does not answer, as on a slow computer. It
+// answers again a while later. So a test that does not wait for the new screen reads
+// the old one each time, and not once in a hundred runs.
+func (v *viewer) busy(do func()) {
+	v.t.Helper()
+	if !v.signal(syscall.SIGSTOP) {
+		v.t.Fatal("the dashboard could not be stopped")
+	}
+	do()
+	time.AfterFunc(time.Second, func() { v.signal(syscall.SIGCONT) })
+}
+
+// wait returns the screen once it shows every text.
 func (v *viewer) wait(name string, want ...string) string {
+	v.t.Helper()
+	return v.until(name, fmt.Sprintf("%q", want), func(screen string) bool {
+		for _, w := range want {
+			if !strings.Contains(screen, w) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// until returns the screen once it is as wanted. With UI_SHOTS set to a directory the
+// screen is also saved there under the name.
+func (v *viewer) until(name, want string, ok func(screen string) bool) string {
 	v.t.Helper()
 	var got string
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		got = v.do("capture-pane", "-p", "-t", "view")
-		missing := false
-		for _, w := range want {
-			missing = missing || !strings.Contains(got, w)
-		}
-		if missing {
+		if !ok(got) {
 			continue
 		}
 		if dir := os.Getenv("UI_SHOTS"); dir != "" {
@@ -68,16 +106,16 @@ func (v *viewer) wait(name string, want ...string) string {
 		}
 		return got
 	}
-	v.t.Fatalf("%s: want %q, the screen is\n%s", name, want, got)
+	v.t.Fatalf("%s: want %s, the screen is\n%s", name, want, got)
 	return ""
 }
 
-// keys presses keys one after the other. Letters that arrive together count as
-// pasted text.
+// keys presses keys one after the other. Letters that the dashboard reads together
+// count as pasted text, however long the pause between them was. So wait for what a
+// letter does before the next one, or use a key such as Down, which stays a key.
 func (v *viewer) keys(keys ...string) {
 	for _, k := range keys {
 		v.do("send-keys", "-t", "view", k)
-		time.Sleep(100 * time.Millisecond)
 	}
 }
 
@@ -145,18 +183,26 @@ func TestDashboardShowsLinkedSessions(t *testing.T) {
 		v := s.view(width, 24)
 		v.wait("1-list", "ROLE", "TASK", "design", "impl", "question", "f:tasks")
 		// Agents in other terminals of this computer are in the list as well.
-		v.keys("/", "c", "d", "-", "Enter", "f")
+		v.keys("/")
+		v.wait("2-filter", "/ >")
+		v.keys("cd-", "Enter")
+		v.until("2-filter", "the filter cd- in use", func(screen string) bool {
+			return strings.Contains(screen, "cd-alone") && !strings.Contains(screen, "/ >")
+		})
+		v.keys("f")
 		if got := v.wait("2-filter", "waiting for an answer", "cd-설계"); strings.Contains(got, "cd-alone") {
 			t.Errorf("not filtered:\n%s", got)
 		}
-		v.keys("f", "f")
+		v.keys("f")
+		v.until("2-filter", "the next filter", func(screen string) bool { return !strings.Contains(screen, "waiting for an answer") })
+		v.keys("f")
 		v.wait("1-list", "cd-alone")
 		// The order of the list is that of tmux; go to the designer.
-		v.keys("k", "k", "k")
+		v.keys("Up", "Up", "Up")
 		for i, line := range strings.Split(v.wait("1-list", "cd-alone"), "\n")[2:5] {
 			if strings.Contains(line, "design ") {
 				for range i {
-					v.keys("j")
+					v.keys("Down")
 				}
 			}
 		}
@@ -175,18 +221,24 @@ func TestDashboardShowsLinkedSessions(t *testing.T) {
 		v.keys("Escape")
 		v.wait("4-detail", "Session Detail: cd-설계")
 		v.keys("v")
-		v.wait("7-design", "Design: 결제 화면", "긴 한글")
-		v.keys("j", "j", "j", "j", "j", "j", "j", "j")
-		top := func(screen string) string { return strings.TrimSpace(strings.Split(screen, "\n")[3]) }
-		time.Sleep(300 * time.Millisecond)
-		before := top(v.wait("8-design-scrolled", "View: design"))
-		v.do("resize-window", "-t", "view", "-x", strconv.Itoa(200-width), "-y", "30")
-		v.wait("9-design-resized", "View: design")
-		v.do("resize-window", "-t", "view", "-x", strconv.Itoa(width), "-y", "24")
-		time.Sleep(300 * time.Millisecond)
-		if after := top(v.wait("8-design-scrolled", "View: design")); after != before || before == "" {
-			t.Errorf("the top was %q and is %q", before, after)
+		// The rule under the title is as wide as the screen the dashboard has drawn.
+		line := func(screen string, n int) string { return strings.TrimSpace(strings.Split(screen, "\n")[n]) }
+		drawn := func(screen string, width int) bool {
+			return strings.Contains(line(screen, 1), "Design: 결제 화면") && line(screen, 2) == strings.Repeat("─", width) && strings.Contains(screen, "View: design")
 		}
+		start := v.until("7-design", "the design", func(screen string) bool { return drawn(screen, width) && strings.Contains(screen, "긴 한글") })
+		const row = 3 // where the text starts
+		top := line(start, row+8)
+		if top == "" || strings.Count(start, top) != 1 {
+			t.Fatalf("no place to go to: %q in\n%s", top, start)
+		}
+		there := func(screen string) bool { return drawn(screen, width) && line(screen, row) == top }
+		v.busy(func() { v.keys("Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down") })
+		v.until("8-design-scrolled", "at the top "+top, there)
+		v.busy(func() { v.do("resize-window", "-t", "view", "-x", strconv.Itoa(200-width), "-y", "30") })
+		v.until("9-design-resized", "a new width", func(screen string) bool { return drawn(screen, 200-width) })
+		v.busy(func() { v.do("resize-window", "-t", "view", "-x", strconv.Itoa(width), "-y", "24") })
+		v.until("8-design-scrolled", "again at the top "+top, there)
 		v.keys("End")
 		v.wait("10-design-end", "Verification commands", `\x1b]52;c;`)
 		v.do("kill-server")
