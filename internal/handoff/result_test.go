@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // filledForm is the form of a task with a summary.
@@ -163,12 +166,56 @@ func TestResultWithTooManyFiles(t *testing.T) {
 		write(t, "x", in.Dir, "a", fmt.Sprintf("%04d-%s", i, strings.Repeat("n", 100)))
 	}
 	write(t, "x", in.Dir, "z")
-	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID)+strings.Repeat("\n", maxForm/2))
+	text := strings.Replace(filledForm(t, s, task.ID), "Parser", strings.Repeat("x", maxForm/2), 1)
+	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, text)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(r.resultData)
 	if f := r.Files; err != nil || len(data) > MaxData || f.NotListed == 0 || len(f.Changed)+f.NotListed != n+1 || f.Outside != 1 || f.Changed[0].Path != "z" {
 		t.Errorf("%d listed, %d not, %d bytes, first %+v", len(f.Changed), f.NotListed, len(data), f.Changed[0])
+	}
+}
+
+// The task is started again in another checkout while git compares the first one.
+func TestStartedAgainDuringTheSubmission(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	form := filledForm(t, s, task.ID)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, in.Dir, "worktree", "add", "-q", other)
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// The first call waits until the file "go" is there.
+	script := fmt.Sprintf("#!/bin/sh\nif mkdir '%[1]s/first' 2>/dev/null; then while [ ! -e '%[1]s/go' ]; do sleep 0.05; done; fi\nexec '%[2]s' \"$@\"\n", bin, real)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, form)
+		done <- err
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(bin, "first")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("git was not called")
+		}
+	}
+	enter(t, s, l, task.ID, StateInterrupted, l.Implementer, l.Designer)
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, other); err != nil {
+		t.Fatal(err)
+	}
+	write(t, "", bin, "go")
+	if err := <-done; !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "started again") {
+		t.Errorf("got %v", err)
+	}
+	if n := len(mustState(t, s).Results(task.ID)); n != 0 {
+		t.Errorf("%d results", n)
 	}
 }

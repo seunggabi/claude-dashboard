@@ -71,7 +71,7 @@ func sameList(t *testing.T, what string, files []ResultFile, want ...string) {
 
 func TestFilesChangedSinceTheStart(t *testing.T) {
 	dir := repo(t, t.TempDir(), "r")
-	for _, name := range []string{"same", "modified", "committed", "both", "deleted", "removed", "untracked again", "back", "secret.yml",
+	for _, name := range []string{"same", "modified", "committed", "both", "deleted", "removed", "untracked again", "untracked", "back", "secret.yml",
 		"old same", "old more", "old undone", "old deleted", "old committed", "old.key", "old restored"} {
 		write(t, name, dir, name)
 	}
@@ -111,6 +111,8 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 	write(t, "old new ignored\n", dir, ".git", "info", "exclude")
 	remove("deleted", "short lived", "old new gone")
 
+	git(t, dir, "rm", "-q", "--cached", "untracked")
+
 	before := files(t, dir)
 	f := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed")
 	if files(t, dir) != before {
@@ -118,13 +120,13 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 	}
 	sameList(t, "changed", f.Changed,
 		"modified modified u", "modified committed c", "modified both c u", "deleted deleted u", "deleted removed c",
-		"modified untracked again c u OUT", "modified back c u", "deleted short lived c u OUT", "added added c OUT",
+		"modified untracked again c u OUT", "modified untracked u OUT", "modified back c u", "deleted short lived c u OUT", "added added c OUT",
 		"added a dir/한글\n u", "modified secret.yml u OUT",
 		"modified old more u before OUT", "modified old undone before OUT", "added old restored before OUT", "deleted old new gone before OUT")
 	sameList(t, "earlier", f.Earlier,
 		"modified old same u before", "deleted old deleted u before", "modified old committed c before OUT",
 		"modified old.key u before unknown OUT", "untracked old new same u before", "untracked old new ignored before")
-	if f.Base != start.Git.Commit || f.Outside != 10 || f.NotListed != 0 {
+	if f.Base != start.Git.Commit || f.Outside != 11 || f.NotListed != 0 {
 		t.Errorf("got %+v", f)
 	}
 	for i, r := range append(slices.Clone(f.Changed), f.Earlier...) {
@@ -138,7 +140,7 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 
 	// The same work on another branch, and with the commit amended.
 	git(t, dir, "checkout", "-q", "-b", "other")
-	git(t, dir, "commit", "-q", "--amend", "-m", "amended")
+	git(t, dir, "commit", "-q", "--amend", "--only", "-m", "amended")
 	if again := filesSince(t, top, start, "a dir", "back", "same", "modified", "committed", "both", "deleted", "removed"); !reflect.DeepEqual(again, f) {
 		t.Errorf("after the commit was amended: %+v", again)
 	}
@@ -175,7 +177,7 @@ func TestFilesThatCannotBeCompared(t *testing.T) {
 	}{
 		"start outside git": {func(s *Start) { s.Git, s.Changes = nil, nil }, NoFilesOutsideGit},
 		"unknown commit":    {func(s *Start) { s.Git = &GitBase{Commit: strings.Repeat("a", 40)} }, NoFilesNoCommit},
-		"not a commit":      {func(s *Start) { s.Git = &GitBase{Commit: "--all"} }, NoFilesNoCommit},
+		"not a commit ID":   {func(s *Start) { s.Git = &GitBase{Commit: "HEAD"} }, NoFilesNoCommit},
 	} {
 		at := start
 		tc.change(&at)
