@@ -26,13 +26,16 @@ func TestMain(m *testing.M) {
 		main()
 	case "claude", "codex":
 		fakeAgent()
+	case "ps":
+		fakePS()
 	default:
 		os.Exit(m.Run())
 	}
 }
 
-// fakeAgent records its arguments in $HOME and stays alive like an agent. With
-// the argument "exit" it ends at once.
+// fakeAgent records its arguments in $HOME and stays alive like an agent. It runs
+// the commands that a test sends it, see seat. With the argument "exit" it ends
+// at once.
 func fakeAgent() {
 	line := fmt.Sprintf("%s %q\n", filepath.Base(os.Args[0]), os.Args[1:])
 	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "agents.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -43,6 +46,7 @@ func fakeAgent() {
 	if len(os.Args) > 1 && os.Args[1] == "exit" {
 		return
 	}
+	go serveCommands(seatSocket(os.Getenv("TMUX_TMPDIR"), os.Getenv("TMUX_PANE")))
 	time.Sleep(2 * time.Minute) // a limit, in case the cleanup never runs
 }
 
@@ -160,7 +164,8 @@ func newSandbox(t *testing.T) *sandbox {
 	}
 	t.Cleanup(func() {
 		_, _ = s.tmux("kill-server")
-		for _, path := range []string{s.socket, socketDir, tmuxDir} {
+		seats, _ := filepath.Glob(seatSocket(tmuxDir, "*"))
+		for _, path := range append(seats, s.socket, socketDir, tmuxDir) {
 			_ = os.Remove(path)
 		}
 	})

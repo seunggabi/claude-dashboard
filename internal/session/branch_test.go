@@ -140,6 +140,22 @@ func TestGitChanges(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
+
+	// git-lfs sets its driver for every repository of a user. Only a changed file
+	// that uses a driver is worth a note, also one outside the directory.
+	git("config", "filter.lfs.clean", run)
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = GitChanges(sub); err != nil || !strings.Contains(out, "evil") || strings.Contains(out, "lfs") {
+		t.Errorf("want a note about evil and not lfs, got %v\n%s", err, out)
+	}
+	git("checkout", "-q", "--", "b.md", "c.bin")
+	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.zip filter=lfs\n"), 0o644)
+	if out, err = GitChanges(dir); err != nil || !strings.Contains(out, " M a.txt") || strings.Contains(out, "note:") {
+		t.Errorf("want no note, got %v\n%s", err, out)
+	}
 }
 
 func TestGitOutput_stopsAtTheCap(t *testing.T) {
