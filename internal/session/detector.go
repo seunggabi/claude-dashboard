@@ -34,18 +34,25 @@ var (
 type Detector struct {
 	client *tmux.Client
 
-	// What ps told last, for the times when it does not.
+	// What was seen last, for the times when ps or tmux does not answer.
 	mu       sync.Mutex
-	agents   map[string]string // by tmux session, see agentKey
+	last     map[string]seen // by tmux session, see sessionKey
 	terminal []Session
+}
+
+// seen is what was found out about a tmux session.
+type seen struct {
+	panes  []string // PIDs
+	agent  string   // "" when it was not in the list
+	status Status
 }
 
 // ErrNoProcesses comes with a list that was made without ps: a session outside tmux
 // or under a name of its own is only in it if it was in the list before.
 var ErrNoProcesses = errors.New("no process data")
 
-// agentKey tells a session from a later one with the same ID on a new server.
-func agentKey(raw tmux.RawSession) string { return raw.ID + " " + raw.Created.String() }
+// sessionKey tells a session from a later one with the same ID on a new server.
+func sessionKey(raw tmux.RawSession) string { return raw.ID + " " + raw.Created.String() }
 
 // NewDetector creates a new session detector.
 func NewDetector(client *tmux.Client) *Detector {
@@ -67,15 +74,15 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		return nil, err
 	}
 	d.mu.Lock()
-	agents, terminal := d.agents, d.terminal
+	last, terminal := d.last, d.terminal
 	d.mu.Unlock()
-	found := map[string]string{}
+	found := map[string]seen{}
 
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
 	raws, listErr := d.client.RawSessions(ctx)
-	if listErr == nil && len(raws) == 0 && len(agents) > 0 {
+	if listErr == nil && len(raws) == 0 && len(last) > 0 {
 		// A busy tmux says the same as none. Ask again before all sessions are gone.
 		time.Sleep(100 * time.Millisecond)
 		raws, listErr = d.client.RawSessions(ctx)
@@ -84,29 +91,48 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		procChildren := buildProcChildren(procTable)
 
 		for _, raw := range raws {
-			// A session that ended meanwhile has no panes.
-			panePIDs, _ := d.client.PanePIDs(ctx, raw.ID)
+			// A call that fails says nothing about the session: it stays what it
+			// was. If it ended just now, the next list does not have it.
+			key := sessionKey(raw)
+			known := last[key]
+			panePIDs, err := d.client.PanePIDs(ctx, raw.ID)
+			if err != nil {
+				panePIDs = known.panes
+			}
+			now := seen{panes: panePIDs}
+			found[key] = now
 			agent := panesAgent(panePIDs, procTable, procChildren)
-			if psErr != nil {
-				agent = agents[agentKey(raw)]
+			if psErr != nil || err != nil && agent == "" {
+				agent = known.agent
 			}
 			if agent == "" {
 				// No agent executable found: keep the looser match claude has
 				// always had (managed prefix, "claude" in the name or in a command).
 				isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
-				if !isNameMatch && !d.client.HasClaudeProcess(ctx, raw.ID, procChildren) {
-					continue
+				if !isNameMatch {
+					claude, err := d.client.HasClaudeProcess(ctx, raw.ID, procChildren)
+					if err != nil {
+						claude = known.agent != ""
+					}
+					if !claude {
+						continue
+					}
 				}
 				if psErr == nil {
 					agent = tmux.AgentNames[0]
 				}
 			}
-			found[agentKey(raw)] = agent
+			status, err := d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState)
+			if err != nil && known.status != "" {
+				status = known.status // not idle: idle sessions can be killed all at once
+			}
+			now.agent, now.status = agent, status
+			found[key] = now
 
 			s := Session{
 				Name:      raw.Name,
 				Project:   extractProject(raw.Name, raw.Path),
-				Status:    d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState),
+				Status:    status,
 				StartedAt: raw.Created,
 				Activity:  raw.Activity,
 				Attached:  raw.Attached,
@@ -154,7 +180,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		return sessions, fmt.Errorf("%w: %w", ErrNoProcesses, psErr)
 	}
 	d.mu.Lock()
-	d.agents, d.terminal = found, terminal
+	d.last, d.terminal = found, terminal
 	d.mu.Unlock()
 	return sessions, nil
 }
@@ -230,7 +256,8 @@ func hasAncestorIn(pid string, table monitor.ProcessTable, set map[string]bool) 
 // Results are cached with a 10-second TTL to avoid repeated lsof calls.
 func getProcessCWD(ctx context.Context, pid string) string {
 	cwdCacheMu.Lock()
-	if entry, ok := cwdCache[pid]; ok && time.Now().Before(entry.expires) {
+	entry, ok := cwdCache[pid]
+	if ok && time.Now().Before(entry.expires) {
 		cwdCacheMu.Unlock()
 		return entry.path
 	}
@@ -242,8 +269,9 @@ func getProcessCWD(ctx context.Context, pid string) string {
 	if ctx.Err() != nil {
 		return "" // not known, so not cached
 	}
-	result := ""
+	result := entry.path // what lsof said before, if it fails now
 	if err == nil {
+		result = ""
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.HasPrefix(line, "n/") {
 				result = line[1:]
@@ -329,23 +357,23 @@ func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[stri
 // detectStatus determines session status. When Claude Code hooks report a
 // state (see "claude-dashboard hook"), that state wins. Otherwise it guesses
 // from the activity timestamp and pane content: recent output is active, a
-// visible question is waiting, anything else is idle.
-func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string) Status {
+// visible question is waiting, anything else is idle. With an error it is not known.
+func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string) (Status, error) {
 	if s, ok := statusFromHook(hookState, lastActivity); ok {
-		return s
+		return s, nil
 	}
 
 	// If activity is very recent (within 2 seconds), consider it active
 	// This handles cases where output is streaming but prompt is not visible yet
 	idleThreshold := 2 * time.Second
 	if !lastActivity.IsZero() && time.Since(lastActivity) < idleThreshold {
-		return StatusActive
+		return StatusActive, nil
 	}
 
 	// If no recent activity, check pane content to distinguish idle vs waiting
 	content, err := d.client.CaptureTarget(ctx, id, 20)
 	if err != nil {
-		return StatusIdle
+		return StatusIdle, err
 	}
 
 	// Check the last 20 lines for a question or confirmation prompt. The capture
@@ -356,11 +384,11 @@ func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity tim
 		if strings.HasSuffix(line, "?") ||
 			strings.Contains(line, "Y/n") || strings.Contains(line, "y/N") ||
 			strings.Contains(line, "(y/n)") {
-			return StatusWaiting
+			return StatusWaiting, nil
 		}
 	}
 
-	return StatusIdle
+	return StatusIdle, nil
 }
 
 // staleActive is how long a session reported active by hooks may show no
