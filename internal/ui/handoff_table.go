@@ -22,7 +22,7 @@ func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter) []
 	name, partner := len("NAME"), len("PARTNER")
 	for _, s := range sessions {
 		name = max(name, lipgloss.Width(oneLine(s.Name)))
-		partner = max(partner, lipgloss.Width(h.Rows[s.Name].partner()))
+		partner = max(partner, lipgloss.Width(h.Rows[s.Name].partner(filter)))
 	}
 	return []column{
 		{"NAME", min(name, 40) + 2, func(s session.Session, _ HandoffRow) string { return s.Name }},
@@ -31,7 +31,7 @@ func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter) []
 		{"BRANCH", 20, func(s session.Session, _ HandoffRow) string { return s.Branch }},
 		{"STATUS", 12, func(s session.Session, _ HandoffRow) string { return s.StatusString() }},
 		{"ROLE", 8, func(_ session.Session, r HandoffRow) string { return r.Role }},
-		{"PARTNER", min(partner, 40) + 2, func(_ session.Session, r HandoffRow) string { return r.partner() }},
+		{"PARTNER", min(partner, 40) + 2, func(_ session.Session, r HandoffRow) string { return r.partner(filter) }},
 		{"TASK", 12, func(_ session.Session, r HandoffRow) string { return r.task(filter) }},
 		{"NEW", 5, func(_ session.Session, r HandoffRow) string { return r.unread() }},
 		{"UPTIME", 10, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
@@ -42,7 +42,7 @@ func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter) []
 }
 
 // partner is the session that the row names; the detail view lists the others.
-func (r HandoffRow) partner() string {
+func (r HandoffRow) partner(filter TaskFilter) string {
 	others := map[string]bool{}
 	for _, i := range r.Items {
 		others[i.Link] = true
@@ -53,18 +53,16 @@ func (r HandoffRow) partner() string {
 	case 1:
 		return r.Items[0].Partner
 	}
-	return fmt.Sprintf("%s +%d", r.Items[0].Partner, len(others)-1)
+	return fmt.Sprintf("%s +%d", r.First(filter).Partner, len(others)-1)
 }
 
 // task is the state of the most urgent task, or of the one that the list is
 // filtered by. Tasks that are over are only in the detail view.
 func (r HandoffRow) task(filter TaskFilter) string {
-	for _, i := range r.Items {
-		if filter == AllTasks && !i.State.Final() || filter.matches(i) {
-			return i.word()
-		}
+	if len(r.Items) == 0 || r.First(filter).State.Final() {
+		return ""
 	}
-	return ""
+	return r.First(filter).word()
 }
 
 func (r HandoffRow) unread() string {

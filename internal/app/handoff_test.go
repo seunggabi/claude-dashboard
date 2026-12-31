@@ -657,3 +657,72 @@ func TestQuestionsWithTheirAnswersOpenOnesFirst(t *testing.T) {
 		}
 	}
 }
+
+// moved reports whether the screen shows something else, apart from an error that
+// says why a key did nothing.
+func moved(a, b tea.Model) bool {
+	x, y := a.(Model), b.(Model)
+	return x.view != y.view || x.cursor != y.cursor || x.taskFilter != y.taskFilter
+}
+
+// The help and the line of hints name exactly the keys that do something.
+func TestHelpShowsOnlyKeysThatWork(t *testing.T) {
+	o := newOffice(t)
+	o.hire("alone", handoff.RoleImplementer)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	l := o.link(d, i)
+	m := o.model(200, 60)
+
+	verify := func(m tea.Model, want string) {
+		t.Helper()
+		var got []string
+		for _, k := range m.(Model).helpKeys() {
+			got = append(got, k.Name)
+			if k.Name == "↑/↓" {
+				continue
+			}
+			from := m
+			if strings.Contains(k.Desc, "detail view") {
+				from = press(m, "d")
+			}
+			if press(from, k.Name).View() == from.View() {
+				t.Errorf("%q is offered but does nothing", k.Name)
+			}
+			contains(t, screen(press(m, "?")), k.Name+" ", k.Desc)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("keys %q, want %q", got, want)
+		}
+		for _, k := range []string{"f", "p", "b"} {
+			if !strings.Contains(" "+want+" ", " "+k+" ") && moved(m, press(m, k)) {
+				t.Errorf("%q does something but is not offered", k)
+			}
+		}
+		for _, k := range []string{"b", "v", "a"} {
+			detail := press(m, "d")
+			if !strings.Contains(" "+want+" ", " "+k+" ") && moved(detail, press(detail, k)) {
+				t.Errorf("%q does something in the detail view but is not offered", k)
+			}
+		}
+	}
+	verify(m, "f")
+	contains(t, screen(press(m, "?")), "the selected session has no link", "Show only sessions waiting for an answer")
+	m = press(m, "j")
+	verify(m, "f p")
+	contains(t, screen(press(m, "?")), "is a designer", "Go to the partner, cd-i")
+	verify(press(m, "p"), "f p b")
+
+	first := o.task(l, designText)
+	m = o.look(m)
+	verify(m, "f p v")
+	o.ask(first, "?")
+	m = o.look(m)
+	verify(m, "f p v a")
+	contains(t, screen(press(m, "?")), "Read the questions and answers of the task (in the detail view, d)")
+	o.task(l, strings.Replace(designText, "결제", "다른", 1))
+	delete(o.live.Sessions, i.ID)
+	verify(o.look(m), "f ↑/↓ v a")
+
+	// It is still there on a low screen.
+	contains(t, screen(press(resize(m, 80, 24), "?")), "Handoff: the selected session is a designer", "Press esc")
+}

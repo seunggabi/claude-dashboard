@@ -231,7 +231,7 @@ func (m *Model) keepSelection(change func()) {
 }
 
 // itemIndex returns the item that the keys act on: the one chosen in the detail
-// view, or the first.
+// view, or the first if that is gone.
 func (m Model) itemIndex(row ui.HandoffRow) int {
 	return max(0, slices.IndexFunc(row.Items, func(i ui.HandoffItem) bool { return i.Key() == m.item }))
 }
@@ -247,7 +247,7 @@ func (m Model) currentItem() (ui.HandoffItem, bool) {
 	case m.view == ViewDetail || m.view == ViewDoc:
 		return row.Items[m.itemIndex(row)], true
 	}
-	return row.Items[0], true
+	return row.First(m.taskFilter), true
 }
 
 func (m *Model) chooseItem(step int) {
@@ -290,6 +290,7 @@ func (m *Model) jump() {
 		m.jumpBack()
 		return
 	}
+	m.item = item.Key() // the partner has the same task
 	s, _ := m.selected()
 	m.origins = append(m.origins, place{s.Name, m.filterQuery, m.taskFilter})
 	m.showSession(item.Session)
@@ -371,4 +372,30 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		keys = append(keys, ui.Key{Name: "b", Short: "return", Desc: "Return to where you came from"})
 	}
 	return keys
+}
+
+// helpKeys returns the keys for the help, which opens from the list: those that
+// work there, and those of the detail view of the selected session.
+func (m Model) helpKeys() []ui.Key {
+	keys := m.handoffKeys(ViewDashboard)
+	for _, k := range m.handoffKeys(ViewDetail) {
+		if !slices.ContainsFunc(keys, func(have ui.Key) bool { return have.Name == k.Name }) {
+			k.Desc += " (in the detail view, d)"
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+func (m Model) handoffTitle() string {
+	s, _ := m.selected()
+	switch m.handoff.Rows[s.Name].Role {
+	case "design":
+		return "Handoff: the selected session is a designer"
+	case "impl":
+		return "Handoff: the selected session is an implementer"
+	case "both":
+		return "Handoff: the selected session is a designer and an implementer"
+	}
+	return "Handoff: the selected session has no link"
 }

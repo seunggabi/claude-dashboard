@@ -68,6 +68,12 @@ func (r HandoffRow) Has(f TaskFilter) bool {
 	return f == AllTasks || slices.ContainsFunc(r.Items, f.matches)
 }
 
+// First returns the item that stands for the row: the most urgent one that the
+// filter asks for. A row has at least one item.
+func (r HandoffRow) First(f TaskFilter) HandoffItem {
+	return r.Items[max(0, slices.IndexFunc(r.Items, f.matches))]
+}
+
 func (f TaskFilter) matches(i HandoffItem) bool {
 	want := map[TaskFilter]handoff.TaskState{AnswerWaiting: handoff.StateWaitingAnswer, ReviewWaiting: handoff.StateSubmitted}[f]
 	return want != "" && i.State == want && !i.Damaged

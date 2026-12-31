@@ -351,9 +351,11 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if selected, ok := m.selected(); ok {
-			m.view = ViewDetail
-			m.item = ""
+			if item, ok := m.currentItem(); ok {
+				m.item = item.Key()
+			}
 			m.viewed = selected.Name
+			m.view = ViewDetail
 		}
 	case "g":
 		if s, ok := m.selected(); ok {
@@ -453,7 +455,6 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if item, ok := m.currentItem(); ok && item.HasQuestions() {
-			m.item = item.Key() // another task may become the first one
 			m.openDoc(item.QuestionsDoc())
 		}
 	}
@@ -608,7 +609,7 @@ func (m Model) View() string {
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
-		b.WriteString(ui.RenderHelp(m.width))
+		b.WriteString(ui.RenderHelp(m.width, m.handoffTitle(), m.helpKeys()))
 	case ViewOverview:
 		content := ui.RenderOverview(sessions, m.summaries, m.cursor, m.width, contentHeight)
 		b.WriteString(content)

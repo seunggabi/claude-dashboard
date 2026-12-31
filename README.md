@@ -160,6 +160,17 @@ Sessions run inside tmux - close your terminal, shut your laptop, and come back 
 | `esc`     | Go back / cancel                           |
 | `q`       | Quit                                       |
 
+With [handoff](docs/handoff.md) turned on for a project (`claude-dashboard handoff enable`) and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
+
+| Key       | View         | Action                                                                                 |
+|-----------|--------------|----------------------------------------------------------------------------------------|
+| `f`       | List         | Only sessions waiting for an answer, then only those waiting for a review, then all    |
+| `p`       | List, detail | Go to the partner                                                                      |
+| `b`       | List, detail | Return to where you came from                                                          |
+| `↑` / `↓` | Detail       | Choose a task or link                                                                  |
+| `v`       | Detail       | Read the design of the task                                                            |
+| `a`       | Detail       | Read the questions and answers of the task, open ones first                            |
+
 ### Detail View
 
 | Key   | Action                           |
