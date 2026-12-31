@@ -39,7 +39,9 @@ func runTaskAssign(in invocation) (result, error) {
 	if a.Role == handoff.RoleDesigner {
 		to = l.Designer
 	}
-	a.Server = now.server
+	if a.Server = now.server; a.Server == "" {
+		return result{}, errNoAnswer // the new session has to be seen
+	}
 	if state := l.State(now.server); (state == handoff.LinkActive || state == handoff.LinkPaused) && now.presence(st, to) != sessionRunning {
 		return result{}, Refused("task %s was not assigned: session %s has ended, or does not carry its instance ID any more", id, to.Name)
 	}

@@ -47,7 +47,7 @@ func TestAssignWithoutAnAnswer(t *testing.T) {
 		refuse(t, 1, "broken", assign...)
 	})
 	s.tmux("kill-server")
-	refuse(t, 4, "", assign...)
+	refuse(t, 1, "tmux does not answer", assign...)
 	if n := logSize(t); n != size {
 		t.Errorf("%d records", n-size)
 	}

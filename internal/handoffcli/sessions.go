@@ -1,8 +1,10 @@
 package handoffcli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -29,7 +31,8 @@ func runSessions(in invocation) (result, error) {
 		return result{}, err
 	}
 	found, err := session.ListLinkable(in.ctx, client)
-	if err != nil {
+	silent := errors.Is(err, tmux.ErrNoServer) && os.Getenv("TMUX") == "" // as without tmux
+	if err != nil && !silent {
 		return result{}, err
 	}
 
@@ -46,6 +49,10 @@ func runSessions(in invocation) (result, error) {
 	return result{
 		data: map[string]any{"sessions": list},
 		text: func(w io.Writer) {
+			if silent {
+				fmt.Fprintln(w, "No sessions to link: no tmux server answered.")
+				return
+			}
 			if len(list) == 0 {
 				fmt.Fprintln(w, "No sessions to link.")
 				return

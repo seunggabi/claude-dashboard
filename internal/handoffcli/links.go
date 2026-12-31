@@ -253,12 +253,15 @@ func runLinkStatus(in invocation) (result, error) {
 		}
 	}
 	return result{
-		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged},
+		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged, "tmux_answered": now.server != ""},
 		text: func(w io.Writer) {
 			if len(list) > 0 {
 				writeLinks(w, list)
 			} else {
 				fmt.Fprintln(w, "No open links.")
+			}
+			if now.server == "" && len(list) > 0 {
+				fmt.Fprintln(w, "No tmux server answered, so it is not known which sessions are there.")
 			}
 			if closed > 0 {
 				fmt.Fprintf(w, "%d closed not shown: use --all.\n", closed)

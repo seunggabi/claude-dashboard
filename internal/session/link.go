@@ -16,9 +16,10 @@ type Linkable struct {
 
 // ListLinkable returns the sessions that can be linked, oldest first. Unlike
 // Detect it asks for a running agent process: a session whose agent has ended
-// is left out, and so are agents outside tmux. It changes nothing.
+// is left out, and so are agents outside tmux. It changes nothing, and fails with
+// tmux.ErrNoServer when no server answered.
 func ListLinkable(ctx context.Context, client *tmux.Client) ([]Linkable, error) {
-	refs, err := client.Sessions(ctx)
+	refs, err := client.AnsweredSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +66,6 @@ func ListLinkable(ctx context.Context, client *tmux.Client) ([]Linkable, error) 
 
 // ended reports whether the session with this ID is known to be gone.
 func ended(ctx context.Context, client *tmux.Client, id string) bool {
-	refs, err := client.Sessions(ctx)
+	refs, err := client.AnsweredSessions(ctx)
 	return err == nil && !slices.ContainsFunc(refs, func(r tmux.SessionRef) bool { return r.ID == id })
 }

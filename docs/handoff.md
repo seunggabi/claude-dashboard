@@ -135,6 +135,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   `$TMUX`. Outside tmux the caller is "external": it may read, and act only
   where a command allows the user to. A `$TMUX` from an earlier server, or a
   pane that cannot be resolved, is an error, not "external".
+- **No answer is not "none".** tmux says that no server runs also when a busy one
+  refuses a connection. In a session, and where a session has to be found, that is an
+  error to try again. For the user outside tmux it may be true, so the reading
+  commands go on, say that no server answered, and take no session for ended. No
+  message advises a change after a call that failed.
 - **CLIs:** a session is listed once, with every agent CLI running in any of its
   panes. Grouped sessions count as the oldest of them.
 - A link joins one codex designer and one claude implementer of the same
@@ -484,7 +489,8 @@ a session, so without an instance ID. One table in code holds this, checked unde
   which sessions it could be.
 - **The user knows more:** for an implementer that is unknown, the user can state that
   it has ended with `--implementer-ended`, to close a requested cancel or to assign
-  the task to a link with another implementer. It is refused when tmux can tell.
+  the task to a link with another implementer. It is refused when tmux can tell, and when no server answers: then ask again,
+  or start tmux.
   The record has `user_says_implementer_ended` in its data, and the task and its
   history show it as the word of the user. What is left of the work is not known.
   Late records of the old session are refused as after any assignment or end. An

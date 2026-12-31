@@ -58,7 +58,7 @@ func NewClient() (*Client, error) {
 // that is not running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
 	// Only stdout is the list: tmux may warn on stderr and still succeed.
-	out, err := c.answered(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
+	out, err := c.query(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
 	if errors.Is(err, ErrNoServer) {
 		return "", nil
 	}
@@ -69,15 +69,6 @@ func (c *Client) ListSessions(ctx context.Context, format string, more ...string
 // says that no server is running also when a busy one refuses the connection, as
 // macOS does when too many clients wait.
 var ErrNoServer = errors.New("no tmux server answered")
-
-// answered is query with ErrNoServer for a server that did not answer.
-func (c *Client) answered(ctx context.Context, args ...string) (string, error) {
-	out, err := c.query(ctx, args...)
-	if err != nil && noServer(err) {
-		return "", fmt.Errorf("%w: %v", ErrNoServer, err)
-	}
-	return out, err
-}
 
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
@@ -107,7 +98,7 @@ func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
 func (c *Client) answeredSessions(ctx context.Context) ([]RawSession, error) {
 	// One invocation: the server runs both commands with nothing in between,
 	// so it cannot restart and give an ID to another session in the middle.
-	output, err := c.answered(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)
+	output, err := c.query(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)
 	if err != nil {
 		return nil, err
 	}

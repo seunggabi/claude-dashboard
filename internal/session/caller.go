@@ -61,6 +61,9 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 		return Caller{}, err
 	}
 	server, err := client.ServerID(ctx)
+	if err == nil && server == "" {
+		err = tmux.ErrNoServer // it answered before
+	}
 	if err != nil {
 		return Caller{}, err
 	}

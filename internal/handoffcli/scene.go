@@ -71,9 +71,6 @@ func look(ctx context.Context) (scene, error) {
 	if err == nil {
 		groups, err = client.Groups(ctx)
 	}
-	if errors.Is(err, tmux.ErrNoServer) {
-		return scene{}, errNoAnswer
-	}
 	if err != nil {
 		return scene{}, err
 	}
@@ -147,6 +144,9 @@ func (s scene) findName(name string) (liveSession, error) {
 }
 
 func (s scene) only(arg string, match func(liveSession) bool) (liveSession, error) {
+	if s.server == "" {
+		return liveSession{}, errNoAnswer
+	}
 	var found []liveSession
 	for _, l := range s.sessions {
 		if arg != "" && match(l) {
@@ -256,6 +256,9 @@ func (s scene) bind(ctx context.Context, designer, implementer liveSession) (han
 		return ends, fmt.Errorf("session %s: %w", implementer.Name, err)
 	}
 	server, err := s.client.ServerID(ctx)
+	if err == nil && server == "" {
+		err = errNoAnswer
+	}
 	if err == nil && server != s.server {
 		err = Conflict("the tmux server was restarted meanwhile: try again")
 	}

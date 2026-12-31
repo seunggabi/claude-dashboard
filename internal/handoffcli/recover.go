@@ -30,6 +30,8 @@ type sighting struct {
 	presence presence
 	Why      string      `json:"why"`
 	MaybeIt  []maybeInfo `json:"could_be"`
+	// silent is set when no server answered. That passes, so nothing is advised then.
+	silent bool
 }
 
 type maybeInfo struct {
@@ -68,7 +70,9 @@ func (s scene) lookFor(st *handoff.State, p handoff.Party) sighting {
 		return u
 	}
 	if s.server == "" {
-		return unknown("no tmux server answered", nil)
+		u := unknown("no tmux server answered", nil)
+		u.silent = true
+		return u
 	}
 	at := st.Place(p.ID)
 	switch {
@@ -152,7 +156,11 @@ const implementerEnded = "--implementer-ended"
 // checkStated refuses the word of the user that the implementer has ended when tmux
 // can tell: it is only for what nobody else knows.
 func (s scene) checkStated(st *handoff.State, t handoff.Task) error {
-	switch s.presence(st, t.Assignee) {
+	seen := s.lookFor(st, t.Assignee)
+	if seen.silent {
+		return errNoAnswer // with an answer it may be known
+	}
+	switch seen.presence {
 	case sessionRunning:
 		return Refused("session %s is still there: %s cannot be used for task %s", t.Assignee.Name, implementerEnded, t.ID)
 	case sessionEnded:
@@ -181,10 +189,11 @@ func writeRecovery(w io.Writer, t handoff.Task, sessions map[handoff.Role]sighti
 	case sessionUnknown:
 		fmt.Fprintf(w, "It is not known whether its implementer, session %s, is still there: %s.\n", cell(t.Assignee.Name), cell(implementer.reason()))
 		const last = "If you know that it has ended, the user can say so: "
-		switch t.State {
-		case handoff.StateCancelRequested:
+		switch {
+		case implementer.silent:
+		case t.State == handoff.StateCancelRequested:
 			fmt.Fprintf(w, "%s%scancel %s %s\n", last, cmd, t.ID, implementerEnded)
-		case handoff.StateSubmitted:
+		case t.State == handoff.StateSubmitted:
 			fmt.Fprintf(w, "%s%sassign %s implementer <link> %s\n", last, cmd, t.ID, implementerEnded)
 		}
 	}
