@@ -99,6 +99,9 @@ type Event struct {
 	Before  TaskState `json:"before,omitempty"`
 	After   TaskState `json:"after,omitempty"`
 	Damaged bool      `json:"damaged,omitempty"`
+	// SaysEnded is set when the user stated that the implementer had ended, which
+	// tmux could not tell.
+	SaysEnded bool `json:"user_says_implementer_ended,omitempty"`
 }
 
 // Task is the current state of one task.
@@ -191,7 +194,7 @@ func fold(records []Record, damaged []Damaged) *State {
 			delete(gap, r.Task)
 		}
 		t.track(r)
-		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State})
+		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State, SaysEnded: r.saysEnded()})
 	}
 	addDamaged(1 << 63)
 	return st

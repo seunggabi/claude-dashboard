@@ -452,6 +452,18 @@ a session, so without an instance ID. One table in code holds this, checked unde
   there is no report from the implementer: what is left is shown as not known.
   There is no way back to `accepted`. The command looks for the session first and is
   refused when it is there or unknown.
+- **Whether a session has ended:** it has only when a tmux server answers without it,
+  and that is the server it was linked on, or no process has the ID of that one any
+  more. It is unknown as long as a session without an ID from a link is older than the
+  link, or is in a session group of which no session is known: it could be the one
+  looked for. `task show` says why it is unknown and which sessions it could be.
+- **The user knows more:** for an implementer that is unknown, the user can state that
+  it has ended with `--implementer-ended`, to close a requested cancel or to assign
+  the task to a link with another implementer. It is refused when tmux can tell.
+  The record has `user_says_implementer_ended` in its data, and the task and its
+  history show it as the word of the user. What is left of the work is not known.
+  Late records of the old session are refused as after any assignment or end. An
+  interruption by the user needs no such word.
 - A reply must stay on the link of the record it answers. A reply to a record of a
   task must name the same task, so the rules above apply to it. Only read marks
   name no task.
@@ -503,8 +515,9 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task interrupt <task>` | yes | of the task | designer of the task |
   | `task cancel <task>` | yes | no | designer of the task |
   | `task cancel <task> --without-implementer` | yes | no | no |
+  | `task cancel <task> --implementer-ended` | yes | no | no |
   | `task stop <task>`, what is left on stdin | no | of the task | no |
-  | `task assign <task> <role> <link>` | yes | no | no |
+  | `task assign <task> <role> <link> [--implementer-ended]` | yes | no | no |
 
   The time is written as `90s` or `10m`, at most `24h`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.

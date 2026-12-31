@@ -1,8 +1,13 @@
 package handoffcli
 
 import (
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
@@ -17,6 +22,10 @@ type recoverReply struct {
 }
 
 func other(name string) string { return strings.Replace(designText, "- B", "- "+name, 1) }
+
+// newSecond waits until a new session is not taken for one that was linked before:
+// tmux tells the time of a session in whole seconds.
+func (s *testServer) newSecond() { time.Sleep(1100 * time.Millisecond) }
 
 func showsImplementer(t *testing.T, task string, want presence) {
 	t.Helper()
@@ -35,6 +44,7 @@ func TestImplementerIsGone(t *testing.T) {
 	s.as("impl", func() { mustSay(t, "parser\ntests", "task", "progress", task) })
 	showsImplementer(t, task, sessionRunning)
 
+	s.newSecond()
 	s.session("again", "claude", repo)
 	s.tmux("kill-session", "-t", "=impl")
 	size := logSize(t)
@@ -63,5 +73,111 @@ func TestImplementerIsGone(t *testing.T) {
 	got := must[showReply](t, "task", "show", task).Task
 	if n := logSize(t); n != size+3 || len(got.Progress) != 1 || got.Progress[0].Left != "tests" {
 		t.Errorf("%d records, %+v", n-size, got)
+	}
+}
+
+// A server can have any name, so only a pid that nobody has is one that ended.
+func TestServerRuns(t *testing.T) {
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	self := strconv.Itoa(os.Getpid())
+	for on, want := range map[string]bool{self + "-1": true, strconv.Itoa(gone.Process.Pid) + "-1": false, "7-1": false, "x-1": true, "0-1": true, "": true} {
+		if got := serverRuns(on, "7-2"); got != want {
+			t.Errorf("%q: %v", on, got)
+		}
+	}
+}
+
+type unknownReply struct {
+	Task    sentInfo                  `json:"task"`
+	Unknown map[handoff.Role]sighting `json:"unknown_sessions"`
+	Cancel  *handoff.Cancellation     `json:"cancellation"`
+}
+
+// A session that lost its ID is not gone, and the user can say that it is.
+func TestUnknownIsNoDeadEnd(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(designText)
+	must[recoverReply](t, "task", "cancel", task)
+	id := s.instanceOption("impl")
+	stated := []string{"task", "cancel", task, "--implementer-ended"}
+	unknown := func(name string) {
+		t.Helper()
+		showsImplementer(t, task, sessionUnknown)
+		got := must[unknownReply](t, "task", "show", task).Unknown[handoff.RoleImplementer]
+		if !slices.ContainsFunc(got.MaybeIt, func(m maybeInfo) bool { return m.Name == name }) || got.Why == "" {
+			t.Errorf("got %+v", got)
+		}
+		if text := plain(t, "task", "show", task); !strings.Contains(text, name+" ($") || !strings.Contains(text, "--implementer-ended") {
+			t.Errorf("got %s", text)
+		}
+		refuse(t, 4, name+" ($", "task", "cancel", task, "--without-implementer")
+	}
+	refuse(t, 4, "is still there", stated...)
+	refuse(t, 2, "", append(stated, "--without-implementer")...)
+	s.tmux("set-option", "-u", "-t", "=impl:", "@cd_instance")
+	unknown("impl")
+	s.tmux("set-option", "-t", "=impl:", "@cd_instance", "0123456789abcdef")
+	unknown("impl")
+	s.tmux("set-option", "-t", "=impl:", "@cd_instance", id)
+	s.newSecond()
+	s.session("later", "claude", repo)
+	s.tmux("new-session", "-d", "-s", "view", "-t", "=impl")
+	showsImplementer(t, task, sessionRunning)
+	s.tmux("kill-session", "-t", "=impl")
+	unknown("view")
+	if got := must[unknownReply](t, "task", "show", task).Unknown[handoff.RoleImplementer].MaybeIt; len(got) != 1 {
+		t.Errorf("got %+v", got)
+	}
+	s.as("design", func() { refuse(t, 4, "only the user", stated...) })
+
+	if got := must[unknownReply](t, stated...); got.Task.State != handoff.StateCancelled || got.Cancel == nil || !got.Cancel.SaysEnded || got.Cancel.Left != nil || !got.Cancel.Started {
+		t.Errorf("got %+v", got)
+	}
+	if text := plain(t, "task", "show", task); !strings.Contains(text, "is what the user said") || !strings.Contains(text, "What is left of the work is not known") {
+		t.Errorf("got %s", text)
+	}
+	if text := plain(t, "task", "history", task); strings.Count(text, "the user says that the implementer had ended") != 1 {
+		t.Errorf("got %s", text)
+	}
+	s.tmux("set-option", "-t", "=view:", "@cd_instance", id) // it was there after all
+	s.as("view", func() { refuseText(t, 6, "", "task", "stop", task) })
+}
+
+// After a restart the record that names the sessions is damaged.
+func TestUnknownWithoutARecordOfTheServer(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	restart := func() {
+		s.tmux("kill-server")
+		s.session("design", "codex", repo)
+		s.session("impl", "claude", repo)
+	}
+	restart()
+	must[linkReply](t, "link", "confirm", l.ID)
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := st.Records[len(st.Records)-1]
+	if confirm.Kind != handoff.KindLinkConfirm {
+		t.Fatalf("got %+v", confirm)
+	}
+	task := s.started(designText)
+	must[recoverReply](t, "task", "cancel", task)
+	restart()
+	damage(t, confirm.ID)
+	refuse(t, 4, "no readable record", "task", "cancel", task, "--without-implementer")
+	if got := must[recoverReply](t, "task", "cancel", task, "--implementer-ended"); got.Task.State != handoff.StateCancelled {
+		t.Errorf("got %+v", got)
 	}
 }

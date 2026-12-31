@@ -25,10 +25,10 @@ var commands = map[string]command{
 	"task answer":    {args: "<question>", summary: "Answer a question, with the text on stdin", run: runTaskAnswer},
 	"task block":     {args: "<task>", summary: "Stop: the failed step (first line of stdin) and what is needed", run: runTaskBlock},
 	"task resolve":   {args: "<task>", summary: "Go on after a blocker, with what was done on stdin", run: runTaskResolve},
-	"task cancel":    {args: "<task> [--without-implementer]", summary: "Take back a task, or ask its implementer to stop", run: runTaskCancel},
+	"task cancel":    {args: "<task> [--without-implementer | --implementer-ended]", summary: "Take back a task, or ask its implementer to stop", run: runTaskCancel},
 	"task stop":      {args: "<task>", summary: "Confirm a cancel request, with what is left on stdin", run: runTaskStop},
 	"task interrupt": {args: "<task>", summary: "Stop the work for now, also when the implementer is gone", run: runTaskInterrupt},
-	"task assign":    {args: "<task> <role> <link>", summary: "Give a task to the designer or implementer of a link", run: runTaskAssign},
+	"task assign":    {args: "<task> <role> <link> [--implementer-ended]", summary: "Give a task to the designer or implementer of a link", run: runTaskAssign},
 
 	"inbox list": {args: "[--after <cursor>] [--limit <n>]", summary: "List your unread records and mark none; outside tmux those of all sessions", run: runInboxList},
 	"inbox show": {args: "<record>", summary: "Show one record in full, without marking it", run: runInboxShow},

@@ -23,6 +23,7 @@ type liveSession struct {
 	tmux.SessionRef
 	instance string // "" when it has none, or none that can be used
 	badID    bool
+	origin   tmux.Origin // zero when it is not known
 }
 
 // look reads the server the caller is on. It changes nothing.
@@ -39,6 +40,10 @@ func look(ctx context.Context) (scene, error) {
 	if err != nil {
 		return scene{}, err
 	}
+	origins, err := client.Origins(ctx)
+	if err != nil {
+		return scene{}, err
+	}
 	for _, ref := range refs {
 		id, err := client.ReadInstanceID(ctx, ref.ID)
 		// One bad session must not stop the work on links of others.
@@ -46,7 +51,7 @@ func look(ctx context.Context) (scene, error) {
 		if err != nil && !bad {
 			return scene{}, fmt.Errorf("session %s: %w", ref.Name, err)
 		}
-		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id, badID: bad})
+		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id, badID: bad, origin: origins[ref.ID]})
 	}
 	return now, nil
 }

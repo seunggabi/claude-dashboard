@@ -413,7 +413,7 @@ func runTaskShow(in invocation) (result, error) {
 	}
 	sessions := taskSessions(in.ctx, st, t)
 	if sessions != nil {
-		data["sessions"] = sessions
+		sessionData(data, sessions)
 	}
 	if c, ok := st.Cancellation(id); ok {
 		data["cancellation"] = c

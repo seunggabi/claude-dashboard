@@ -29,9 +29,14 @@ func (s *Store) CancelStarted(task, server string, by Party) (Task, error) {
 
 // CloseCancel ends a task whose cancel was requested, for the user and without
 // the implementer, who must be gone: the caller has looked for it. What is left of
-// the work is then not known.
-func (s *Store) CloseCancel(task string) (Task, error) {
-	return s.changeState(Draft{Kind: KindTaskCancel, Task: task, State: StateCancelled, From: Party{Role: RoleUser}}, "")
+// the work is then not known. With stated the caller could not tell, and the user
+// says so, which is recorded.
+func (s *Store) CloseCancel(task string, stated bool) (Task, error) {
+	data, err := statement{ImplementerEnded: stated}.data()
+	if err != nil {
+		return Task{}, err
+	}
+	return s.changeState(Draft{Kind: KindTaskCancel, Task: task, State: StateCancelled, From: Party{Role: RoleUser}, Data: data}, "")
 }
 
 // Stop is what the implementer leaves behind. It is the data of the record that
@@ -83,6 +88,8 @@ type Cancellation struct {
 	// is not known.
 	Left *string `json:"left"`
 	Stop *Stop   `json:"stop,omitempty"`
+	// SaysEnded is as in Event.
+	SaysEnded bool `json:"user_says_implementer_ended,omitempty"`
 }
 
 // Cancellation returns how the task was cancelled, or false if it was not.
@@ -97,7 +104,7 @@ func (s *State) Cancellation(task string) (Cancellation, bool) {
 		case r.Kind == KindTaskAccept:
 			c.Started = true
 		case r.State == StateCancelled:
-			c.Time, c.By = r.Time, r.From.Role
+			c.Time, c.By, c.SaysEnded = r.Time, r.From.Role, r.saysEnded()
 			if r.From.Role == RoleImplementer {
 				c.Left = &r.Body
 				var stop Stop

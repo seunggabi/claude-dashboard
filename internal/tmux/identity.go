@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // instanceOption is the session option that holds a session's instance ID. A
@@ -90,6 +91,35 @@ func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
 func sessionNumber(id string) int {
 	n, _ := strconv.Atoi(strings.TrimPrefix(id, "$"))
 	return n
+}
+
+// Origin tells where a session comes from: when it was made, in whole seconds, and
+// its group, "" for none.
+type Origin struct {
+	Created time.Time
+	Group   string
+}
+
+// Origins returns the origin of every live session by its ID.
+func (c *Client) Origins(ctx context.Context) (map[string]Origin, error) {
+	out, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_created}|#{session_group}")
+	if err != nil {
+		if noServer(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	origins := map[string]Origin{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "|", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if sec, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+			origins[f[0]] = Origin{Created: time.Unix(sec, 0), Group: f[2]}
+		}
+	}
+	return origins, nil
 }
 
 // PaneSession returns the session that owns a pane ("%12"). A pane shared by

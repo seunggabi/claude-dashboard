@@ -12,13 +12,17 @@ import (
 const withoutImplementer = "--without-implementer"
 
 func runTaskCancel(in invocation) (result, error) {
-	args, set, err := options(in.args, withoutImplementer)
+	args, set, err := options(in.args, withoutImplementer, implementerEnded)
 	if err != nil {
 		return result{}, err
 	}
 	id, err := oneTask(append([]string{"--"}, args...))
 	if err != nil {
 		return result{}, err
+	}
+	alone, stated := set[withoutImplementer], set[implementerEnded]
+	if alone && stated {
+		return result{}, Invalid("use %s when it is known that the implementer has ended, or %s when only you know it", withoutImplementer, implementerEnded)
 	}
 	by, now, st, t, err := taskActor(in, id)
 	if err != nil {
@@ -28,20 +32,28 @@ func runTaskCancel(in invocation) (result, error) {
 		return result{}, Refused("only its designer and the user can cancel task %s: the implementer confirms a request with \"handoff task stop\"", id)
 	}
 	switch {
-	case set[withoutImplementer]:
+	case alone || stated:
 		if by.Role != handoff.RoleUser {
 			return result{}, userOnly("cancel a task without its implementer")
 		}
 		if t.State != handoff.StateCancelRequested && t.State != handoff.StateCancelled {
-			return result{}, Conflict("task %s is %s: %s is for a cancel that was requested and that nobody can confirm", id, t.State, withoutImplementer)
+			return result{}, Conflict("task %s is %s: %s and %s are for a cancel that was requested and that nobody can confirm", id, t.State, withoutImplementer, implementerEnded)
 		}
-		switch now.presence(st, t.Assignee) {
-		case sessionRunning:
-			return result{}, Refused("session %s is still there: it has to stop and confirm the cancel of task %s", t.Assignee.Name, id)
-		case sessionUnknown:
-			return result{}, Refused("cannot tell whether session %s has ended: task %s stays as it is", t.Assignee.Name, id)
+		if t.State == handoff.StateCancelRequested {
+			seen := now.lookFor(st, t.Assignee)
+			switch {
+			case stated:
+				err = now.checkStated(st, t)
+			case seen.presence == sessionRunning:
+				err = Refused("session %s is still there: it has to stop and confirm the cancel of task %s", t.Assignee.Name, id)
+			case seen.presence == sessionUnknown:
+				err = Refused("cannot tell whether session %s has ended (%s): task %s stays as it is. If you know that it has ended, say so with %s", t.Assignee.Name, seen.reason(), id, implementerEnded)
+			}
+			if err != nil {
+				return result{}, err
+			}
 		}
-		t, err = in.store.CloseCancel(id)
+		t, err = in.store.CloseCancel(id, stated)
 	case t.State == handoff.StateSent:
 		t, err = in.store.CancelSent(id, now.server, by)
 	default:
@@ -55,7 +67,7 @@ func runTaskCancel(in invocation) (result, error) {
 
 // cancelled shows a task after a cancel or a request for one.
 func cancelled(in invocation, t handoff.Task, now scene) (result, error) {
-	var sessions map[handoff.Role]presence
+	var sessions map[handoff.Role]sighting
 	res, err := answered(in, t, func(w io.Writer, st *handoff.State) {
 		fmt.Fprintf(w, "Task %s is %s.\n", t.ID, t.State)
 		writeRecovery(w, t, sessions)
@@ -70,8 +82,8 @@ func cancelled(in invocation, t handoff.Task, now scene) (result, error) {
 	}
 	data := res.data.(map[string]any)
 	if t.State == handoff.StateCancelRequested {
-		sessions = map[handoff.Role]presence{handoff.RoleImplementer: now.presence(st, t.Assignee)}
-		data["sessions"] = sessions
+		sessions = map[handoff.Role]sighting{handoff.RoleImplementer: now.lookFor(st, t.Assignee)}
+		sessionData(data, sessions)
 	}
 	if c, ok := st.Cancellation(t.ID); ok {
 		data["cancellation"] = c
@@ -120,12 +132,18 @@ func writeStop(w io.Writer, s handoff.Stop) {
 	if s.Changes != nil {
 		writeChanges(w, "Files that differ from that commit", *s.Changes)
 	}
+	if s.Git != nil {
+		fmt.Fprintln(w, "Files that were committed before the stop are not listed here.")
+	}
 }
 
 // writeCancellation shows how a task was cancelled, if it was.
 func writeCancellation(w io.Writer, st *handoff.State, task string) {
 	if c, ok := st.Cancellation(task); ok {
 		fmt.Fprintf(w, "Cancelled by the %s at %s.\n", c.By, c.Time.Local().Format(time.DateTime))
+		if c.SaysEnded {
+			fmt.Fprintln(w, "That its implementer had ended is what the user said: tmux could not tell.")
+		}
 		switch {
 		case c.Left != nil:
 			writeQuoted(w, "What is left", *c.Left)
