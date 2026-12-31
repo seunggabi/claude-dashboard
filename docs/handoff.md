@@ -171,6 +171,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   server answers and that PID is in use, when the caller is on another server, or when
   a session has an unusable ID, it is *unknown*, and nothing that needs a session to
   be gone is done.
+- **One machine only:** use the handoff log of a project from one machine only, and
+  not from two machines or containers that share a home directory. A PID says nothing
+  on another machine: a session that is alive looks ended there, and its task can be
+  closed or given away. This is not detected, since the ID of a tmux server is its PID
+  and start time and does not name the machine.
 
 ### Links in the log
 
