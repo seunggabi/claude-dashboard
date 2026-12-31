@@ -139,6 +139,9 @@ func New() (Model, error) {
 		filterText: newFilterInput(),
 		loader:     newHandoffLoader(client),
 	}
+	if m.loader != nil {
+		m.loader.tell = announcer(cfg)
+	}
 
 	return m, nil
 }
@@ -1023,6 +1026,7 @@ func computeStatusSummary() string {
 		return ""
 	}
 	adjustStatusInterval(client, len(sessions))
+	announceFromStatus(client, sessions)
 	return formatStatusSummary(sessions)
 }
 

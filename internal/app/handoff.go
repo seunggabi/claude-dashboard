@@ -34,6 +34,7 @@ type handoffLoader struct {
 	root string // the handoff directory
 	wait time.Duration
 	live func(context.Context) (ui.HandoffLive, error)
+	tell func(ui.Handoff) // sends notifications; may be nil
 
 	last    map[string]*handoff.State // by project ID
 	running map[string]chan stateResult
@@ -100,7 +101,7 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 		if err == nil && !on {
 			continue
 		}
-		p := ui.HandoffProject{Path: store.ProjectPath(), State: l.last[id], Err: err}
+		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: l.last[id], Err: err}
 		if err == nil {
 			if r := l.read(store); r.err != nil {
 				p.Err = r.err
@@ -121,7 +122,11 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 	if err != nil {
 		return HandoffMsg{Err: err}
 	}
-	return HandoffMsg{Handoff: ui.NewHandoff(projects, live)}
+	h := ui.NewHandoff(projects, live)
+	if l.tell != nil {
+		l.tell(h)
+	}
+	return HandoffMsg{Handoff: h}
 }
 
 // read is State with a limit on the wait. A read that takes longer goes on, and

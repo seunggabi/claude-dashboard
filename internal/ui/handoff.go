@@ -16,6 +16,22 @@ import (
 type Handoff struct {
 	Rows    map[string]HandoffRow // by session name; only sessions with an open link
 	Notices []string              // why something is missing
+	News    []HandoffNews         // for notifications; only of logs that were read just now
+}
+
+// HandoffNews is what waits for someone in one project.
+type HandoffNews struct {
+	Project string // ID
+	Last    uint64 // the last sequence in the log
+	Events  []HandoffEvent
+}
+
+// HandoffEvent is an open question, or a task that waits for a review. The names
+// are those that tmux knows.
+type HandoffEvent struct {
+	Seq      uint64
+	Review   bool
+	From, To string
 }
 
 // HandoffRow is the part of one session.
@@ -125,6 +141,7 @@ func (i HandoffItem) Key() string { return i.Link + i.Task }
 
 // HandoffProject is one mailbox as it was read.
 type HandoffProject struct {
+	ID    string
 	Path  string
 	State *handoff.State // the last one that could be read, or nil
 	Err   error          // why there is no newer one
@@ -147,6 +164,9 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 		if p.State == nil {
 			continue
 		}
+		if p.Err == nil {
+			h.News = append(h.News, p.news(live))
+		}
 		links := p.State.Links()
 		versions := map[string]version{}
 		for _, d := range p.State.Designs() {
@@ -162,6 +182,31 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 		}
 	}
 	return h
+}
+
+func (p HandoffProject) news(live HandoffLive) HandoffNews {
+	news := HandoffNews{Project: p.ID}
+	for _, r := range p.State.Records {
+		news.Last = max(news.Last, r.Seq)
+	}
+	name := func(party handoff.Party) string {
+		if name := live.Sessions[party.ID]; name != "" {
+			return oneLine(name)
+		}
+		return "a session that has ended"
+	}
+	for _, t := range p.State.Tasks() {
+		if t.Damaged {
+			continue
+		}
+		for _, e := range t.Events {
+			review := t.State == handoff.StateSubmitted && e.After == t.State && e.Before != e.After
+			if review || slices.Contains(t.Open, e.ID) {
+				news.Events = append(news.Events, HandoffEvent{e.Seq, review, name(e.From), name(e.To)})
+			}
+		}
+	}
+	return news
 }
 
 // trouble says in a few words what is wrong with the mailbox. The error itself

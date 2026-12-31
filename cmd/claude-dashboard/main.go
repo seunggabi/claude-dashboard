@@ -155,27 +155,11 @@ func runHook(state string) {
 	if state == "waiting" && config.Load().Notify {
 		out, _ := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
 		name := strings.TrimSuffix(string(out), "\n")
-		if cmd := notifyCommand(runtime.GOOS, name); cmd != nil && name != "" {
+		if cmd := app.NotifyCommand(runtime.GOOS, name+" is waiting for you"); cmd != nil && name != "" {
 			// Not waited for: the hook must return at once.
 			_ = exec.Command(cmd[0], cmd[1:]...).Start()
 		}
 	}
-}
-
-// notifyCommand is the desktop notification command for a session that
-// waits for the user, nil on a system without one.
-func notifyCommand(goos, sessionName string) []string {
-	text := sessionName + " is waiting for you"
-	switch goos {
-	case "darwin":
-		// The text sits inside an AppleScript string literal.
-		quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
-		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "claude-dashboard"`}
-	case "linux":
-		// "--": a session name may start with "-".
-		return []string{"notify-send", "--", "claude-dashboard", text}
-	}
-	return nil
 }
 
 // parseNewArgs parses the arguments that follow "new". --name, --path, --cli,
