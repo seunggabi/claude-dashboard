@@ -3,6 +3,7 @@ package handoff
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Assignment is the wish of the user to give a task to the session that has this
@@ -12,9 +13,22 @@ type Assignment struct {
 	Role   Role
 	Link   string
 	Server string // the running tmux server, as for CheckLink
-	// Gone is the instance ID of the task's other session if that has ended. The
-	// link may then join another one, which is assigned next.
-	Gone string
+	// Gone are the instance IDs of the sessions of the task that have ended. A link
+	// may join another session than one of these, which is assigned next, and a
+	// submitted task may get a new implementer in its place.
+	Gone []string
+}
+
+// admitsImplementer says whether a new implementer can take the task as it is.
+func (a Assignment) admitsImplementer(t Task) error {
+	if a.Role != RoleImplementer || t.Damaged || t.State.Final() || t.State == StateInterrupted ||
+		t.State == StateSubmitted && slices.Contains(a.Gone, t.Assignee.ID) {
+		return nil // the rest is for Task.admit
+	}
+	if t.State == StateSubmitted {
+		return fmt.Errorf("%w: task %s is submitted: it can go to another implementer only when session %s has ended", ErrConflict, t.ID, t.Assignee.Name)
+	}
+	return fmt.Errorf("%w: task %s is %s: only an interrupted task can go to another implementer", ErrConflict, t.ID, t.State)
 }
 
 // AssignTask puts a session in the place of the designer or the implementer, and
@@ -47,6 +61,9 @@ func (s *Store) AssignTask(a Assignment) (t Task, made bool, err error) {
 			return fmt.Errorf("%w: task %s cannot go to link %s: %s", ErrRefused, a.Task, l.ID, l.Reason(a.Server))
 		}
 		t, _ = st.Task(a.Task)
+		if err := a.admitsImplementer(t); err != nil {
+			return err
+		}
 		now, end, other, otherEnd := t.Assignee, l.Implementer, t.Designer, l.Designer
 		if a.Role == RoleDesigner {
 			now, end, other, otherEnd = other, otherEnd, now, end
@@ -54,7 +71,7 @@ func (s *Store) AssignTask(a Assignment) (t Task, made bool, err error) {
 		if end.ID != to.ID {
 			return fmt.Errorf("%w: link %s was changed meanwhile: try again", ErrConflict, l.ID)
 		}
-		if other.ID != otherEnd.ID && other.ID != a.Gone {
+		if other.ID != otherEnd.ID && !slices.Contains(a.Gone, other.ID) {
 			return fmt.Errorf("%w: link %s does not join the %s of task %s, session %s", ErrRefused, l.ID, other.Role, t.ID, other.Name)
 		}
 		// Given again to its interrupted implementer, the task waits for it again.
@@ -63,8 +80,9 @@ func (s *Store) AssignTask(a Assignment) (t Task, made bool, err error) {
 		}
 		return nil
 	}
-	if t, _ := st.Task(a.Task); a.Role == RoleImplementer && !t.Damaged && !t.State.Final() && t.State != StateInterrupted {
-		return Task{}, false, fmt.Errorf("%w: task %s is %s: only an interrupted task can go to another implementer", ErrConflict, t.ID, t.State)
+	t, _ = st.Task(a.Task)
+	if err := a.admitsImplementer(t); err != nil {
+		return Task{}, false, err
 	}
 	_, err = s.Append(Draft{Kind: KindAssign, Link: a.Link, Task: a.Task, ReplyTo: a.Task, From: Party{Role: RoleUser}, To: to}, check)
 	if errors.Is(err, errNoChange) {

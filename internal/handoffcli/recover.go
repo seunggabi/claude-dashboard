@@ -80,9 +80,9 @@ func writeRecovery(w io.Writer, t handoff.Task, sessions map[handoff.Role]presen
 	case sessionEnded:
 		fmt.Fprintf(w, "Its implementer, session %s, has ended", cell(t.Assignee.Name))
 		switch t.State {
-		case handoff.StateSent, handoff.StateSubmitted:
+		case handoff.StateSent:
 			fmt.Fprintln(w, ".")
-		case handoff.StateInterrupted:
+		case handoff.StateInterrupted, handoff.StateSubmitted:
 			fmt.Fprintf(w, ". The user can give the task to another one: %sassign %s implementer <link>\n", cmd, t.ID)
 		case handoff.StateCancelRequested:
 			fmt.Fprintf(w, " and cannot confirm the cancel. The user can: %scancel %s --without-implementer\n", cmd, t.ID)

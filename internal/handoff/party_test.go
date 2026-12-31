@@ -238,3 +238,25 @@ func TestReplyStaysInTheTask(t *testing.T) {
 		t.Errorf("thread has %d records, %v; want 2", len(thread), err)
 	}
 }
+
+// The proof that the old implementer is gone counts for the state under the lock.
+func TestAssignASubmittedTask(t *testing.T) {
+	s := newStore(t)
+	second := Party{ID: NewID(), Name: "second", Role: RoleImplementer}
+	for state, path := range map[TaskState][]TaskState{
+		StateAccepted: {StateAccepted}, StateSubmitted: {StateAccepted, StateSubmitted},
+		StateChangesRequested: {StateAccepted, StateSubmitted, StateChangesRequested},
+	} {
+		id := newTask(t, s, path...)
+		task, _ := mustState(t, s).Task(id)
+		for _, gone := range [][]string{nil, {designer.ID}, {implementer.ID}} {
+			err := Assignment{Role: RoleImplementer, Gone: gone}.admitsImplementer(task)
+			if ok := state == StateSubmitted && slices.Contains(gone, implementer.ID); ok != (err == nil) || err != nil && !errors.Is(err, ErrConflict) {
+				t.Errorf("%s, gone %v: %v", state, gone, err)
+			}
+		}
+		if _, err := s.Append(assign(id, linkB, second), nil); (err == nil) != (state == StateSubmitted) {
+			t.Errorf("%s: %v", state, err)
+		}
+	}
+}

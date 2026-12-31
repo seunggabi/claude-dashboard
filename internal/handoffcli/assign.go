@@ -35,16 +35,18 @@ func runTaskAssign(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	to, other := l.Implementer, t.Designer
+	to := l.Implementer
 	if a.Role == handoff.RoleDesigner {
-		to, other = l.Designer, t.Assignee
+		to = l.Designer
 	}
 	a.Server = now.server
 	if l.Reason(now.server) == "" && now.gone(to) {
 		return result{}, Refused("task %s was not assigned: session %s has ended", id, to.Name)
 	}
-	if now.presence(st, other) == sessionEnded {
-		a.Gone = other.ID
+	for _, p := range []handoff.Party{t.Designer, t.Assignee} {
+		if now.presence(st, p) == sessionEnded {
+			a.Gone = append(a.Gone, p.ID)
+		}
 	}
 	t, made, err := in.store.AssignTask(a)
 	if err != nil {

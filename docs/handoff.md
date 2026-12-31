@@ -415,8 +415,10 @@ a session, so without an instance ID. One table in code holds this, checked unde
   party in `to` and the new link in `link`. It does not change the state. The task
   moves to that link; the old link and the replaced party are refused from then
   on, which also covers a late result.
-  - A new implementer can be assigned only while the task is `interrupted`, and
-    then accepts it. An implementer cannot take over a task by itself.
+  - A new implementer can be assigned while the task is `interrupted`, and then
+    accepts it. When the old one is gone, one can also be assigned while the task is
+    `submitted`, which it stays: a request for changes then has somebody to go to.
+    An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
   - `task assign <task> <role> <link>` names the link; the session is its end with

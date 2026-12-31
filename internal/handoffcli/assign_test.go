@@ -1,6 +1,7 @@
 package handoffcli
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -163,4 +164,53 @@ func TestTaskOfAClosedLinkGoesOn(t *testing.T) {
 		must[acceptReply](t, "task", "accept", going)
 		mustSay(t, "None", "task", "stop", cancelled)
 	})
+}
+
+// Work that was handed in goes to a new implementer only when the old one is gone.
+func TestSubmittedTaskGetsANewImplementer(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	s.session("next", "claude", repo)
+	second := must[linkReply](t, "link", "create", "design", "next").Link
+	id := s.started(designText)
+	store := projectStore(t)
+	task := func() handoff.Task {
+		st, err := store.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Task(id)
+		return task
+	}
+	move := func(link string, state handoff.TaskState, from, to handoff.Party) error {
+		_, err := store.Append(handoff.Draft{Kind: "status", Link: link, Task: id, State: state, From: from, To: to}, nil)
+		return err
+	}
+	old := task()
+	if err := move(old.Link, handoff.StateSubmitted, old.Assignee, old.Designer); err != nil {
+		t.Fatal(err)
+	}
+	assign := []string{"task", "assign", id, "implementer", second.ID}
+	refuse(t, 6, "only when session impl has ended", assign...)
+	s.tmux("kill-session", "-t", "=impl")
+	if got := must[recoverReply](t, assign...); !got.Assigned || got.Task.State != handoff.StateSubmitted || got.Unassigned != "" {
+		t.Errorf("got %+v", got)
+	}
+	size := logSize(t)
+	refuse(t, 6, "only when session next has ended", assign...)
+	now := task()
+	for _, late := range []handoff.Party{old.Assignee, now.Assignee} {
+		if err := move(old.Link, handoff.StateChangesRequested, late, old.Designer); err == nil {
+			t.Errorf("stored over the old link by %s", late.Name)
+		}
+	}
+	if err := move(now.Link, handoff.StateChangesRequested, now.Designer, now.Assignee); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(old.Link, handoff.StateSubmitted, old.Assignee, old.Designer); !errors.Is(err, handoff.ErrRefused) {
+		t.Errorf("late result of the old implementer: %v", err)
+	}
+	if logSize(t) != size+1 || task().State != handoff.StateChangesRequested || unread(t, now.Assignee.ID) != 2 {
+		t.Errorf("got %+v", task())
+	}
 }
