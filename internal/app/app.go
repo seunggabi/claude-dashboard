@@ -626,12 +626,6 @@ func (m Model) View() string {
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
 	b.WriteString(title + " " + ver + m.listNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
-	// Error
-	if m.err != nil {
-		b.WriteString(styles.Error.Render(fmt.Sprintf("  Error: %v", m.err)))
-		b.WriteString("\n")
-	}
-
 	if m.view == ViewDashboard && len(m.handoff.Notices) > 0 {
 		b.WriteString(ui.HandoffNotice(m.handoff, m.width) + "\n")
 	}
@@ -682,6 +676,13 @@ func (m Model) View() string {
 	if m.killTargets != nil {
 		b.WriteString("\n")
 		b.WriteString(styles.Confirm.Render("  " + m.confirmMsg))
+	}
+
+	// Error. Not at the top: when the key hints need two lines, the screen is too
+	// tall, and Bubble Tea leaves out its first lines.
+	if m.err != nil {
+		b.WriteString("\n")
+		b.WriteString(styles.Error.Render(fmt.Sprintf("  Error: %v", m.err)))
 	}
 
 	// Filter bar

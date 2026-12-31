@@ -275,3 +275,13 @@ func TestSlowQueryWithLinkedSessions(t *testing.T) {
 	}
 	contains(t, row(t, m, "cd-i"), "impl", "cd-d", " 2 ")
 }
+
+// An error is on the screen at every width, also where the key hints need two lines.
+func TestAnErrorIsVisible(t *testing.T) {
+	for _, width := range []int{80, 120, 200} {
+		for _, n := range []int{0, 30} {
+			m := Model{cfg: config.DefaultConfig(), sessions: managed(make([]string, n)...), width: width, height: 24, err: errors.New("broken")}
+			contains(t, screen(m), "Error: broken")
+		}
+	}
+}
