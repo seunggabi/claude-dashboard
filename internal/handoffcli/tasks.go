@@ -248,9 +248,6 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 // waitForAnswer waits until a task of the session neither waits for an answer or a
 // review nor is blocked: it can go on, or it is over.
 func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (result, error) {
-	paused := func(t handoff.Task) bool {
-		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked || t.State == handoff.StateSubmitted
-	}
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
 		if _, err := st.TaskVersion(id); err != nil {
 			return false, err
@@ -262,7 +259,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		if t.Damaged {
 			return false, fmt.Errorf("%w: task %s accepts no records", handoff.ErrDamaged, id)
 		}
-		if !paused(t) {
+		if !t.State.Waits() {
 			return true, nil
 		}
 		if l, err := st.Link(t.Link); err != nil {
@@ -283,9 +280,28 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		return result{}, err
 	}
 	t, _ := st.Task(id)
-	return answeredIn(st, t, func(w io.Writer, _ *handoff.State) {
-		fmt.Fprintf(w, "Task %s is %s. Read what was sent with: claude-dashboard handoff task show %s\n", id, t.State, id)
+	replies := st.Replies(id)
+	res, err := answeredIn(st, t, func(w io.Writer, _ *handoff.State) {
+		fmt.Fprintf(w, "Task %s is %s.\n", id, t.State)
+		for _, r := range replies {
+			title := "The designer sent"
+			switch r.Kind {
+			case handoff.KindTaskAnswer:
+				title = "Answer to question " + r.ReplyTo
+			case handoff.KindTaskResolve:
+				title = "The blocker was resolved"
+			case handoff.KindTaskChanges:
+				title = "Changes requested for result " + r.ReplyTo
+			}
+			writeQuoted(w, title, r.Text)
+		}
+		fmt.Fprintf(w, "All about the task: claude-dashboard handoff task show %s\n", id)
 	})
+	if err != nil {
+		return result{}, err
+	}
+	res.data.(map[string]any)["replies"] = list(replies)
+	return res, nil
 }
 
 // whyNone names what may keep records from a session: those of its links that
@@ -581,6 +597,11 @@ func runTaskAsk(in invocation) (result, error) {
 		return result{}, err
 	}
 	res.data.(map[string]any)["question"] = question
+	sent := res.text
+	res.text = func(w io.Writer) {
+		sent(w)
+		fmt.Fprintf(w, "The question is %s. Wait for the answer with: claude-dashboard handoff task wait %s\n", question, in.args[0])
+	}
 	return res, nil
 }
 

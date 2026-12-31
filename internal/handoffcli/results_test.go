@@ -245,10 +245,10 @@ func TestSubmitAgainstACancelAndAPause(t *testing.T) {
 		}
 		submit := s.process("impl", text, "task", "submit", id)
 		// Submitting asks git first: without a delay the other one always wins.
-		time.Sleep(time.Duration(i/2) * 150 * time.Millisecond)
+		time.Sleep(time.Duration(i/2) * 400 * time.Millisecond)
 		if against == "pause" {
 			var link linkReply
-			s.process("", "", "link", "pause", l.ID).data(&link)
+			s.process("design", "", "link", "pause", l.ID).data(&link)
 		} else {
 			st, err := projectStore(t).State()
 			if err != nil {
@@ -272,7 +272,7 @@ func TestSubmitAgainstACancelAndAPause(t *testing.T) {
 		}
 		seen[against+" "+map[bool]string{true: "after", false: "before"}[code == 0]]++
 		if against == "pause" {
-			must[linkReply](t, "link", "resume", l.ID)
+			s.as("design", func() { must[linkReply](t, "link", "resume", l.ID) })
 		}
 	}
 	t.Log(seen)

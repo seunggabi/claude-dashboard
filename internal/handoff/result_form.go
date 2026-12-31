@@ -39,6 +39,9 @@ type TestRun struct {
 	Command string    `json:"command"`
 	Run     *ExitedAt `json:"run"` // nil if it was not run
 	Note    string    `json:"note,omitempty"`
+	// Older is set when it ended before the last change of a file, as far as the
+	// times of the files tell.
+	Older bool `json:"older_than_last_change,omitempty"`
 }
 
 // ExitedAt is how and when a command ended.
@@ -297,7 +300,7 @@ func (f *resultForm) readTests(at int, items []item, text string, now time.Time,
 		case when.After(now.Add(clockSkew)):
 			add(it.line, "the time is in the future")
 		default:
-			f.Tests = append(f.Tests, TestRun{command, &ExitedAt{code, when}, m[3]})
+			f.Tests = append(f.Tests, TestRun{Command: command, Run: &ExitedAt{code, when}, Note: m[3]})
 		}
 	}
 }

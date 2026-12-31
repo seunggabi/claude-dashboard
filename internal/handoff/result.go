@@ -21,6 +21,15 @@ type Result struct {
 	By   Party     `json:"by"`
 	resultData
 	Body string `json:"body"` // the exact text
+	// Unchanged is set when the commit and the files are those of the result
+	// before, as far as can be told. The text may still say something new.
+	Unchanged bool `json:"unchanged,omitempty"`
+}
+
+// sameFiles reports whether nothing changed between two results.
+func (d resultData) sameFiles(other resultData) bool {
+	return d.Files != nil && other.Files != nil && d.Git != nil && other.Git != nil && d.Files.Digest != "" &&
+		d.Start == other.Start && d.Git.Commit == other.Git.Commit && d.Files.Digest == other.Files.Digest
 }
 
 // resultData is the data of a KindTaskSubmit record. What the text says is stored
@@ -52,6 +61,7 @@ func (s *Store) SubmitResult(ctx context.Context, in SubmitInput) (Result, Task,
 	var v DesignVersion
 	var start Start
 	started := ""
+	var before []Result
 	check := func(st *State, t Task) error {
 		id, first, err := st.resultStart(t)
 		if err != nil {
@@ -60,7 +70,7 @@ func (s *Store) SubmitResult(ctx context.Context, in SubmitInput) (Result, Task,
 		if started != "" && started != id {
 			return fmt.Errorf("%w: task %s was started again meanwhile", ErrConflict, t.ID)
 		}
-		started, start = id, first
+		started, start, before = id, first, st.Results(t.ID)
 		version, err := st.TaskVersion(t.ID)
 		if err != nil {
 			return err
@@ -92,6 +102,9 @@ func (s *Store) SubmitResult(ctx context.Context, in SubmitInput) (Result, Task,
 		return Result{}, Task{}, err
 	}
 	result, _ := readResultRecord(r)
+	if n := len(before); n > 0 {
+		result.Unchanged = result.sameFiles(before[n-1].resultData)
+	}
 	return result, t, nil
 }
 
@@ -115,13 +128,19 @@ func (s *Store) addFiles(ctx context.Context, data *resultData, in SubmitInput, 
 	if err != nil {
 		return err
 	}
-	// The rest is for the fields of the list itself.
-	room := MaxData - len(without) - 1024
+	// The rest is for the fields of the list itself and the marks of the tests.
+	room := MaxData - len(without) - 1024 - 32*len(data.Tests)
 	if room < 0 {
 		return fmt.Errorf("%w: the text of the result leaves no room for the changed files", ErrTooLarge)
 	}
-	data.Files, data.NoFiles, err = resultFiles(ctx, top, data.Git.Commit, start, paths, room)
-	return err
+	if data.Files, data.NoFiles, err = resultFiles(ctx, top, data.Git.Commit, start, paths, room); err != nil || data.Files == nil {
+		return err
+	}
+	for i, t := range data.Tests {
+		// A reported time has no part of a second.
+		data.Tests[i].Older = t.Run != nil && t.Run.Time.Before(data.Files.LastChange.Truncate(time.Second))
+	}
+	return nil
 }
 
 // resultStart returns the start that the result of a task is compared with. After
@@ -151,18 +170,31 @@ func (s *State) Results(task string) []Result {
 	var out []Result
 	for _, r := range s.taskRecords(task) {
 		if result, ok := readResultRecord(r); ok {
+			if n := len(out); n > 0 {
+				result.Unchanged = result.sameFiles(out[n-1].resultData)
+			}
 			out = append(out, result)
 		}
 	}
 	return out
 }
 
-// reviewed reports whether r is a result that the designer has answered, by asking
-// for changes or by ending the task.
-func (t Task) reviewed(r Record) bool {
-	return r.Kind == KindTaskSubmit && (t.State.Final() || slices.ContainsFunc(t.Events, func(e Event) bool {
-		return e.Seq > r.Seq && e.Kind == KindTaskChanges
-	}))
+// answered reports whether r is a record that was answered: a question by its
+// answer, a blocker when it was resolved, and a result by a change request or the
+// end of the task.
+func (t Task) answered(r Record) bool {
+	followed := func(kind string) bool {
+		return slices.ContainsFunc(t.Events, func(e Event) bool { return e.Seq > r.Seq && e.Kind == kind })
+	}
+	switch r.Kind {
+	case KindTaskQuestion:
+		return !slices.Contains(t.Open, r.ID)
+	case KindTaskBlock:
+		return followed(KindTaskResolve)
+	case KindTaskSubmit:
+		return t.State.Final() || followed(KindTaskChanges)
+	}
+	return false
 }
 
 // Review is a task whose result waits for its designer.

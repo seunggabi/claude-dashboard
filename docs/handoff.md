@@ -351,8 +351,8 @@ task, whose ID both sides use.
   must be the Git base of the version that was sent. The branch does not matter.
   Otherwise the start is refused and nothing is stored; the message shows both
   commits, how many commits lie between them and which files of the design differ.
-  The implementer asks the user and then names the commit it was shown with
-  `--head`. If the checkout has moved on since, that is a conflict. The record says
+  There are two ways on: bring the checkout to the commit of the design, or ask the
+  user and then name the commit that was shown with `--head`. If the checkout has moved on since, that is a conflict. The record says
   that the start on another commit was confirmed; like `--told-by-user` this does not
   prove who did it. A version without a Git base is not compared. Starting
   again after an interruption is compared in the same way.
@@ -413,6 +413,11 @@ task, whose ID both sides use.
   - "Evidence" has a list item for each done condition, such as `c1: ...`. A condition
     without one, or with "None", is accepted and shown as without evidence. Where the
     text names a reported command in backticks, its exit code is shown with it.
+  - A test that ended before the newest modification time of a file that changed since
+    the start is marked as older. This is a hint: a checkout sets these times too,
+    and a deleted file has none.
+  - The template can always be submitted when it is filled in briefly. In a very large
+    design it shortens the texts of the conditions and says how many commands had no room.
   - This program runs no command and never says that a test passed: exit codes, times
     and evidence are shown as reported by the implementer (`reported_tests` and
     `reported_evidence` in JSON).
@@ -448,8 +453,8 @@ task, whose ID both sides use.
 - **Outdated design:** a result is for the version that the task was sent with. When a
   newer version of that design was approved since, the result cannot be approved
   (exit code 4). The message names both versions and what kind of change there is, and
-  `task show` shows the difference. The newer version is a task of its own; this one
-  can only be sent back or cancelled. When a record that cannot be read may be such an
+  `task show` shows the difference. The newer version is a task of its own: the
+  way on is `task cancel <task>` and then sending that version. When a record that cannot be read may be such an
   approval, the task is not finished either (exit code 7).
 - **Change request:** the designer answers the latest result with a record of kind
   `task.changes`, with the result in `reply_to`. The body has a list item for each
@@ -461,19 +466,38 @@ task, whose ID both sides use.
   content differs and commands whose reported outcome (not run, or the exit code)
   differs are shown. Where there is no hash, a file is listed as one of which it cannot
   be told.
+- **Unchanged result:** the same commit and files can be submitted again after a
+  change request, since the answer may be an explanation. Both sides are told that
+  nothing has changed, as far as the hashes tell.
 - **Approving a result:** a record of kind `task.approve` from the current designer,
   with the result in `reply_to`, makes the task `done`. The implementer may have ended
   and the link may deliver nothing, since nothing is left to do there. Nothing is
   merged, committed or changed in the checkout. Approving the same result again
   changes nothing.
+  The data of the record names the result, the version and the commit, so it can be read
+  when the other records of the task were pruned.
+- **Only what was submitted:** before an approval the checkout of the task is compared
+  with the result, without the lock. A difference is refused (exit code 4) and named.
+  - When the checkout is on another commit, the designer can confirm the commit that
+    is shown with `--head`, after a look at it. The record says so. If the checkout has
+    moved on again, that is a conflict.
+  - A file that differs and is not in that commit cannot be confirmed: the
+    designer asks for changes, and it is submitted.
+  - When the checkout is gone, the commit of the result can be confirmed.
+  - Where it cannot be told (no hash, hidden files, outside git) the approval is
+    allowed, and the record and the output say that it is not known.
 - **The latest result only:** a change request and an approval name the result they
   answer. If that is not the latest one of the task, it is a conflict, decided under
-  the lock. A result that was answered is no longer unread for the designer, without a
-  read mark.
+  the lock.
+- **Answered is read:** a record that was answered is no longer unread, without a read
+  mark: a question by its answer, a blocker by `task resolve`, a result by a change
+  request or the end of the task. It stays in the history.
 - **Waiting for an answer:** the implementer can wait for one task. The wait ends
   when the task is neither `waiting_answer`, `blocked` nor `submitted` any more, also when it is
   over, and is refused (exit code 4) when the link of the task is closed, because
   no answer can come then. A result can still be approved then, so that wait goes on.
+  It prints what the designer sent (`replies` in JSON), and `task ask` prints the ID of
+  the question.
 
 | State | Next, and who may do it |
 |---|---|
@@ -559,7 +583,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task submit <task>`, filled in form on stdin | no | of the task | no |
   | `task compare <result>` | yes | yes | yes |
   | `task revise <result>`, paths and reasons on stdin | no | no | designer of the task |
-  | `task approve <result>` | no | no | designer of the task |
+  | `task approve <result> [--head <commit>]` | no | no | designer of the task |
   | `task reviews` | those of all sessions | an empty list | those it is the designer of |
 
   The time is written as `90s` or `10m`, at most `24h`; 0 looks once. Without it the wait lasts 90

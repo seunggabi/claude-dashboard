@@ -3,8 +3,10 @@ package handoffcli
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -248,9 +250,62 @@ func TestReviewRaces(t *testing.T) {
 		}
 		task, _ := st.Task(id)
 		seen[task.State]++
-		if done := task.State == handoff.StateDone; won != 1 || task.Damaged || done != (st.Approved(id) == first) || done != (len(st.ChangeRequests(id)) == 0) {
+		if done := task.State == handoff.StateDone; won != 1 || task.Damaged || done != (st.Approved(id) != nil) || done != (len(st.ChangeRequests(id)) == 0) {
 			t.Errorf("%d reviews won, %+v", won, task)
 		}
 	}
 	t.Log(seen)
+}
+
+// What the two sessions are told, as text, when questions are answered, when a
+// result has nothing new and when the checkout moved on after it.
+func TestWhatBothSidesAreTold(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	id := s.started(checkedDesign)
+	question := ""
+	s.as("impl", func() {
+		text := plainIn(t, "which one?", "task", "ask", id)
+		m := regexp.MustCompile(`The question is (\w+)\.`).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("got %s", text)
+		}
+		question = m[1]
+	})
+	s.as("design", func() {
+		if text := plain(t, "inbox", "list"); !strings.Contains(text, question) {
+			t.Errorf("not unread: %s", text)
+		}
+		plainIn(t, "the second one", "task", "answer", question)
+		if text := plain(t, "inbox", "list"); strings.Contains(text, question) {
+			t.Errorf("still unread: %s", text)
+		}
+	})
+	s.as("impl", func() {
+		if text := plain(t, "task", "wait", id); !strings.Contains(text, "Answer to question "+question) || !strings.Contains(text, "the second one") {
+			t.Errorf("got %s", text)
+		}
+	})
+	first := s.submitted(id)
+	s.as("design", func() { plainIn(t, "- `.`: why?", "task", "revise", first.ID) })
+	second := s.submitted(id)
+	if !second.Unchanged {
+		t.Errorf("got %+v", second)
+	}
+	gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "later")
+	s.as("design", func() {
+		if text := plain(t, "task", "show", id); !strings.Contains(text, "NOTHING HAS CHANGED") {
+			t.Errorf("got %s", text)
+		}
+		refuse(t, 4, "--head ", "task", "approve", second.ID)
+		refuse(t, 2, "", "task", "approve", second.ID, "--head", "")
+		out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := strings.TrimSpace(string(out))
+		if text := plain(t, "task", "approve", second.ID, "--head", head); !strings.Contains(text, "confirmed commit "+head) {
+			t.Errorf("got %s", text)
+		}
+	})
 }

@@ -1,7 +1,11 @@
 package handoff
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +21,11 @@ func submittedTask(t *testing.T) (*Store, Link, DesignInput, Task, Result) {
 		t.Fatal(err)
 	}
 	return s, l, in, task, r
+}
+
+func approve(s *Store, result string, by Party, head string) (Task, error) {
+	t, _, err := s.ApproveResult(context.Background(), ApproveInput{Result: result, By: by, Head: head})
+	return t, err
 }
 
 const changesText = "Please:\n\n- `a`: handle an\n  empty list\n- `.` - run gofmt\n"
@@ -85,7 +94,7 @@ func TestRequestChanges(t *testing.T) {
 	if err := ask(first.ID, l.Designer); !errors.Is(err, ErrConflict) {
 		t.Errorf("asked twice: %v", err)
 	}
-	if _, err := s.ApproveResult(first.ID, l.Designer); !errors.Is(err, ErrConflict) {
+	if _, err := approve(s, first.ID, l.Designer, ""); !errors.Is(err, ErrConflict) {
 		t.Errorf("approved after the request: %v", err)
 	}
 
@@ -103,7 +112,7 @@ func TestRequestChanges(t *testing.T) {
 	if err := ask(first.ID, l.Designer); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), second.ID) {
 		t.Errorf("changes for an old result: %v", err)
 	}
-	if _, err := s.ApproveResult(first.ID, l.Designer); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), second.ID) {
+	if _, err := approve(s, first.ID, l.Designer, ""); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), second.ID) {
 		t.Errorf("approval of an old result: %v", err)
 	}
 	if now, _ := mustState(t, s).Task(task.ID); now.State != StateSubmitted || now.Result != second.ID || !unread(second.ID) {
@@ -114,7 +123,7 @@ func TestRequestChanges(t *testing.T) {
 func TestApproveAResult(t *testing.T) {
 	s, l, in, task, r := submittedTask(t)
 	for _, by := range []Party{l.Implementer, user, {ID: NewID(), Role: RoleDesigner}, {ID: l.Designer.ID, Role: RoleImplementer}} {
-		if _, err := s.ApproveResult(r.ID, by); !errors.Is(err, ErrRefused) {
+		if _, err := approve(s, r.ID, by, ""); !errors.Is(err, ErrRefused) {
 			t.Errorf("by %+v: %v", by, err)
 		}
 	}
@@ -124,7 +133,7 @@ func TestApproveAResult(t *testing.T) {
 	}
 	before := files(t, in.Dir)
 	for range 2 {
-		got, err := s.ApproveResult(r.ID, l.Designer)
+		got, err := approve(s, r.ID, l.Designer, "")
 		if err != nil || got.State != StateDone {
 			t.Fatalf("%s, %v", got.State, err)
 		}
@@ -133,14 +142,153 @@ func TestApproveAResult(t *testing.T) {
 		t.Error("the approval changed the checkout or the repository")
 	}
 	st := mustState(t, s)
-	if st.Approved(task.ID) != r.ID || len(st.Reviews("")) != 0 || slices.ContainsFunc(st.Unread(l.Designer.ID), func(u Record) bool { return u.ID == r.ID }) {
-		t.Errorf("approved %q, %+v", st.Approved(task.ID), st.Reviews(""))
+	if st.Approved(task.ID) == nil || *st.Approved(task.ID) != (ResultApproval{Result: r.ID, Version: r.Version, Commit: headOf(t, in.Dir)}) || len(st.Reviews("")) != 0 || slices.ContainsFunc(st.Unread(l.Designer.ID), func(u Record) bool { return u.ID == r.ID }) {
+		t.Errorf("approved %+v, %+v", st.Approved(task.ID), st.Reviews(""))
 	}
 	if n := len(st.Records); st.Records[n-1].Kind != KindTaskApprove || st.Records[n-2].Kind == KindTaskApprove || st.Records[n-1].To != l.Implementer {
 		t.Errorf("got %+v", st.Records[n-1])
 	}
 	if _, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID)); !errors.Is(err, ErrConflict) {
 		t.Errorf("a late result: %v", err)
+	}
+}
+
+// An approval is for what was submitted and nothing later.
+func TestApproveWhatWasSubmitted(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	write(t, "1", in.Dir, "a")
+	write(t, "1", in.Dir, "x.key")
+	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := headOf(t, in.Dir)
+	refused := func(head string, kind error, want ...string) {
+		t.Helper()
+		_, err := approve(s, r.ID, l.Designer, head)
+		if !errors.Is(err, kind) {
+			t.Fatalf("got %v, want %v", err, kind)
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%v lacks %q", err, w)
+			}
+		}
+	}
+	write(t, "2", in.Dir, "a")
+	write(t, "2", in.Dir, "later")
+	refused("", ErrRefused, `"a", "later"`, "ask for changes")
+	refused(old, ErrRefused, `"a", "later"`)
+	if err := os.Remove(filepath.Join(in.Dir, "later")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, in.Dir, "add", "a")
+	git(t, in.Dir, "commit", "-q", "-m", "other content")
+	head := headOf(t, in.Dir)
+	refused("", ErrRefused, old, head, `different: "a"`, "--head "+head)
+	refused(old, ErrConflict)
+	write(t, "3", in.Dir, "a")
+	refused(head, ErrRefused, `"a"`)
+	write(t, "1", in.Dir, "a")
+	git(t, in.Dir, "commit", "-q", "-a", "-m", "what was submitted")
+	head = headOf(t, in.Dir)
+	refused("", ErrRefused, "with the same files")
+	if _, err := approve(s, r.ID, l.Designer, head); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustState(t, s).Approved(task.ID); got == nil || *got != (ResultApproval{r.ID, r.Version, head, true, "no_hash"}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestApproveWithoutTheCheckout(t *testing.T) {
+	s, l, in, _, r := submittedTask(t)
+	head := headOf(t, in.Dir)
+	if err := os.Rename(in.Dir, in.Dir+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "--head "+head) {
+		t.Errorf("got %v", err)
+	}
+	if got, err := approve(s, r.ID, l.Designer, head); err != nil || got.State != StateDone {
+		t.Errorf("%s, %v", got.State, err)
+	}
+}
+
+func TestUnchangedResultAndOldTests(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	write(t, "1", in.Dir, "a")
+	give := func(when time.Time) Result {
+		t.Helper()
+		text := strings.Replace(filledForm(t, s, task.ID), "`go test ./...`: not run", "`go test ./...`: exit 0, "+when.UTC().Format(time.RFC3339), 1)
+		r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if all := mustState(t, s).Results(task.ID); !reflect.DeepEqual(all[len(all)-1], r) {
+			t.Errorf("read again: %+v", all)
+		}
+		enter(t, s, l, task.ID, StateChangesRequested, l.Designer, l.Implementer)
+		return r
+	}
+	now := time.Now()
+	if r := give(now); r.Unchanged || r.Tests[0].Older {
+		t.Errorf("got %+v", r)
+	}
+	if r := give(now.Add(-time.Hour)); !r.Unchanged || !r.Tests[0].Older {
+		t.Errorf("the same again: %+v", r)
+	}
+	write(t, "2", in.Dir, "a")
+	if r := give(now); r.Unchanged {
+		t.Errorf("another file: %+v", r)
+	}
+	git(t, in.Dir, "commit", "-q", "--allow-empty", "-m", "x")
+	if r := give(now); r.Unchanged {
+		t.Errorf("another commit: %+v", r)
+	}
+}
+
+func TestAnsweredRecordsAreRead(t *testing.T) {
+	s, l, _, task := startedTask(t)
+	unread := func() (kinds []string) {
+		for _, r := range mustState(t, s).Unread(l.Designer.ID) {
+			if r.Kind != KindTaskAccept {
+				kinds = append(kinds, r.Kind)
+			}
+		}
+		return kinds
+	}
+	ask := func(text string) string {
+		t.Helper()
+		id, _, err := s.AskQuestion(task.ID, l.Server, l.Implementer, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	one, two := ask("one"), ask("two")
+	for i, q := range []string{one, two} {
+		if n := len(unread()); n != 2-i {
+			t.Errorf("%d unread questions", n)
+		}
+		if _, err := s.AnswerQuestion(q, l.Server, l.Designer, "yes"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := mustState(t, s).Replies(task.ID); len(got) != 2 || got[0].ReplyTo != one || got[1].Text != "yes" {
+		t.Errorf("replies: %+v", got)
+	}
+	if _, err := s.ReportBlocker(task.ID, l.Server, l.Implementer, "a\nb"); err != nil {
+		t.Fatal(err)
+	}
+	if got := unread(); !slices.Equal(got, []string{KindTaskBlock}) || len(mustState(t, s).Replies(task.ID)) != 0 {
+		t.Errorf("got %q", got)
+	}
+	if _, err := s.ResolveBlocker(task.ID, l.Server, l.Designer, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustState(t, s).Replies(task.ID); len(unread()) != 0 || len(got) != 1 || got[0].Text != "done" {
+		t.Errorf("got %q, %+v", unread(), got)
 	}
 }
 
@@ -154,10 +302,10 @@ func TestReviewByANewDesigner(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustAppend(t, s, assign(task.ID, next.ID, next.Designer))
-	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrRefused) {
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) {
 		t.Errorf("the old designer: %v", err)
 	}
-	if got, err := s.ApproveResult(r.ID, next.Designer); err != nil || got.State != StateDone {
+	if got, err := approve(s, r.ID, next.Designer, ""); err != nil || got.State != StateDone {
 		t.Errorf("the new designer: %s, %v", got.State, err)
 	}
 }
@@ -173,7 +321,7 @@ func TestResultForAnOutdatedDesign(t *testing.T) {
 	if _, err := s.ApproveDesign(draft.ID, user, false); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.ApproveResult(r.ID, l.Designer)
+	_, err := approve(s, r.ID, l.Designer, "")
 	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("got %v", err)
 	}
@@ -192,7 +340,7 @@ func TestResultForAnOutdatedDesign(t *testing.T) {
 
 	// What approved the newer version cannot be read.
 	corrupt(t, s, st.Records[len(st.Records)-1].ID)
-	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), "as a new design") {
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), "as a new design") {
 		t.Errorf("a damaged approval: %v", err)
 	}
 }
@@ -205,7 +353,7 @@ func TestResultWhenTheNewerDesignCannotBeUsed(t *testing.T) {
 		t.Errorf("not approved: %+v, %v", d, err)
 	}
 	mustAppend(t, s, Draft{Kind: KindApproval, From: user, ReplyTo: newer.ID, Data: []byte("{}")})
-	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), newer.ID) {
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), newer.ID) {
 		t.Errorf("got %v", err)
 	}
 }

@@ -18,6 +18,8 @@ type ResultDiff struct {
 	// NotListed is set when a result had no room for all its files: others may
 	// have changed, and one that is in Files only for one side may be the same.
 	NotListed bool `json:"not_listed,omitempty"`
+	// Unchanged is as in Result.
+	Unchanged bool `json:"unchanged,omitempty"`
 	// OtherStart is set when the results are compared with different starts.
 	OtherStart bool `json:"other_start,omitempty"`
 }
@@ -58,7 +60,7 @@ func (s *State) CompareResult(id string) (ResultDiff, error) {
 }
 
 func diffResults(a, b Result) ResultDiff {
-	d := ResultDiff{From: a.ID, To: b.ID, Files: []FileDiff{}, Tests: diffTests(a.Tests, b.Tests), OtherStart: a.Start != b.Start}
+	d := ResultDiff{From: a.ID, To: b.ID, Files: []FileDiff{}, Unchanged: b.sameFiles(a.resultData), Tests: diffTests(a.Tests, b.Tests), OtherStart: a.Start != b.Start}
 	if a.Files == nil || b.Files == nil {
 		if d.NoFiles = a.NoFiles; b.Files == nil {
 			d.NoFiles = b.NoFiles
@@ -66,7 +68,13 @@ func diffResults(a, b Result) ResultDiff {
 		return d
 	}
 	d.NotListed = a.Files.NotListed+b.Files.NotListed > 0
-	before, after := a.Files.byName(), b.Files.byName()
+	d.Files = diffFiles(a.Files, b.Files)
+	return d
+}
+
+func diffFiles(a, b *ResultFiles) []FileDiff {
+	before, after := a.byName(), b.byName()
+	out := []FileDiff{}
 	names := maps.Clone(before)
 	maps.Copy(names, after)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
@@ -78,9 +86,9 @@ func diffResults(a, b Result) ResultDiff {
 				continue
 			}
 		}
-		d.Files = append(d.Files, f)
+		out = append(out, f)
 	}
-	return d
+	return out
 }
 
 func (f *ResultFiles) byName() map[string]*ResultFile {

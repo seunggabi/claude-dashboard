@@ -29,7 +29,7 @@ var commands = map[string]command{
 	"task reviews":   {summary: "List the results that wait for your review; outside tmux those of all sessions", run: runTaskReviews},
 	"task compare":   {args: "<result>", summary: "Show the files and test results that changed since the result before", run: runTaskCompare},
 	"task revise":    {args: "<result>", summary: "Ask for changes: a list of paths and reasons on stdin", run: runTaskRevise},
-	"task approve":   {args: "<result>", summary: "Accept exactly this result, which ends the task; nothing is merged", run: runTaskApprove},
+	"task approve":   {args: "<result> [--head <commit>]", summary: "Accept exactly this result, which ends the task; nothing is merged", run: runTaskApprove},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"inbox list": {args: "[--after <cursor>] [--limit <n>]", summary: "List your unread records and mark none; outside tmux those of all sessions", run: runInboxList},

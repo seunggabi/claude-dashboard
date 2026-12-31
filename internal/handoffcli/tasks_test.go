@@ -382,7 +382,7 @@ func TestAcceptOnAnotherCommit(t *testing.T) {
 	head := strings.TrimSpace(string(out))
 	size := logSize(t)
 	s.as("impl", func() {
-		refuse(t, 4, "confirm this commit: "+head, "task", "accept", task.ID)
+		refuse(t, 4, "bring this checkout to the commit of the design or, if the user agrees to start here, repeat the command with --head "+head, "task", "accept", task.ID)
 		refuse(t, 6, head, "task", "accept", task.ID, "--head", strings.Repeat("a", 40))
 		for _, args := range [][]string{{"--head"}, {"--head", ""}, {"--x"}} {
 			refuse(t, 2, "", append([]string{"task", "accept", task.ID}, args...)...)

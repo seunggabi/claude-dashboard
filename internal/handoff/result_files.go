@@ -2,7 +2,10 @@ package handoff
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -34,6 +37,11 @@ type ResultFiles struct {
 	// EarlierUnknown is how many files that were changed before the start were not
 	// recorded then. They may be among Changed.
 	EarlierUnknown int `json:"earlier_unknown,omitempty"`
+	// Digest stands for the names and contents in both lists, also those not listed.
+	Digest string `json:"digest"`
+	// LastChange is the newest time of a file in Changed that is there, as the file
+	// system tells it.
+	LastChange time.Time `json:"last_change,omitzero"`
 	// Hidden is how many files git was told not to look at (assume-unchanged,
 	// skip-worktree). They are not in the lists, changed or not. A file that a
 	// sparse checkout left out does not count.
@@ -213,6 +221,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 	defer root.Close()
 	list := &ResultFiles{Base: base, EarlierUnknown: start.Changes.NotListed}
 	left := maxHashed
+	digest := sha256.New()
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -279,12 +288,17 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		if r.Outside {
 			list.Outside++
 		}
+		fmt.Fprintf(digest, "%q %t %q %q\n", name, r.exists(), r.Kind, r.Hash)
+		if info, err := root.Lstat(name); err == nil && !same && info.ModTime().After(list.LastChange) {
+			list.LastChange = info.ModTime().UTC()
+		}
 		if same {
 			list.Earlier = append(list.Earlier, r)
 		} else {
 			list.Changed = append(list.Changed, r)
 		}
 	}
+	list.Digest = hex.EncodeToString(digest.Sum(nil))
 	slices.SortStableFunc(list.Changed, outsideFirst)
 	slices.SortStableFunc(list.Earlier, outsideFirst)
 	total := len(list.Changed) + len(list.Earlier)

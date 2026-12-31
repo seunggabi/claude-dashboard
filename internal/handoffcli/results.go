@@ -128,6 +128,9 @@ func writeResults(w io.Writer, results []handoff.Result, v handoff.DesignVersion
 // Exit codes and evidence are always said to be reported: nobody has checked them.
 func writeResult(w io.Writer, r handoff.Result, v handoff.DesignVersion) {
 	fmt.Fprintf(w, "Result %s, submitted %s for design version %s\n", r.ID, r.Time.Local().Format(time.DateTime), r.Version)
+	if r.Unchanged {
+		fmt.Fprintln(w, unchanged)
+	}
 	writeQuoted(w, "Summary", r.Summary)
 
 	fmt.Fprintln(w, "Commands, as the implementer reports them; nothing was run to check this:")

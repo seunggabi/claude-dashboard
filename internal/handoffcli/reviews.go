@@ -42,6 +42,14 @@ func runTaskRevise(in invocation) (result, error) {
 }
 
 func runTaskApprove(in invocation) (result, error) {
+	if err := noEmpty(in.args); err != nil {
+		return result{}, err
+	}
+	args, head, _, err := valueOption(in.args, "--head")
+	if err != nil {
+		return result{}, err
+	}
+	in.args = args
 	id, task, _, err := oneResult(in)
 	if err != nil {
 		return result{}, err
@@ -53,17 +61,20 @@ func runTaskApprove(in invocation) (result, error) {
 	if who.user {
 		return result{}, Refused("only the designer session of task %s can approve its result", task)
 	}
-	t, err := in.store.ApproveResult(id, handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner})
+	t, approval, err := in.store.ApproveResult(in.ctx, handoff.ApproveInput{
+		Result: id, Head: head, By: handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleDesigner},
+	})
 	if err != nil {
 		return result{}, err
 	}
 	res, err := answered(in, t, func(w io.Writer, _ *handoff.State) {
 		fmt.Fprintf(w, "Task %s is %s with result %s. Nothing was merged or committed.\n", t.ID, t.State, id)
+		writeApproval(w, approval)
 	})
 	if err != nil {
 		return result{}, err
 	}
-	res.data.(map[string]any)["approved"] = id
+	res.data.(map[string]any)["approved"] = approval
 	return res, nil
 }
 
@@ -81,6 +92,9 @@ func runTaskCompare(in invocation) (result, error) {
 
 func writeResultDiff(w io.Writer, d handoff.ResultDiff) {
 	fmt.Fprintf(w, "From result %s to result %s\n", d.From, d.To)
+	if d.Unchanged {
+		fmt.Fprintln(w, unchanged)
+	}
 	if d.OtherStart {
 		fmt.Fprintln(w, "The work was started again in another checkout, so the two are not compared with the same start.")
 	}
@@ -121,6 +135,8 @@ func writeResultDiff(w io.Writer, d handoff.ResultDiff) {
 	}
 }
 
+const unchanged = "NOTHING HAS CHANGED since the result before: the commit and the files are the same, as far as can be told."
+
 // outcome is what is reported about a command; nil if it is not named.
 func outcome(t *handoff.TestRun) string {
 	switch {
@@ -129,15 +145,29 @@ func outcome(t *handoff.TestRun) string {
 	case t.Run == nil:
 		return "NOT RUN"
 	}
-	return fmt.Sprintf("exit %d at %s", t.Run.ExitCode, t.Run.Time.Local().Format(time.DateTime))
+	text := fmt.Sprintf("exit %d at %s", t.Run.ExitCode, t.Run.Time.Local().Format(time.DateTime))
+	if t.Older {
+		text += ", OLDER THAN THE LAST CHANGE OF A FILE"
+	}
+	return text
 }
 
-func writeReview(w io.Writer, changes []handoff.ChangeRequest, approved string) {
+func writeApproval(w io.Writer, a handoff.ResultApproval) {
+	if a.Confirmed {
+		fmt.Fprintf(w, "The designer confirmed commit %s for it.\n", cell(a.Commit))
+	}
+	if a.Unknown != "" {
+		fmt.Fprintf(w, "It is not known for all files that they were still as submitted (%s).\n", cell(a.Unknown))
+	}
+}
+
+func writeReview(w io.Writer, changes []handoff.ChangeRequest, approved *handoff.ResultApproval) {
 	for _, c := range changes {
 		writeQuoted(w, "Changes requested for result "+c.Result+", "+c.Time.Local().Format(time.DateTime), c.Body)
 	}
-	if approved != "" {
-		fmt.Fprintf(w, "The designer approved result %s.\n", approved)
+	if approved != nil {
+		fmt.Fprintf(w, "The designer approved result %s for design version %s.\n", approved.Result, approved.Version)
+		writeApproval(w, *approved)
 	}
 }
 
