@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,8 +54,8 @@ func announcer(cfg *config.Config) func(ui.Handoff) {
 
 // announce sends one notification for each thing that is new since the last call
 // by any claude-dashboard of this user: the dashboard and "status", which the tmux
-// status bar runs, both call it. dir holds the last sequence for each project. The
-// first call for a project only notes where it stands.
+// status bar runs, both call it. dir holds the last sequence for each project and the
+// print of its log. The first call for a project only notes where it stands.
 //
 // A text names two sessions as tmux does, and nothing that a record says.
 func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
@@ -71,14 +72,13 @@ func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
 	}
 	for _, news := range h.News {
 		file := filepath.Join(dir, "handoff-"+news.Project)
-		data, _ := os.ReadFile(file)
-		seen, err := strconv.ParseUint(string(data), 10, 64)
-		if err == nil && seen == news.Last {
+		seen, print, err := announced(file)
+		if err == nil && seen == news.Last && print == news.Print {
 			continue
 		}
 		// Written before the notification: rather none than the same one again
 		// and again when this fails.
-		if os.WriteFile(file, []byte(strconv.FormatUint(news.Last, 10)), 0o600) != nil || err != nil {
+		if os.WriteFile(file, []byte(fmt.Sprintln(news.Last, news.Print)), 0o600) != nil || err != nil {
 			continue
 		}
 		sent := map[string]bool{}
@@ -96,6 +96,17 @@ func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
 	}
 }
 
+// announced reads what announce noted for a project.
+func announced(file string) (seen uint64, print string, err error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return 0, "", err
+	}
+	last, print, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
+	seen, err = strconv.ParseUint(last, 10, 64)
+	return seen, print, err
+}
+
 // announceFromStatus is for "claude-dashboard status": a user who is attached to a
 // session has no dashboard open that could tell.
 func announceFromStatus(client *tmux.Client, sessions []session.Session) {
@@ -104,6 +115,15 @@ func announceFromStatus(client *tmux.Client, sessions []session.Session) {
 	if tell == nil || loader == nil {
 		return
 	}
-	loader.tell, loader.wait = tell, time.Second
+	loader.tell, loader.skip, loader.wait = tell, announcedIn(cacheDir()), time.Second
 	loader.load(context.Background(), sessions)
+}
+
+// announcedIn returns the skip of a loader that only looks for news: a log with the
+// print that was noted holds none.
+func announcedIn(dir string) func(project, print string) bool {
+	return func(project, print string) bool {
+		_, noted, err := announced(filepath.Join(dir, "handoff-"+project))
+		return err == nil && noted == print
+	}
 }

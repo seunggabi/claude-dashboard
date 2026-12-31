@@ -23,6 +23,7 @@ type Handoff struct {
 type HandoffNews struct {
 	Project string // ID
 	Last    uint64 // the last sequence in the log
+	Print   string // as in HandoffProject
 	Events  []HandoffEvent
 }
 
@@ -144,6 +145,7 @@ type HandoffProject struct {
 	ID    string
 	Path  string
 	State *handoff.State // the last one that could be read, or nil
+	Print string         // tells this state of the log from later ones, "" if nothing does
 	Err   error          // why there is no newer one
 }
 
@@ -185,7 +187,7 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 }
 
 func (p HandoffProject) news(live HandoffLive) HandoffNews {
-	news := HandoffNews{Project: p.ID}
+	news := HandoffNews{Project: p.ID, Print: p.Print}
 	for _, r := range p.State.Records {
 		news.Last = max(news.Last, r.Seq)
 	}

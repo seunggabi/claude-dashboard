@@ -2,9 +2,8 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,8 +35,28 @@ type handoffLoader struct {
 	live func(context.Context) (ui.HandoffLive, error)
 	tell func(ui.Handoff) // sends notifications; may be nil
 
-	last    map[string]*handoff.State // by project ID
-	running map[string]chan stateResult
+	// skip reports whether nothing is new since this print of a project; may be
+	// nil. The project is then left out.
+	skip func(project, print string) bool
+
+	last    map[string]known // by project ID
+	running map[string]reading
+
+	// What the last look showed, and what it was made from.
+	projects []ui.HandoffProject
+	seen     ui.HandoffLive
+	shown    ui.Handoff
+}
+
+// known is a state with the print of the log that was taken before it was read.
+type known struct {
+	state *handoff.State
+	print string
+}
+
+type reading struct {
+	print  string
+	result chan stateResult
 }
 
 type stateResult struct {
@@ -80,12 +99,13 @@ func liveInstances(ctx context.Context, client *tmux.Client) (ui.HandoffLive, er
 // load reads the mailbox of every project that has one and has it turned on.
 // Without one it asks nobody anything.
 func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) HandoffMsg {
-	if _, err := os.Lstat(l.root); errors.Is(err, fs.ErrNotExist) {
+	if allOff(l.root) {
+		l.last = nil
 		return HandoffMsg{}
 	}
 	var projects []ui.HandoffProject
 	seen := map[string]bool{}
-	last := map[string]*handoff.State{}
+	last := map[string]known{}
 	for _, s := range sessions {
 		if !s.Managed || !filepath.IsAbs(s.Path) || seen[s.Path] {
 			continue
@@ -101,16 +121,29 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 		if err == nil && !on {
 			continue
 		}
-		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: l.last[id], Err: err}
+		before := l.last[id]
+		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: before.state, Err: err}
 		if err == nil {
-			if r := l.read(store); r.err != nil {
-				p.Err = r.err
+			print := logPrint(filepath.Join(l.root, id), time.Now())
+			if print != "" && l.skip != nil && l.skip(id, print) {
+				continue
+			}
+			if print == "" || print != before.print {
+				before.print = "" // of a state that is no longer the newest
+				if r := l.read(store, print); r.err != nil {
+					p.Err = r.err
+				} else {
+					p.State = r.state
+					if !readAgain(r.state) {
+						p.Print = print
+					}
+				}
 			} else {
-				p.State = r.state
+				p.Print = print
 			}
 		}
 		if p.State != nil {
-			last[id] = p.State
+			last[id] = known{p.State, p.Print}
 		}
 		projects = append(projects, p)
 	}
@@ -122,35 +155,57 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 	if err != nil {
 		return HandoffMsg{Err: err}
 	}
-	h := ui.NewHandoff(projects, live)
-	if l.tell != nil {
-		l.tell(h)
+	if !l.sameAs(projects, live) {
+		l.projects, l.seen, l.shown = projects, live, ui.NewHandoff(projects, live)
 	}
-	return HandoffMsg{Handoff: h}
+	if l.tell != nil {
+		l.tell(l.shown)
+	}
+	return HandoffMsg{Handoff: l.shown}
 }
 
-// read is State with a limit on the wait. A read that takes longer goes on, and
-// the next look takes its result instead of starting another one.
-func (l *handoffLoader) read(store *handoff.Store) stateResult {
+// sameAs reports whether the last look was made from the same.
+func (l *handoffLoader) sameAs(projects []ui.HandoffProject, live ui.HandoffLive) bool {
+	return l.shown.Rows != nil && live.Server == l.seen.Server && maps.Equal(live.Sessions, l.seen.Sessions) &&
+		slices.EqualFunc(projects, l.projects, func(a, b ui.HandoffProject) bool {
+			return a.ID == b.ID && a.Path == b.Path && a.State == b.State && a.Print == b.Print && a.Err == nil && b.Err == nil
+		})
+}
+
+// readAgain reports whether a file could not be read. That can end without a
+// change to the file.
+func readAgain(st *handoff.State) bool {
+	return slices.ContainsFunc(st.Damaged, func(d handoff.Damaged) bool { return d.Reason == "cannot be read" })
+}
+
+// read is State with a limit on the wait. print was taken just before. A read that
+// takes longer goes on, and the next look waits for it instead of starting another
+// one. It takes the result only if the log is still the same.
+func (l *handoffLoader) read(store *handoff.Store, print string) stateResult {
 	id := store.ProjectID()
-	c := l.running[id]
-	if c == nil {
-		c = make(chan stateResult, 1)
-		go func() {
-			state, err := store.State()
-			c <- stateResult{state, err}
-		}()
-	}
-	select {
-	case r := <-c:
-		delete(l.running, id)
-		return r
-	case <-time.After(l.wait):
-		if l.running == nil {
-			l.running = map[string]chan stateResult{}
+	timeout := time.After(l.wait)
+	for {
+		run, old := l.running[id]
+		if !old {
+			run = reading{print, make(chan stateResult, 1)}
+			go func() {
+				state, err := store.State()
+				run.result <- stateResult{state, err}
+			}()
 		}
-		l.running[id] = c
-		return stateResult{err: handoff.ErrBusy}
+		select {
+		case r := <-run.result:
+			delete(l.running, id)
+			if !old || print != "" && run.print == print {
+				return r
+			}
+		case <-timeout:
+			if l.running == nil {
+				l.running = map[string]reading{}
+			}
+			l.running[id] = run
+			return stateResult{err: handoff.ErrBusy}
+		}
 	}
 }
 
