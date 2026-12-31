@@ -465,10 +465,74 @@ func TestRejectATask(t *testing.T) {
 	})
 }
 
+// refuseAnswers tries to accept and to reject a task.
+func (s *testServer) refuseAnswers(exit int, text, task string) {
+	s.t.Helper()
+	s.as("impl", func() {
+		s.t.Helper()
+		refuse(s.t, exit, text, "task", "accept", task)
+		if code, r := reject(s.t, "reason", task); code != exit || !strings.Contains(r.Error.Message, text) {
+			s.t.Errorf("reject: exit %d, %+v; want exit %d with %q", code, r.Error, exit, text)
+		}
+	})
+}
+
+func TestNoAnswerOverALinkThatDoesNotDeliver(t *testing.T) {
+	s, _ := newProject(t)
+	link := func() string { return must[linkReply](t, "link", "create", "design", "impl").Link.ID }
+	readable := func(task string) {
+		t.Helper()
+		if got := must[showReply](t, "task", "show", task); got.Task.State != handoff.StateSent {
+			t.Errorf("got %+v", got.Task)
+		}
+	}
+	design := func(condition string) string { return strings.Replace(designText, "- B", "- "+condition, 1) }
+
+	// The end of a damaged pause is not known.
+	l, task := link(), s.newTask(designText).ID
+	must[linkReply](t, "link", "pause", l)
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	must[linkReply](t, "link", "resume", l)
+	damage(t, st.Records[len(st.Records)-1].ID)
+	s.refuseAnswers(4, "suspended", task)
+	readable(task)
+	s.as("impl", func() {
+		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || !strings.Contains(got[0].Blocked, "suspended") {
+			t.Errorf("got %+v", got)
+		}
+	})
+
+	must[linkReply](t, "link", "close", l)
+	s.refuseAnswers(4, "closed", task)
+	readable(task)
+
+	// Without its first record a link is not known at all.
+	l, task = link(), s.newTask(design("C")).ID
+	damage(t, l)
+	s.refuseAnswers(7, l, task)
+	readable(task)
+	s.as("impl", func() { refuse(t, 4, "not the implementer of an open link", "task", "wait") })
+
+	link()
+	task = s.newTask(design("D")).ID
+	damaged := s.newTask(design("E")).ID
+	damage(t, damaged)
+	s.refuseAnswers(7, damaged, damaged)
+	started := s.newTask(design("F")).ID
+	s.as("impl", func() { must[acceptReply](t, "task", "accept", started) })
+	s.refuseAnswers(6, "is accepted", started)
+	s.tmux("kill-session", "-t", "=design")
+	s.refuseAnswers(4, "session design has ended", task)
+	readable(task)
+}
+
 // damage overwrites the record with this ID.
 func damage(t *testing.T, id string) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", "*", "log", "*-"+id+"-*"))
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", "*", "log", strings.Repeat("[0-9]", 12)+"-"+id+"-*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("%v, %v", files, err)
 	}
