@@ -111,8 +111,9 @@ func (v *viewer) until(name, want string, ok func(screen string) bool) string {
 }
 
 // keys presses keys one after the other. Letters that the dashboard reads together
-// count as pasted text, however long the pause between them was. So wait for what a
-// letter does before the next one, or use a key such as Down, which stays a key.
+// count as pasted text, except for j and k alone, however long the pause between them
+// was. So wait for what a letter does before the next one, or use a key such as Down,
+// which stays a key.
 func (v *viewer) keys(keys ...string) {
 	for _, k := range keys {
 		v.do("send-keys", "-t", "view", k)

@@ -305,6 +305,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleFilterKey(msg)
 	}
 
+	// Letters that wait together, as after a stall, are one message for Bubble Tea.
+	// Only the ones that move are taken apart: a terminal without bracketed paste
+	// sends pasted text in the same way.
+	if len(msg.Runes) > 1 && !msg.Paste && !msg.Alt && m.view != ViewCreate && strings.Trim(string(msg.Runes), "jk") == "" {
+		var cmds []tea.Cmd
+		for _, r := range msg.Runes {
+			next, cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			m = next.(Model)
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+	}
+
 	// View-specific
 	switch m.view {
 	case ViewDashboard:
