@@ -527,6 +527,60 @@ func TestRejectATask(t *testing.T) {
 	})
 }
 
+type askReply struct {
+	Task     sentInfo `json:"task"`
+	Question string   `json:"question"`
+}
+
+// ask sends a question of the implementer and returns its ID.
+func (s *testServer) ask(task, text string) string {
+	s.t.Helper()
+	var got askReply
+	s.as("impl", func() {
+		if err := json.Unmarshal(mustSay(s.t, text, "task", "ask", task).Data, &got); err != nil {
+			s.t.Fatal(err)
+		}
+	})
+	if got.Task.State != handoff.StateWaitingAnswer || got.Question == "" {
+		s.t.Errorf("got %+v", got)
+	}
+	return got.Question
+}
+
+func TestAskAboutATask(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	sent := s.newTask(designText).ID
+	task := s.started(strings.Replace(designText, "- B", "- C", 1))
+	cmd := []string{"task", "ask", task}
+	refuseText(t, 4, "only the implementer session", cmd...)
+	s.as("design", func() { refuseText(t, 4, "only its implementer", cmd...) })
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("impl", func() { refuseText(t, 4, "paused", cmd...) })
+	must[linkReply](t, "link", "resume", l.ID)
+	s.as("impl", func() {
+		refuseText(t, 2, "empty", "task", "ask", "")
+		refuseText(t, 5, "", "task", "ask", handoff.NewID())
+		refuseText(t, 6, "is sent", "task", "ask", sent)
+		if code, _ := say(t, "", cmd...); code != 2 {
+			t.Errorf("exit %d", code)
+		}
+	})
+	first, second := s.ask(task, "Which port?\x1b[1m"), s.ask(task, "And TLS?")
+	s.as("impl", func() { refuseText(t, 6, "waiting_answer", "task", "progress", task) })
+	s.as("design", func() {
+		if got := must[showReply](t, "task", "show", task).Task; len(got.Questions) != 2 || got.Questions[0].ID != first || got.Questions[1].ID != second {
+			t.Errorf("got %+v", got.Questions)
+		}
+		if text := plain(t, "task", "show", task); !strings.Contains(text, "Question "+first+":\n| Which port?\\x1b[1m\n") {
+			t.Errorf("got %s", text)
+		}
+	})
+	if got := must[showReply](t, "task", "show", sent).Task; got.State != handoff.StateSent {
+		t.Errorf("another task was paused: %+v", got)
+	}
+}
+
 // refuseAnswers tries to accept and to reject a task.
 func (s *testServer) refuseAnswers(exit int, text, task string) {
 	s.t.Helper()

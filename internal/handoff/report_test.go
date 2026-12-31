@@ -2,6 +2,8 @@ package handoff
 
 import (
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -70,5 +72,60 @@ func TestProgress(t *testing.T) {
 	enter(t, s, l, task.ID, StateSubmitted, l.Implementer, l.Designer)
 	if err := report(l.Implementer, body); !errors.Is(err, ErrConflict) {
 		t.Errorf("after the result: %v", err)
+	}
+}
+
+func TestQuestionsPauseOneTask(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	in.Body = designBody("another", []string{"a"}, []string{"A"})
+	v := mustSave(t, s, in)
+	if _, err := s.ApproveDesign(v.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+	if err == nil {
+		other, err = accept(s, other.ID, l.Server, l.Implementer, in.Dir)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AskQuestion(task.ID, l.Server, l.Implementer, " \n"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty: %v", err)
+	}
+	for _, by := range []Party{l.Designer, user} {
+		if _, _, err := s.AskQuestion(task.ID, l.Server, by, "?"); !errors.Is(err, ErrRefused) {
+			t.Errorf("by the %s: %v", by.Role, err)
+		}
+	}
+
+	// All of these are stored, whichever comes first and pauses the task.
+	var wg sync.WaitGroup
+	ids := make([]string, 6)
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			if ids[i], _, err = s.AskQuestion(task.ID, l.Server, l.Implementer, "왜?"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	st := mustState(t, s)
+	got, _ := st.Task(task.ID)
+	open := slices.Sorted(slices.Values(got.Open))
+	if got.State != StateWaitingAnswer || got.Damaged || !slices.Equal(open, slices.Sorted(slices.Values(ids))) {
+		t.Errorf("asked %v, got %+v", ids, got)
+	}
+	if q := st.Questions(task.ID); len(q) != len(ids) || q[0].Text != "왜?" || q[0].Answer != nil {
+		t.Errorf("got %+v", q)
+	}
+	if got, _ := st.Task(other.ID); got.State != StateAccepted || len(got.Open) != 0 {
+		t.Errorf("the other task: %+v", got)
+	}
+	enter(t, s, l, task.ID, StateInterrupted, l.Implementer, l.Designer)
+	if _, _, err := s.AskQuestion(task.ID, l.Server, l.Implementer, "?"); !errors.Is(err, ErrConflict) {
+		t.Errorf("interrupted: %v", err)
 	}
 }

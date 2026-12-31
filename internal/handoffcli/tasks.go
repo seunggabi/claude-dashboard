@@ -232,7 +232,9 @@ type taskDetail struct {
 	Reason   string          `json:"reason,omitempty"` // why it was rejected
 	Events   []handoff.Event `json:"events"`
 
-	Progress []handoff.Progress `json:"progress"` // oldest first
+	// Oldest first.
+	Progress  []handoff.Progress `json:"progress"`
+	Questions []handoff.Question `json:"questions"`
 }
 
 // list makes a missing list an empty one in JSON.
@@ -283,7 +285,7 @@ func runTaskShow(in invocation) (result, error) {
 		return result{}, fmt.Errorf("task %s: %w", id, err)
 	}
 	data := map[string]any{
-		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events, list(st.Progress(id))},
+		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events, list(st.Progress(id)), list(st.Questions(id))},
 		"version":         p.Version,
 		"newest":          p.Newest,
 		"condition_count": len(p.Version.Conditions),
@@ -306,6 +308,9 @@ func runTaskShow(in invocation) (result, error) {
 				last := all[len(all)-1]
 				fmt.Fprintf(w, "Progress, report %d of %s: %s\n", len(all), last.Time.Local().Format(time.DateTime), cell(last.Step))
 				writeQuoted(w, "Left", last.Left)
+			}
+			for _, q := range st.Questions(id) {
+				writeQuoted(w, "Question "+q.ID, q.Text)
 			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
@@ -389,6 +394,19 @@ func runTaskReject(in invocation) (result, error) {
 
 func runTaskProgress(in invocation) (result, error) {
 	return tell(in, handoff.RoleImplementer, in.store.ReportProgress, "The progress")
+}
+
+func runTaskAsk(in invocation) (result, error) {
+	var question string
+	res, err := tell(in, handoff.RoleImplementer, func(id, server string, by handoff.Party, body string) (t handoff.Task, err error) {
+		question, t, err = in.store.AskQuestion(id, server, by, body)
+		return t, err
+	}, "The question")
+	if err != nil {
+		return result{}, err
+	}
+	res.data.(map[string]any)["question"] = question
+	return res, nil
 }
 
 func runTaskAccept(in invocation) (result, error) {

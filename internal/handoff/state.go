@@ -108,6 +108,8 @@ type Task struct {
 	Designer Party     `json:"designer"`
 	// Assignee is the implementer the task was sent or last assigned to.
 	Assignee Party `json:"assignee"`
+	// Open are the IDs of the questions that have no answer, oldest first.
+	Open []string `json:"open_questions,omitempty"`
 	// Damaged is set when a record of the task cannot be used. State is then
 	// the last one that is known, and no change is accepted.
 	Damaged bool    `json:"damaged,omitempty"`
@@ -177,6 +179,7 @@ func fold(records []Record, damaged []Damaged) *State {
 			t.State = r.State
 			delete(gap, r.Task)
 		}
+		t.track(r)
 		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State})
 	}
 	addDamaged(1 << 63)
@@ -378,6 +381,15 @@ func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
 			return refused("only its implementer reports progress, which changes no state")
 		case t.State != StateAccepted:
 			return conflict("make progress")
+		}
+	case KindTaskQuestion:
+		switch {
+		case d.From.Role != RoleImplementer:
+			return refused("only its implementer asks questions")
+		case t.State == StateWaitingAnswer && d.State == "" || d.State == StateWaitingAnswer:
+			// The table decides the second case.
+		default:
+			return conflict("wait for an answer")
 		}
 	}
 	return nil

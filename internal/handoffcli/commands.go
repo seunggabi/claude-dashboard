@@ -20,6 +20,7 @@ var commands = map[string]command{
 	"task accept":    {args: "<task> [--head <commit>]", summary: "Start the work on a task", run: runTaskAccept},
 	"task reject":    {args: "<task>", summary: "Decline a task, with the reason on stdin", run: runTaskReject},
 	"task progress":  {args: "<task>", summary: "Report the current step (first line of stdin) and what is left", run: runTaskProgress},
+	"task ask":       {args: "<task>", summary: "Pause the task with a question on stdin", run: runTaskAsk},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},

@@ -332,6 +332,10 @@ task, whose ID both sides use.
 - **Progress:** while a task is `accepted`, the implementer can say where it stands,
   with a record of kind `task.progress` that changes no state. The first line of the
   body is the current step, the rest is what is left; both are needed.
+- **Questions:** a record of kind `task.question` from the implementer pauses an
+  `accepted` task: only that task becomes `waiting_answer`. While it waits, more
+  questions can follow, which change no state. The ID of the record names the
+  question.
 
 | State | Next, and who may do it |
 |---|---|
@@ -408,6 +412,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |
   | `task progress <task>`, step and what is left on stdin | no | of the task | no |
+  | `task ask <task>`, question on stdin | no | of the task | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
