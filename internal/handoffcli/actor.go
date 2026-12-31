@@ -3,7 +3,10 @@ package handoffcli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
@@ -48,18 +51,68 @@ func genuine(ctx context.Context, st *handoff.State, caller session.Caller) erro
 	foreign := foreignID(st, caller.Instance, caller.Server, caller.ID)
 	if !foreign && st.Place(caller.Instance).Session == "" {
 		// Not linked yet, or the record is damaged: only the other sessions can tell.
-		// A tmux that does not answer now shows no session, which refuses as well.
 		now, err := look(ctx)
 		if err != nil {
 			return err
 		}
-		_, ok := now.live(handoff.Party{ID: caller.Instance})
-		foreign = !ok
+		i := slices.IndexFunc(now.sessions, func(l liveSession) bool { return l.ID == caller.ID })
+		switch {
+		case now.server == "":
+			return errNoAnswer
+		case i < 0:
+			return fmt.Errorf("tmux does not list session %s any more: it cannot act", caller.Name)
+		}
+		foreign = now.sessions[i].foreign
 	}
 	if foreign {
 		return Refused("session %s: %v, so it cannot act; take it away with: tmux set-option -u -t '%s' @cd_instance", caller.Name, errForeign, caller.ID)
 	}
 	return nil
+}
+
+// linkedAs returns what the tmux session at was linked as by its newest open link. One
+// that lost its instance ID and was linked again had two, and only the last one counts.
+func linkedAs(st *handoff.State, at handoff.Place) (l handoff.Link, p handoff.Party, ok bool) {
+	for _, link := range st.Links() {
+		for _, end := range []handoff.Party{link.Designer, link.Implementer} {
+			if !link.Closed && st.Place(end.ID) == at {
+				l, p, ok = link, end, true
+			}
+		}
+	}
+	return
+}
+
+// lostID is the refusal for a session that has an open link and lost its instance ID,
+// or nil.
+func lostID(st *handoff.State, caller session.Caller) error {
+	if caller.External || caller.Instance != "" {
+		return nil
+	}
+	l, p, ok := linkedAs(st, handoff.Place{Server: caller.Server, Session: caller.ID})
+	if !ok {
+		return nil
+	}
+	return Refused("session %s is the %s of link %s, but does not carry its instance ID any more, so it cannot act and gets nothing; give the ID back with: %s",
+		caller.Name, p.Role, l.ID, restore(caller.ID, p.ID))
+}
+
+// explainLostID adds to an error that the session lost its instance ID, which is most
+// likely the reason. A failure to find that out changes nothing.
+func explainLostID(in invocation, refused *Error) error {
+	caller, err := currentCaller(in.ctx)
+	if err != nil || caller.External || caller.Instance != "" {
+		return refused
+	}
+	st, err := in.store.State()
+	if err != nil {
+		return refused
+	}
+	lost := lostID(st, caller)
+	if lost == nil || strings.Contains(refused.Error(), lost.Error()) {
+		return refused
+	}
+	return &Error{Exit: refused.Exit, Code: refused.Code, Message: refused.Message + "; " + lost.Error()}
 }
 
 // claimedActor is currentActor before the instance ID of a session is checked against

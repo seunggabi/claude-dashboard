@@ -50,6 +50,9 @@ const revision = "- `a.go`: handle an empty list\x1b[1m\nTask is done"
 
 // The whole way of a task, each command in a process of its own.
 func TestTwoSessionsFromSendToApproval(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	v := approved(t, checkedDesign)
@@ -123,6 +126,9 @@ func TestTwoSessionsFromSendToApproval(t *testing.T) {
 }
 
 func TestReviewIsRefused(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	id := s.started(checkedDesign)
@@ -160,6 +166,9 @@ func TestReviewIsRefused(t *testing.T) {
 }
 
 func TestReviewTwiceAndOfADamagedTask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	id := s.started(checkedDesign)
@@ -195,6 +204,9 @@ func TestReviewTwiceAndOfADamagedTask(t *testing.T) {
 }
 
 func TestResultForAnOlderDesign(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	id := s.started(checkedDesign)
@@ -214,6 +226,9 @@ func TestResultForAnOlderDesign(t *testing.T) {
 // An approval, a change request and the next result at once: the approval is for
 // exactly the result it names, or it is a conflict.
 func TestReviewRaces(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	seen := map[handoff.TaskState]int{}
@@ -261,6 +276,9 @@ func TestReviewRaces(t *testing.T) {
 // What the two sessions are told, as text, when questions are answered, when a
 // result has nothing new and when the checkout moved on after it.
 func TestWhatBothSidesAreTold(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	id := s.started(checkedDesign)
@@ -314,6 +332,9 @@ func TestWhatBothSidesAreTold(t *testing.T) {
 // None of the commands changes the checkout or its .git. On the way, renamed and
 // reverted files are compared, and changes are requested over a closed link.
 func TestReviewChangesNothingInTheCheckout(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	write := func(name, text string) {

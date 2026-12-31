@@ -36,16 +36,26 @@ type SessionRef struct {
 }
 
 // query runs tmux with UTF-8 output: without -u a non-UTF-8 locale turns
-// non-ASCII names and paths into "_".
+// non-ASCII names and paths into "_". It fails with ErrNoServer when no server
+// answered, and with ErrHangs after the time limit.
 func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.tmuxPath, append(c.serverArgs(), args...)...)
+	cmd.WaitDelay = pipeDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		err = fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrHangs, err)
+		} else if noSocket(err) {
+			err = fmt.Errorf("%w: %w", ErrNoSocket, err)
+		} else if noServer(err) {
+			err = fmt.Errorf("%w: %w", ErrNoServer, err)
+		}
+		return "", err
 	}
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
@@ -75,7 +85,18 @@ func (c *Client) Target(ctx context.Context, name string) (string, error) {
 
 // Sessions lists the live sessions, oldest first. No server means none.
 func (c *Client) Sessions(ctx context.Context) ([]SessionRef, error) {
-	raws, err := c.RawSessions(ctx)
+	refs, err := c.AnsweredSessions(ctx)
+	if errors.Is(err, ErrNoServer) {
+		return nil, nil
+	}
+	return refs, err
+}
+
+// AnsweredSessions is Sessions for a caller that takes a missing session for ended:
+// without an answer it fails with ErrNoServer. An empty list is a server that has no
+// session.
+func (c *Client) AnsweredSessions(ctx context.Context) ([]SessionRef, error) {
+	raws, err := c.answeredSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +113,11 @@ func sessionNumber(id string) int {
 	return n
 }
 
-// Groups returns the session group of every live session in one, by session ID.
+// Groups returns the session group of every live session in one, by session ID. It
+// fails with ErrNoServer without an answer.
 func (c *Client) Groups(ctx context.Context) (map[string]string, error) {
 	out, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_group}")
 	if err != nil {
-		if noServer(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	groups := map[string]string{}
@@ -128,7 +147,7 @@ func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, er
 		}
 	}
 	if owner != "" {
-		refs, err := c.Sessions(ctx)
+		refs, err := c.AnsweredSessions(ctx)
 		if err != nil {
 			return SessionRef{}, err
 		}
@@ -141,17 +160,18 @@ func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, er
 	return SessionRef{}, fmt.Errorf("%w: %s", ErrNoPane, paneID)
 }
 
-// ServerPID returns the pid of the running server.
+// ServerPID returns the pid of the running server. It fails with ErrNoServer when none
+// answered.
 func (c *Client) ServerPID(ctx context.Context) (string, error) {
 	return c.query(ctx, "display-message", "-p", "#{pid}")
 }
 
 // ServerID identifies the running tmux server by its pid and start time, so a
-// restarted server differs from the one before it. It is "" when none runs.
+// restarted server differs from the one before it. It is "" when none answered.
 func (c *Client) ServerID(ctx context.Context) (string, error) {
 	out, err := c.query(ctx, "display-message", "-p", "#{pid}-#{start_time}")
 	if err != nil {
-		if noServer(err) {
+		if errors.Is(err, ErrNoServer) {
 			return "", nil
 		}
 		return "", err

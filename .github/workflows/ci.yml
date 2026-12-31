@@ -23,6 +23,10 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # The Makefile has compiler flags; a cache made with others is of no use.
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       # The integration tests fail in CI without these.
       - name: Install tmux and zsh (Linux)
@@ -34,10 +38,18 @@ jobs:
         run: brew install tmux
 
       - name: Vet
-        run: go vet ./...
+        run: make vet
 
       - name: Test
-        run: go test ./...
+        run: make test
 
       - name: Build
-        run: go build ./cmd/claude-dashboard
+        run: make build && .github/mergelocals/check.sh bin/claude-dashboard
+
+      # Builds as a release does, with the check of the compiler flags in it.
+      - name: Release build
+        if: runner.os == 'Linux'
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: build --snapshot --clean

@@ -231,6 +231,9 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 			held += "; " + w
 		}
 		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && mine(l) }) {
+			if err := lostID(st, who.caller); err != nil {
+				return false, err
+			}
 			return false, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
 		}
 		return false, nil
@@ -260,6 +263,9 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		}
 		t, _ := st.Task(id)
 		if who.caller.Instance == "" || t.Assignee.ID != who.caller.Instance {
+			if err := lostID(st, who.caller); err != nil {
+				return false, err
+			}
 			return false, Refused("session %s is not the implementer of task %s", who.caller.Name, id)
 		}
 		if t.Damaged {
@@ -536,6 +542,9 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 	}
 	st, err := in.store.State()
 	if err != nil {
+		return
+	}
+	if err = lostID(st, who.caller); err != nil {
 		return
 	}
 	t, _ := st.Task(id)

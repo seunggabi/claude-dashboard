@@ -2,8 +2,10 @@ package handoffcli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -83,6 +85,9 @@ func TestServerRuns(t *testing.T) {
 	for on, want := range map[string]bool{self + "-1": true, strconv.Itoa(gone.Process.Pid) + "-1": false, "7-1": false, "x-1": true, "0-1": true, "": true} {
 		if got := serverRuns(on, "7-2"); got != want {
 			t.Errorf("%q: %v", on, got)
+		}
+		if got := serverRuns(on, ""); got != want && on != "7-1" { // whoever has pid 7 may be it
+			t.Errorf("%q, and no server answers: %v", on, got)
 		}
 	}
 }
@@ -298,12 +303,31 @@ func TestCopiedIDWithoutARecordedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	caller := session.Caller{Instance: "0123456789abcdef"}
+	caller.ID = "$999"
+	silent := func(what, want string) {
+		t.Helper()
+		err := genuine(context.Background(), st, caller)
+		if err == nil || !strings.Contains(asError(err).Message, want) || strings.Contains(err.Error(), "take it away") || asError(err).Exit != exitFailure {
+			t.Errorf("%s: %v, want exit %d with %q", what, err, exitFailure, want)
+		}
+	}
+	silent("the session has ended", "does not list session")
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("ends after the first answer", func(t *testing.T) {
+		ended := filepath.Join(t.TempDir(), "ended")
+		shadow(t, "tmux", `case "$*" in *list-sessions*) touch '`+ended+`' ;; esac`+"\n[ -e '"+ended+`' ] && { echo "no server running" >&2; exit 1; }`+"\nexec '"+real+`' "$@"`+"\n")
+		silent("no list", "tmux does not answer")
+	})
+	socket := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
 	s.tmux("kill-server")
-	if err := genuine(context.Background(), st, caller); err == nil {
-		t.Error("passed without a tmux server")
+	silent("no server", "tmux does not answer")
+	t.Setenv("TMUX", socket) // a session whose server has gone since it was asked who it is
+	if _, err := look(context.Background()); !errors.Is(err, errNoAnswer) {
+		t.Errorf("look from a session: %v", err)
 	}
 	shadow(t, "tmux", "echo broken >&2; exit 1\n")
-	if err := genuine(context.Background(), st, caller); err == nil {
-		t.Error("passed with a broken tmux")
-	}
+	silent("broken", "broken")
 }

@@ -51,9 +51,7 @@ func TestGoneIsNotGuessed(t *testing.T) {
 	refuse(t, 4, "is still there", closeIt...)
 
 	s.tmux("kill-server")
-	unknown("the server has ended")
-	s.session("x", "claude", repo)
-	showsImplementer(t, task, sessionEnded)
+	showsImplementer(t, task, sessionEnded) // with no server at all
 	if got := must[recoverReply](t, closeIt...); got.Task.State != handoff.StateCancelled {
 		t.Errorf("got %+v", got)
 	}

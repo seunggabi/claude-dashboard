@@ -1,8 +1,10 @@
 package handoffcli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -12,6 +14,18 @@ import (
 // openHere opens the mailbox of the current directory.
 func openHere() (*handoff.Store, error) {
 	dir, err := os.Getwd()
+	name := dir
+	if err == nil {
+		_, err = os.Stat(dir) // macOS still names a directory that was removed
+	} else {
+		name = os.Getenv("PWD") // the shell may still know it
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		if name == "" {
+			name = "its name is not known"
+		}
+		return nil, NotFound("the current directory was removed (%s): go to a checkout that exists with cd and run this again; if it was a git worktree with unfinished work, the user can add it again at the same path", cell(name))
+	}
 	if err != nil {
 		return nil, err
 	}

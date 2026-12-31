@@ -3,14 +3,17 @@ package handoffcli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -182,7 +185,10 @@ func (s *testServer) tmux(args ...string) string {
 		files, _ := filepath.Glob(os.Getenv("HOME") + "/ready.*")
 		return len(files)
 	}
-	before := ready()
+	before, pid := ready(), 0
+	if args[0] == "kill-server" {
+		pid, _ = strconv.Atoi(s.tmux("display-message", "-p", "#{pid}"))
+	}
 	out, err := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null"}, args...)...).CombinedOutput()
 	if err != nil {
 		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
@@ -192,7 +198,7 @@ func (s *testServer) tmux(args ...string) string {
 	if args[0] == "kill-server" {
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 			text, err := exec.Command("tmux", "list-sessions").CombinedOutput()
-			if err != nil && !bytes.Contains(text, []byte("server exited")) && !bytes.Contains(text, []byte("lost server")) {
+			if err != nil && !bytes.Contains(text, []byte("server exited")) && !bytes.Contains(text, []byte("lost server")) && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 				break
 			}
 			if time.Now().After(deadline) {

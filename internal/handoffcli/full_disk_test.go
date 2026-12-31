@@ -37,7 +37,7 @@ func fullDisk(t *testing.T, f func()) {
 
 // readOnly are the commands that store nothing. TestHostileTextInEveryCommand checks
 // that they do not.
-var readOnly = []string{"sessions", "whoami", "design template", "design show", "design diff", "design preview",
+var readOnly = []string{"guide", "sessions", "whoami", "design template", "design show", "design diff", "design preview",
 	"task wait", "task list", "task show", "task history", "task template", "task compare", "task reviews", "inbox list", "inbox show", "inbox wait", "thread", "prune preview", "link status"}
 
 // commandName is the entry of the table that args call.

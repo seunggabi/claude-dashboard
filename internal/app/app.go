@@ -57,6 +57,7 @@ type Model struct {
 	stopRefresh context.CancelFunc
 	refreshSeq  int
 	listedAt    time.Time
+	noProcesses bool // the list was made without ps
 
 	// UI state
 	view         View
@@ -213,12 +214,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // a newer query was started since
 		}
 		m.stopRefresh = nil
+		noProcesses := errors.Is(msg.Err, session.ErrNoProcesses)
+		if noProcesses {
+			msg.Err = nil // the list is good, and View says what is missing
+		}
 		switch {
 		case msg.Err == nil:
 			if m.listedAt.IsZero() {
 				m.err = nil // of queries that failed before the first list
 			}
-			m.listedAt = time.Now()
+			m.listedAt, m.noProcesses = time.Now(), noProcesses
 			m.keepSelection(func() { m.sessions = msg.Sessions })
 		case m.listedAt.IsZero():
 			m.err = msg.Err
@@ -619,7 +624,7 @@ func (m Model) View() string {
 	// Title bar
 	title := styles.Title.Render(" claude-dashboard ")
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
-	b.WriteString(title + " " + ver + m.oldNotice(lipgloss.Width(title+" "+ver)) + "\n")
+	b.WriteString(title + " " + ver + m.listNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
 	// Error
 	if m.err != nil {
@@ -837,18 +842,30 @@ func (m *Model) startRefresh(now bool) tea.Cmd {
 	}
 }
 
-// oldNotice says how old the list is when the queries take long or fail. used is
-// how much of the title line is taken.
-func (m Model) oldNotice(used int) string {
-	age := time.Since(m.listedAt)
-	if m.listedAt.IsZero() || age < max(10*time.Second, 3*m.cfg.RefreshInterval) {
+// listNotice says what is wrong with the list: that ps did not answer, and how old
+// it is when the queries take long or fail. used is how much of the title line is
+// taken.
+func (m Model) listNotice(used int) string {
+	if m.listedAt.IsZero() {
 		return ""
 	}
-	text := fmt.Sprintf("  list is %s old", age.Truncate(time.Second))
-	if used+len(text) > m.width {
-		return ""
+	var texts []string
+	if m.noProcesses {
+		texts = append(texts, "no process data (ps failed): sessions may be missing", "no process data")
 	}
-	return styles.Waiting.Render(text)
+	if age := time.Since(m.listedAt); age >= max(10*time.Second, 3*m.cfg.RefreshInterval) {
+		old := fmt.Sprintf("list is %s old", age.Truncate(time.Second))
+		for i := range texts {
+			texts[i] += ", " + old
+		}
+		texts = append(texts, old)
+	}
+	for _, text := range texts { // the longest one that fits
+		if used+2+len(text) <= m.width {
+			return styles.Waiting.Render("  " + text)
+		}
+	}
+	return ""
 }
 
 func (m Model) killSessions(names []string) tea.Cmd {
@@ -1118,7 +1135,7 @@ func computeStatusSummary() string {
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
 	sessions, err := session.NewManager(client).List(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, session.ErrNoProcesses) {
 		return ""
 	}
 	adjustStatusInterval(client, len(sessions))
