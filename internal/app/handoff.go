@@ -185,6 +185,49 @@ func (m Model) extraLines() int {
 type place struct {
 	session     string
 	filterQuery string
+	taskFilter  ui.TaskFilter
+}
+
+// byTask applies the filter by task state, which only linked sessions can pass.
+// The session of the detail view stays in the list when its task goes on, so that
+// the view does not turn to another session.
+func (m Model) byTask(sessions []session.Session) []session.Session {
+	if m.taskFilter == ui.AllTasks || !m.linked() {
+		return sessions
+	}
+	var out []session.Session
+	for _, s := range sessions {
+		if row, ok := m.handoff.Rows[s.Name]; ok && row.Has(m.taskFilter) || m.view == ViewDetail && s.Name == m.viewed {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// filterLabel is what the status bar says about the filters.
+func (m Model) filterLabel() string {
+	label := m.filterQuery
+	if m.taskFilter != ui.AllTasks && m.linked() {
+		if label != "" {
+			label += ", "
+		}
+		label += m.taskFilter.String()
+	}
+	return label
+}
+
+// keepSelection makes a change to the list. Under a filter by task the rows come
+// and go by themselves, so the cursor then stays with its session.
+func (m *Model) keepSelection(change func()) {
+	before := m.taskFilter
+	s, ok := m.selected()
+	change()
+	if ok && (before != ui.AllTasks || m.taskFilter != ui.AllTasks) {
+		m.selectSession(s.Name)
+	}
+	if !m.linked() {
+		m.taskFilter = ui.AllTasks
+	}
 }
 
 // itemIndex returns the item that the keys act on: the one chosen in the detail
@@ -235,11 +278,8 @@ func (m *Model) jump() {
 		return
 	}
 	s, _ := m.selected()
-	m.origins = append(m.origins, place{s.Name, m.filterQuery})
-	if !m.selectSession(item.Session) {
-		m.filterQuery = ""
-		m.selectSession(item.Session)
-	}
+	m.origins = append(m.origins, place{s.Name, m.filterQuery, m.taskFilter})
+	m.showSession(item.Session)
 }
 
 // jumpBack undoes the last jump whose session is still there.
@@ -248,11 +288,8 @@ func (m *Model) jumpBack() {
 		to := m.origins[n-1]
 		m.origins = m.origins[:n-1]
 		if m.listed(to.session) {
-			m.filterQuery = to.filterQuery
-			if !m.selectSession(to.session) {
-				m.filterQuery = ""
-				m.selectSession(to.session)
-			}
+			m.filterQuery, m.taskFilter = to.filterQuery, to.taskFilter
+			m.showSession(to.session)
 			return
 		}
 	}
@@ -261,6 +298,15 @@ func (m *Model) jumpBack() {
 // canJumpBack reports whether jumpBack has somewhere to go.
 func (m Model) canJumpBack() bool {
 	return slices.ContainsFunc(m.origins, func(p place) bool { return m.listed(p.session) })
+}
+
+// showSession selects a session that is in the list, if need be without filters.
+func (m *Model) showSession(name string) {
+	m.viewed = name
+	if !m.selectSession(name) {
+		m.filterQuery, m.taskFilter = "", ui.AllTasks
+		m.selectSession(name)
+	}
 }
 
 // selectSession puts the cursor on a session, unless a filter hides it.
@@ -286,10 +332,17 @@ func (m Model) handoffKeys(view View) []ui.Key {
 	if view != ViewDashboard && view != ViewDetail {
 		return nil
 	}
+	if view == ViewDashboard && m.linked() {
+		next := "Show only sessions " + m.taskFilter.Next().String()
+		if m.taskFilter.Next() == ui.AllTasks {
+			next = "Show all sessions again"
+		}
+		keys = append(keys, ui.Key{Name: "f", Short: "tasks", Desc: next})
+	}
 	if item, ok := m.currentItem(); ok {
 		s, _ := m.selected()
 		if view == ViewDetail && len(m.handoff.Rows[s.Name].Items) > 1 {
-			keys = append(keys, ui.Key{Name: "↑/↓", Short: "choose", Desc: "Choose a link"})
+			keys = append(keys, ui.Key{Name: "↑/↓", Short: "choose", Desc: "Choose a task or link"})
 		}
 		if m.listed(item.Session) {
 			keys = append(keys, ui.Key{Name: "p", Short: "partner", Desc: "Go to the partner, " + item.Partner})

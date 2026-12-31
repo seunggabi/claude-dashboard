@@ -401,3 +401,107 @@ func TestLinkedDetailFitsTheScreen(t *testing.T) {
 		contains(t, screen(m), "Session Detail: cd-d", "> cd-h설")
 	}
 }
+
+const designText = "# 결제 화면\n## Goal\n목표\n## Out of scope\nNone\n## Files to change\n- `a.go`\n## Done conditions\n- A\n## Verification commands\ngo test\n"
+
+// task sends an approved design to the implementer, who accepts it.
+func (o *office) task(l handoff.Link, body string) handoff.Task {
+	o.t.Helper()
+	v, err := o.store.SaveDesign(handoff.DesignInput{From: l.Designer, Dir: o.dir, Body: body})
+	check(o.t, err)
+	_, err = o.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false)
+	check(o.t, err)
+	sent, _, err := o.store.SendDesign(v.ID, l.ID, testServer, l.Designer, l.Implementer)
+	check(o.t, err)
+	got, err := o.store.AcceptTask(context.Background(), handoff.AcceptInput{Task: sent.ID, Server: testServer, By: l.Implementer, Dir: o.dir})
+	check(o.t, err)
+	return got
+}
+
+func (o *office) ask(t handoff.Task, text string) string {
+	o.t.Helper()
+	id, _, err := o.store.AskQuestion(t.ID, testServer, t.Assignee, text)
+	check(o.t, err)
+	return id
+}
+
+func (o *office) answer(t handoff.Task, question, text string) {
+	o.t.Helper()
+	_, err := o.store.AnswerQuestion(question, testServer, t.Designer, text)
+	check(o.t, err)
+}
+
+// submit hands in a task with a bare record: only the state counts here.
+func (o *office) submit(t handoff.Task) {
+	o.t.Helper()
+	_, err := o.store.Append(handoff.Draft{Kind: "task.submit", Link: t.Link, Task: t.ID, State: handoff.StateSubmitted, From: t.Assignee, To: t.Designer, Body: "secret text"}, nil)
+	check(o.t, err)
+}
+
+func names(m tea.Model) string {
+	var out []string
+	for _, s := range m.(Model).filteredSessions() {
+		out = append(out, s.Name)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestFilterByTaskState(t *testing.T) {
+	o := newOffice(t)
+	o.hire("alone", handoff.RoleImplementer)
+	pair := func(n string) handoff.Task {
+		return o.task(o.link(o.hire("d"+n, handoff.RoleDesigner), o.hire("i"+n, handoff.RoleImplementer)), designText)
+	}
+	asked, handedIn := pair("1"), pair("2")
+	pair("3")
+	question := o.ask(asked, "?")
+	o.submit(handedIn)
+	const all = "alone d1 i1 d2 i2 d3 i3"
+
+	m := o.model(200, 24)
+	contains(t, row(t, m, "i1"), "question")
+	contains(t, row(t, m, "d2"), "review")
+	contains(t, row(t, m, "i3"), "working")
+	m = press(m, "j", "j", "j") // on d2
+	for _, step := range []struct{ rows, label string }{
+		{"d1 i1", "waiting for an answer"}, {"d2 i2", "waiting for review"}, {all, ""},
+	} {
+		if m = press(m, "f"); names(m) != step.rows || m.(Model).filterLabel() != step.label {
+			t.Errorf("rows %q, label %q; want %+v", names(m), m.(Model).filterLabel(), step)
+		}
+		contains(t, screen(m), step.label)
+	}
+
+	// Together with the text filter, and off again.
+	m = press(m, "/", "i", "1")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m = press(m, "f"); names(m) != "i1" {
+		t.Errorf("both filters show %q", names(m))
+	}
+	m = press(m, "/", "esc")
+	if names(m) != "d1 i1" || selectedName(m) != "d1" {
+		t.Errorf("without the text: %q, on %q", names(m), selectedName(m))
+	}
+
+	// The answer comes while the detail is open: it stays with its session, and
+	// the list is empty afterwards.
+	m = press(m, "j", "d")
+	o.answer(asked, question, "!")
+	m = o.look(m)
+	contains(t, screen(m), "Session Detail: i1", "working", "결제 화면")
+	m = press(m, "esc")
+	if names(m) != "" {
+		t.Errorf("still in the list: %q", names(m))
+	}
+	contains(t, screen(m), "No session matches the filter")
+	if m = press(m, "f", "f"); names(m) != all {
+		t.Errorf("without a filter: %q", names(m))
+	}
+
+	// Without a link there is no filter that could hide the list.
+	m = press(m, "f")
+	check(t, o.store.Disable())
+	if m = o.look(m); names(m) != all || m.(Model).taskFilter != ui.AllTasks {
+		t.Errorf("turned off: %q", names(m))
+	}
+}

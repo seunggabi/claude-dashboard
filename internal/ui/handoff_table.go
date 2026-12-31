@@ -18,7 +18,7 @@ type column struct {
 
 // handoffColumns returns the columns of the list. The name and the partner are as
 // wide as they need to be, up to a limit.
-func handoffColumns(sessions []session.Session, h Handoff) []column {
+func handoffColumns(sessions []session.Session, h Handoff, filter TaskFilter) []column {
 	name, partner := len("NAME"), len("PARTNER")
 	for _, s := range sessions {
 		name = max(name, lipgloss.Width(oneLine(s.Name)))
@@ -32,6 +32,7 @@ func handoffColumns(sessions []session.Session, h Handoff) []column {
 		{"STATUS", 12, func(s session.Session, _ HandoffRow) string { return s.StatusString() }},
 		{"ROLE", 8, func(_ session.Session, r HandoffRow) string { return r.Role }},
 		{"PARTNER", min(partner, 40) + 2, func(_ session.Session, r HandoffRow) string { return r.partner() }},
+		{"TASK", 12, func(_ session.Session, r HandoffRow) string { return r.task(filter) }},
 		{"NEW", 5, func(_ session.Session, r HandoffRow) string { return r.unread() }},
 		{"UPTIME", 10, func(s session.Session, _ HandoffRow) string { return s.Uptime() }},
 		{"CPU", 8, func(s session.Session, _ HandoffRow) string { return fmt.Sprintf("%.1f%%", s.CPU) }},
@@ -42,13 +43,28 @@ func handoffColumns(sessions []session.Session, h Handoff) []column {
 
 // partner is the session that the row names; the detail view lists the others.
 func (r HandoffRow) partner() string {
-	switch len(r.Items) {
+	others := map[string]bool{}
+	for _, i := range r.Items {
+		others[i.Link] = true
+	}
+	switch len(others) {
 	case 0:
 		return ""
 	case 1:
 		return r.Items[0].Partner
 	}
-	return fmt.Sprintf("%s +%d", r.Items[0].Partner, len(r.Items)-1)
+	return fmt.Sprintf("%s +%d", r.Items[0].Partner, len(others)-1)
+}
+
+// task is the state of the most urgent task, or of the one that the list is
+// filtered by. Tasks that are over are only in the detail view.
+func (r HandoffRow) task(filter TaskFilter) string {
+	for _, i := range r.Items {
+		if filter == AllTasks && !i.State.Final() || filter.matches(i) {
+			return i.word()
+		}
+	}
+	return ""
 }
 
 func (r HandoffRow) unread() string {
@@ -63,8 +79,8 @@ func (r HandoffRow) unread() string {
 
 // RenderHandoffDashboard is RenderDashboard for a list with linked sessions.
 // Every session takes exactly one line.
-func RenderHandoffDashboard(sessions []session.Session, h Handoff, cursor, width, scrollOffset, visibleRows int) string {
-	columns := handoffColumns(sessions, h)
+func RenderHandoffDashboard(sessions []session.Session, h Handoff, filter TaskFilter, cursor, width, scrollOffset, visibleRows int) string {
+	columns := handoffColumns(sessions, h, filter)
 	line := func(idx string, value func(column) string) string {
 		var b strings.Builder
 		b.WriteString(" " + cell(idx, 4))
@@ -76,6 +92,10 @@ func RenderHandoffDashboard(sessions []session.Session, h Handoff, cursor, width
 
 	var b strings.Builder
 	b.WriteString(styles.Header.Render(" "+line("#", func(c column) string { return c.title })) + "\n")
+	if len(sessions) == 0 {
+		b.WriteString("\n" + styles.Muted.Render(cut("  No session matches the filter.", width)) + "\n")
+		return b.String()
+	}
 	end := min(scrollOffset+visibleRows, len(sessions))
 	if scrollOffset > 0 {
 		b.WriteString(styles.Muted.Render(fmt.Sprintf("  ▲ %d more above", scrollOffset)) + "\n")

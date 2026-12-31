@@ -84,7 +84,9 @@ type Model struct {
 	handoff        ui.Handoff
 	loader         *handoffLoader
 	loadingHandoff bool
-	item           string  // key of the item chosen in the detail view
+	taskFilter     ui.TaskFilter
+	viewed         string  // session of the detail view
+	item           string  // key of the item chosen there
 	origins        []place // where the jumps to a partner started
 
 	// Attach target (set when user wants to attach, triggers Quit)
@@ -185,7 +187,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.err = msg.Err
 		} else {
-			m.sessions = msg.Sessions
+			m.keepSelection(func() { m.sessions = msg.Sessions })
 		}
 		m.clampCursor()
 		cmd := m.startHandoff()
@@ -194,7 +196,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case HandoffMsg:
 		m.loadingHandoff = false
 		if msg.Err == nil {
-			m.handoff = msg.Handoff
+			m.keepSelection(func() { m.handoff = msg.Handoff })
 		}
 		m.clampCursor()
 		return m, nil
@@ -340,8 +342,10 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openLogs(s)
 		}
 	case "d":
-		if _, ok := m.selected(); ok {
+		if selected, ok := m.selected(); ok {
 			m.view = ViewDetail
+			m.item = ""
+			m.viewed = selected.Name
 		}
 	case "g":
 		if s, ok := m.selected(); ok {
@@ -374,6 +378,11 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.jump()
 	case "b":
 		m.jumpBack()
+	case "f":
+		if m.linked() {
+			m.keepSelection(func() { m.taskFilter = m.taskFilter.Next() })
+			m.clampCursor()
+		}
 	}
 	return m, nil
 }
@@ -410,7 +419,8 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
-		m.view = ViewDashboard
+		m.keepSelection(func() { m.view = ViewDashboard })
+		m.clampCursor()
 	case "q":
 		return m, tea.Quit
 	case "l":
@@ -542,7 +552,7 @@ func (m Model) View() string {
 		content := ""
 		if m.linked() {
 			contentHeight = m.height - m.extraLines()
-			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.cursor, m.width, m.scrollOffset, visibleRows)
+			content = ui.RenderHandoffDashboard(sessions, m.handoff, m.taskFilter, m.cursor, m.width, m.scrollOffset, visibleRows)
 		} else {
 			if len(m.handoff.Notices) > 0 {
 				contentHeight--
@@ -589,7 +599,7 @@ func (m Model) View() string {
 	// Status bar
 	viewName := m.viewName()
 	b.WriteString("\n")
-	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, m.filterQuery))
+	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, m.filterLabel()))
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {
@@ -627,7 +637,7 @@ func (m Model) viewName() string {
 }
 
 func (m Model) filteredSessions() []session.Session {
-	return session.FilterSessions(m.sessions, m.filterQuery)
+	return m.byTask(session.FilterSessions(m.sessions, m.filterQuery))
 }
 
 // selected returns the session under the cursor, if any.

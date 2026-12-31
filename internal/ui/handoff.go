@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
@@ -24,7 +25,8 @@ type HandoffRow struct {
 	Items  []HandoffItem
 }
 
-// HandoffItem is one open link of a session.
+// HandoffItem is a task of a session, or an open link that has none yet. What
+// waits for someone comes first, and what is over last.
 type HandoffItem struct {
 	Link    string
 	Role    handoff.Role // what the session itself does
@@ -32,10 +34,84 @@ type HandoffItem struct {
 	Session string       // its tmux name now, "" when it has ended
 	Trouble string       // "paused", "suspended" or "gone"; "" while the link delivers
 	Reason  string       // the same in words
+
+	Task    string // "" for a link without a task
+	State   handoff.TaskState
+	Damaged bool   // a record of the task cannot be used
+	Version string // the design it was sent with, "" if that cannot be read
+	Title   string // of the design
+}
+
+// TaskFilter selects sessions by the state of their tasks.
+type TaskFilter int
+
+const (
+	AllTasks TaskFilter = iota
+	AnswerWaiting
+	ReviewWaiting
+)
+
+// Next returns the filter that follows, and after the last one no filter.
+func (f TaskFilter) Next() TaskFilter { return (f + 1) % (ReviewWaiting + 1) }
+
+func (f TaskFilter) String() string {
+	return [...]string{"", "waiting for an answer", "waiting for review"}[f]
+}
+
+// Has reports whether a task of the session is in the state of the filter. A
+// damaged task is not: nothing can be added to it.
+func (r HandoffRow) Has(f TaskFilter) bool {
+	return f == AllTasks || slices.ContainsFunc(r.Items, f.matches)
+}
+
+func (f TaskFilter) matches(i HandoffItem) bool {
+	want := map[TaskFilter]handoff.TaskState{AnswerWaiting: handoff.StateWaitingAnswer, ReviewWaiting: handoff.StateSubmitted}[f]
+	return want != "" && i.State == want && !i.Damaged
+}
+
+// taskStates holds the words for the states, the most urgent state first.
+var taskStates = []struct {
+	state handoff.TaskState
+	word  string
+}{
+	{handoff.StateWaitingAnswer, "question"},
+	{handoff.StateSubmitted, "review"},
+	{handoff.StateBlocked, "blocked"},
+	{handoff.StateChangesRequested, "changes"},
+	{handoff.StateCancelRequested, "cancelling"},
+	{handoff.StateInterrupted, "stopped"},
+	{handoff.StateAccepted, "working"},
+	{handoff.StateSent, "sent"},
+	{"", ""}, // a link without a task
+	{handoff.StateRejected, "rejected"},
+	{handoff.StateCancelled, "cancelled"},
+	{handoff.StateDone, "done"},
+}
+
+func (i HandoffItem) rank() int {
+	for n, s := range taskStates {
+		if s.state == i.State {
+			return n
+		}
+	}
+	return len(taskStates)
+}
+
+// word is the state of the task, or what is wrong with a link without one.
+func (i HandoffItem) word() string {
+	switch n := i.rank(); {
+	case i.Damaged:
+		return "damaged"
+	case i.Task == "":
+		return i.Trouble
+	case n < len(taskStates):
+		return taskStates[n].word
+	}
+	return oneLine(string(i.State))
 }
 
 // Key tells the items of a session apart, also after the next look.
-func (i HandoffItem) Key() string { return i.Link }
+func (i HandoffItem) Key() string { return i.Link + i.Task }
 
 // HandoffProject is one mailbox as it was read.
 type HandoffProject struct {
@@ -62,8 +138,14 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 			continue
 		}
 		links := p.State.Links()
+		versions := map[string]handoff.DesignVersion{}
+		for _, d := range p.State.Designs() {
+			for _, v := range d.Versions {
+				versions[v.ID] = v
+			}
+		}
 		for instance, name := range live.Sessions {
-			if row := newHandoffRow(links, instance, live); len(row.Items) > 0 {
+			if row := newHandoffRow(p.State, links, versions, instance, live); len(row.Items) > 0 {
 				row.Unread = len(p.State.Unread(instance))
 				h.Rows[name] = row
 			}
@@ -99,7 +181,7 @@ func (p HandoffProject) trouble() string {
 	return why
 }
 
-func newHandoffRow(links []handoff.Link, instance string, live HandoffLive) HandoffRow {
+func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]handoff.DesignVersion, instance string, live HandoffLive) HandoffRow {
 	var row HandoffRow
 	for _, l := range links {
 		self, peer, ok := l.Sides(instance)
@@ -124,7 +206,27 @@ func newHandoffRow(links []handoff.Link, instance string, live HandoffLive) Hand
 		if item.Session != "" {
 			item.Partner = oneLine(item.Session)
 		}
-		row.Items = append(row.Items, item)
+		tasks := st.Tasks()
+		slices.Reverse(tasks) // the newest first
+		some := false
+		for _, t := range tasks {
+			if t.Link != l.ID || t.Designer.ID != instance && t.Assignee.ID != instance {
+				continue
+			}
+			some = true
+			it := item
+			it.Task, it.State, it.Damaged = t.ID, t.State, t.Damaged
+			if id, err := st.TaskVersion(t.ID); err == nil {
+				if v, ok := versions[id]; ok {
+					it.Version, it.Title = id, oneLine(v.Title)
+				}
+			}
+			row.Items = append(row.Items, it)
+		}
+		if !some {
+			row.Items = append(row.Items, item)
+		}
 	}
+	slices.SortStableFunc(row.Items, func(a, b HandoffItem) int { return a.rank() - b.rank() })
 	return row
 }
