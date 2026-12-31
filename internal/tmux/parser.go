@@ -18,7 +18,7 @@ type RawSession struct {
 	Activity time.Time
 	Path     string
 	// ClaudeState is the @claude_state session option set by the
-	// claude-dashboard hook command, or "" when hooks are not installed.
+	// agent9s hook command, or "" when hooks are not installed.
 	ClaudeState string
 }
 

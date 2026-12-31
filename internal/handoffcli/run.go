@@ -1,4 +1,4 @@
-// Package handoffcli implements "claude-dashboard handoff": parsing, output
+// Package handoffcli implements "agent9s handoff": parsing, output
 // and exit codes. See docs/handoff.md.
 package handoffcli
 
@@ -32,7 +32,7 @@ type command struct {
 	run           func(invocation) (result, error)
 }
 
-// Run runs "claude-dashboard handoff" with the arguments that follow
+// Run runs "agent9s handoff" with the arguments that follow
 // "handoff" and returns the exit code.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -149,7 +149,7 @@ func usage(table map[string]command) string {
 	sort.Strings(names)
 
 	var b strings.Builder
-	b.WriteString("Usage: claude-dashboard handoff <noun> [verb] [args] [--json]\n\nCommands:\n")
+	b.WriteString("Usage: agent9s handoff <noun> [verb] [args] [--json]\n\nCommands:\n")
 	for _, name := range names {
 		c := table[name]
 		fmt.Fprintf(&b, "  %-36s %s\n", strings.TrimSpace(name+" "+c.args), c.summary)

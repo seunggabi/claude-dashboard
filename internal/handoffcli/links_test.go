@@ -554,7 +554,7 @@ func TestSeveralImplementers(t *testing.T) {
 // damageRecord makes the record with this sequence unreadable.
 func damageRecord(t *testing.T, seq int) {
 	t.Helper()
-	names, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log", fmt.Sprintf("%012d-*", seq)))
+	names, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", projectStore(t).ProjectID(), "log", fmt.Sprintf("%012d-*", seq)))
 	if err != nil || len(names) != 1 {
 		t.Fatalf("record %d: %v, %v", seq, names, err)
 	}
@@ -754,7 +754,7 @@ func TestSessionsCannotEnable(t *testing.T) {
 		refuse(t, 4, "only the user", "enable")
 		refuse(t, 4, "only the user", "disable")
 	})
-	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude-dashboard")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".agent9s")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a refused enable wrote something: %v", err)
 	}
 }
@@ -831,7 +831,7 @@ func TestConfirmOnTheSameServer(t *testing.T) {
 	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
-	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log")
+	log := filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", projectStore(t).ProjectID(), "log")
 	damage := func(seq int, id string) {
 		name := fmt.Sprintf("%012d-%s-%s-.json", seq, id, l.ID)
 		if err := os.WriteFile(filepath.Join(log, name), []byte("{"), 0o600); err != nil {
@@ -902,7 +902,7 @@ func TestUnusableMailbox(t *testing.T) {
 	}
 	newProject(t)
 	store := projectStore(t)
-	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", store.ProjectID(), "log")
+	log := filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", store.ProjectID(), "log")
 	name := "000000000001-aaaaaaaaaaaaaaaa--.json"
 	if err := os.WriteFile(filepath.Join(log, name), []byte(`{"v":99}`), 0o600); err != nil {
 		t.Fatal(err)

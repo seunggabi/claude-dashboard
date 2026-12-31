@@ -34,7 +34,7 @@ type office struct {
 func newOffice(t *testing.T) *office {
 	t.Helper()
 	home := t.TempDir()
-	o := &office{t: t, root: filepath.Join(home, ".claude-dashboard", "handoff"), dir: filepath.Join(home, "app"),
+	o := &office{t: t, root: filepath.Join(home, ".agent9s", "handoff"), dir: filepath.Join(home, "app"),
 		live: ui.HandoffLive{Server: testServer, Sessions: map[string]string{}}}
 	if err := os.Mkdir(o.dir, 0o700); err != nil {
 		t.Fatal(err)

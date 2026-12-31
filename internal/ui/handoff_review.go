@@ -197,7 +197,7 @@ func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison, newer *
 		d.line("", "This result does not wait for a review. The task: %s", i.word())
 		return
 	}
-	approve, revise := "claude-dashboard handoff task approve "+r.ID, "claude-dashboard handoff task revise "+r.ID
+	approve, revise := "agent9s handoff task approve "+r.ID, "agent9s handoff task revise "+r.ID
 	text := "It waits for the designer. To answer, run one of these in the designer session:"
 	switch {
 	case now == nil || now.Err != nil:
@@ -224,7 +224,7 @@ func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison, newer *
 	}
 	if newer != nil {
 		d.line(answerBlock, "To see what is new in the design:")
-		d.addCommand(answerBlock, "claude-dashboard handoff design diff "+newer.From+" "+newer.To)
+		d.addCommand(answerBlock, "agent9s handoff design diff "+newer.From+" "+newer.To)
 	}
 }
 

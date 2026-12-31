@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
 
@@ -39,13 +40,13 @@ func openStore(dir string) (*handoff.Store, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, Invalid("%q is not an absolute directory", dir)
 	}
-	// config.ConfigDir goes on without a home directory; a mailbox must not end
+	// config.ConfigPath goes on without a home directory; a mailbox must not end
 	// up in the current one.
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	return handoff.Open(filepath.Join(home, ".claude-dashboard", "handoff"), dir)
+	return handoff.Open(brand.DataPath(home, "handoff"), dir)
 }
 
 // openEnabled opens the mailbox of the current directory for a command that
@@ -60,7 +61,7 @@ func openEnabled() (*handoff.Store, error) {
 		return nil, err
 	}
 	if !on {
-		return nil, Refused("%v (%s): the user can turn it on with \"claude-dashboard handoff enable\"", handoff.ErrNotEnabled, s.ProjectPath())
+		return nil, Refused("%v (%s): the user can turn it on with \"agent9s handoff enable\"", handoff.ErrNotEnabled, s.ProjectPath())
 	}
 	return s, nil
 }

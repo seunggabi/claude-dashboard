@@ -381,7 +381,7 @@ func (s *State) approvable(result string) error {
 	if diff == nil {
 		return nil
 	}
-	return fmt.Errorf("%w: task %s was not finished: its result is for design version %s, but %s was approved since (%s); see \"claude-dashboard handoff design diff %s %s\". The user or the designer can end this task with \"claude-dashboard handoff task cancel %s\" and send the newer version",
+	return fmt.Errorf("%w: task %s was not finished: its result is for design version %s, but %s was approved since (%s); see \"agent9s handoff design diff %s %s\". The user or the designer can end this task with \"agent9s handoff task cancel %s\" and send the newer version",
 		ErrRefused, r.Task, diff.From, diff.To, diff.counts(), diff.From, diff.To, r.Task)
 }
 

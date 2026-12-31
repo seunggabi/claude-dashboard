@@ -9,8 +9,11 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 # Configuration
+# GitHub redirects this address after the repository is renamed: curl needs -L.
 REPO="seunggabi/claude-dashboard"
-DEFAULT_BINARY_NAME="claude-dashboard"
+DEFAULT_BINARY_NAME="agent9s"
+# The name up to v0.27.1. Hooks, key bindings and status bars that exist call it.
+OLD_BINARY_NAME="claude-dashboard"
 INSTALL_DIR="$HOME/.local/bin"
 
 # Helper function to run commands and exit on failure
@@ -57,7 +60,7 @@ setup_shell_and_path() {
     if [ -n "$shell_config" ]; then
         if ! grep -q "$INSTALL_DIR" "$shell_config" 2>/dev/null; then
             echo "" >> "$shell_config"
-            echo "# Added by claude-dashboard installer" >> "$shell_config"
+            echo "# Added by agent9s installer" >> "$shell_config"
             echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >> "$shell_config"
             print_info "Added $INSTALL_DIR to PATH in $shell_config"
         fi
@@ -117,7 +120,7 @@ get_latest_version() {
     local version_json
 
     if command -v curl >/dev/null 2>&1; then
-        version_json=$(curl -s "$api_url")
+        version_json=$(curl -sL "$api_url")
     elif command -v wget >/dev/null 2>&1; then
         version_json=$(wget -qO- "$api_url")
     else
@@ -162,8 +165,11 @@ extract_and_install() {
     print_info "Extracting archive..."
     ensure tar -xzf "$archive_file" -C "$temp_dir"
 
-    # Find the binary (should be named claude-dashboard)
-    local binary_path="$temp_dir/claude-dashboard"
+    # Up to v0.27.1 the archive has the binary under the old name only
+    local binary_path="$temp_dir/$DEFAULT_BINARY_NAME"
+    if [ ! -f "$binary_path" ]; then
+        binary_path="$temp_dir/$OLD_BINARY_NAME"
+    fi
 
     if [ ! -f "$binary_path" ]; then
         print_error "Binary not found in archive"
@@ -176,10 +182,16 @@ extract_and_install() {
     # Move to install directory
     local install_path="$INSTALL_DIR/$binary_name"
     print_info "Installing to $install_path..."
-    ensure mv "$binary_path" "$install_path"
+    ensure mv -f "$binary_path" "$install_path"
+
+    # The old command stays, as a link that replaces an earlier binary in one step
+    if [ "$binary_name" = "$DEFAULT_BINARY_NAME" ]; then
+        ensure ln -s "$binary_name" "$temp_dir/link"
+        ensure mv -f "$temp_dir/link" "$INSTALL_DIR/$OLD_BINARY_NAME"
+    fi
 
     # Helper scripts are embedded in the binary and installed by
-    # `claude-dashboard setup` (run automatically on first launch).
+    # `agent9s setup` (run automatically on first launch).
 
     print_info "Installation complete!"
 }
@@ -260,18 +272,23 @@ gh_timed() {
 }
 
 # One-time, opt-in offer to star the repo. Never fails the install.
-# Silent when CLAUDE_DASHBOARD_NO_STAR or CI is set, when run as root, when
+# Silent when AGENT9S_NO_STAR (or CLAUDE_DASHBOARD_NO_STAR) or CI is set, when run as root, when
 # already offered, or unless both input and output are a terminal. Bash only
 # (the install itself also runs under plain sh). Never stars without an
 # explicit "y".
 offer_star() {
     local url="https://github.com/$REPO"
     local api="user/starred/$REPO"
-    local marker="${HOME:-}/.claude-dashboard/star-offered"
+    # In the directory that the program uses, see internal/brand
+    local marker="${HOME:-}/.agent9s/star-offered"
+    if [ -e "${HOME:-}/.claude-dashboard/star-offered" ] ||
+        { [ ! -e "${HOME:-}/.agent9s" ] && [ -e "${HOME:-}/.claude-dashboard" ]; }; then
+        marker="${HOME:-}/.claude-dashboard/star-offered"
+    fi
     local from_tty=0 answer="" old_int=""
 
     [ -n "${BASH_VERSION:-}" ] || return 0
-    [ -n "${CLAUDE_DASHBOARD_NO_STAR:-}" ] && return 0
+    [ -n "${AGENT9S_NO_STAR:-}${CLAUDE_DASHBOARD_NO_STAR:-}" ] && return 0
     [ -n "${CI:-}" ] && return 0
     [ -n "${HOME:-}" ] || return 0
     # As root (e.g. sudo) the marker and gh login would be root's, not the user's.
@@ -291,7 +308,7 @@ offer_star() {
 
     if ! command -v gh >/dev/null 2>&1; then
         echo ""
-        print_info "If claude-dashboard is useful, a star helps: $url"
+        print_info "If agent9s is useful, a star helps: $url"
         return 0
     fi
 
@@ -304,7 +321,7 @@ offer_star() {
         *"HTTP 404"*) ;;
         *)
             echo ""
-            print_info "If claude-dashboard is useful, a star helps: $url"
+            print_info "If agent9s is useful, a star helps: $url"
             return 0
             ;;
     esac
@@ -333,7 +350,7 @@ offer_star() {
             if [ "$rc" -eq 0 ]; then
                 print_info "Thank you for the star!"
             else
-                print_info "Could not star it. If claude-dashboard is useful, a star helps: $url"
+                print_info "Could not star it. If agent9s is useful, a star helps: $url"
             fi
             ;;
     esac
@@ -359,7 +376,7 @@ main() {
         esac
     done
 
-    print_info "Installing claude-dashboard as '$binary_name'..."
+    print_info "Installing agent9s as '$binary_name'..."
 
     # Check if already installed
     check_command_exists "$binary_name" || true
@@ -380,7 +397,7 @@ main() {
         print_info "Using version from environment: $VERSION"
     fi
 
-    # Build download URL
+    # Build download URL. The archives keep the old name until the repository is renamed.
     local archive_name="claude-dashboard_${VERSION}_${PLATFORM}_${ARCHITECTURE}.tar.gz"
     local download_url="https://github.com/$REPO/releases/download/v${VERSION}/${archive_name}"
 
@@ -400,11 +417,14 @@ main() {
     # Success message
     echo ""
     print_info "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    print_info "  claude-dashboard v${VERSION} installed successfully!"
+    print_info "  agent9s v${VERSION} installed successfully!"
     print_info "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
     print_info "Command: $binary_name"
     print_info "Location: $INSTALL_DIR/$binary_name"
+    if [ "$binary_name" = "$DEFAULT_BINARY_NAME" ]; then
+        print_info "The old command $OLD_BINARY_NAME works too."
+    fi
     echo ""
     print_info "To start using it, either:"
     print_info "  1. Restart your terminal, or"

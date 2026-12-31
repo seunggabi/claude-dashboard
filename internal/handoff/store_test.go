@@ -271,7 +271,7 @@ func checkModes(t *testing.T, root string) {
 
 func TestOffByDefaultWritesNothing(t *testing.T) {
 	home := t.TempDir()
-	s := openAt(t, filepath.Join(home, ".claude-dashboard", "handoff"), t.TempDir())
+	s := openAt(t, filepath.Join(home, ".agent9s", "handoff"), t.TempDir())
 	if on, err := s.Enabled(); on || err != nil {
 		t.Errorf("Enabled = %v, %v", on, err)
 	}
@@ -787,7 +787,7 @@ func TestSymbolicLinksAreRefused(t *testing.T) {
 		}
 	})
 	t.Run("above the root", func(t *testing.T) {
-		// ~/.claude-dashboard itself may be a link, as dotfile managers do.
+		// ~/.agent9s itself may be a link, as dotfile managers do.
 		base := t.TempDir()
 		if err := os.Symlink(mkdir(t, base, "real"), filepath.Join(base, "link")); err != nil {
 			t.Fatal(err)

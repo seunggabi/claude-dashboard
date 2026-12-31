@@ -23,7 +23,7 @@ tmux new-session -d -s cd-docs -c "$HOME/code/docs" "claude idle"
 tmux new-session -d -s cd-impl -c "$shop" "claude seat"
 
 PS1='$ '
-export CLAUDE_DASHBOARD_NO_SETUP=1
+export AGENT9S_NO_SETUP=1
 if (cd "$shop" && bash "$OLDPWD/demo/handoff-records.sh") > demo/shots/handoff-setup.log 2>&1; then
   cd "$HOME/code"
   echo "demo ready"

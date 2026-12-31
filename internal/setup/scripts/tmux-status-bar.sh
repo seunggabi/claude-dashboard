@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Display claude-dashboard version and update notification in tmux status bar
+# Display agent9s version and update notification in tmux status bar
 
+# The directory keeps the name from before the rename: the program writes there too.
 VERSION_FILE="$HOME/.cache/claude-dashboard/version"
 CURRENT_VERSION_FILE="$HOME/.cache/claude-dashboard/current-version"
 LAST_CHECK_FILE="$HOME/.cache/claude-dashboard/last-check"
@@ -18,13 +19,14 @@ fi
 # 3600 seconds = 1 hour
 if [ $((CURRENT_TIME - LAST_CHECK)) -gt 3600 ]; then
     # Get current installed version
-    if command -v claude-dashboard &> /dev/null; then
-        CURRENT=$(claude-dashboard --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^/v/' || echo "v0.0.0")
+    COMMAND=$(command -v agent9s || command -v claude-dashboard)
+    if [ -n "$COMMAND" ]; then
+        CURRENT=$("$COMMAND" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^/v/' || echo "v0.0.0")
         echo "$CURRENT" > "$CURRENT_VERSION_FILE"
     fi
 
-    # Get latest version from GitHub
-    LATEST=$(curl -s https://api.github.com/repos/seunggabi/claude-dashboard/releases/latest | grep -oE '"tag_name": "v[0-9]+\.[0-9]+\.[0-9]+"' | cut -d'"' -f4 || echo "")
+    # Get latest version from GitHub (-L: the repository may have been renamed)
+    LATEST=$(curl -sL https://api.github.com/repos/seunggabi/claude-dashboard/releases/latest | grep -oE '"tag_name": "v[0-9]+\.[0-9]+\.[0-9]+"' | cut -d'"' -f4 || echo "")
 
     if [ -n "$LATEST" ]; then
         echo "$LATEST" > "$VERSION_FILE"

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/session"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
@@ -70,7 +71,7 @@ func newHandoffLoader(client *tmux.Client) *handoffLoader {
 		return nil // no home, no mailbox
 	}
 	return &handoffLoader{
-		root: filepath.Join(home, ".claude-dashboard", "handoff"),
+		root: brand.DataPath(home, "handoff"),
 		wait: handoffWait,
 		live: func(ctx context.Context) (ui.HandoffLive, error) { return liveInstances(ctx, client) },
 	}

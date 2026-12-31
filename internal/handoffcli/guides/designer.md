@@ -15,12 +15,12 @@ The IDs below are examples. Use those that your commands print.
 
 ## 1. Write the design
 
-Read the code first. `claude-dashboard handoff design template` prints the form. Save
+Read the code first. `agent9s handoff design template` prints the form. Save
 the filled in design from stdin, so that no file is left in the repository. The quotes
 around `'EOF'` keep the shell from changing the text.
 
 ````sh
-claude-dashboard handoff design save <<'EOF'
+agent9s handoff design save <<'EOF'
 # Greeting
 
 ## Goal
@@ -53,14 +53,14 @@ It prints the ID of this version and the number of done conditions. Compare that
 number with your text.
 
 To change a design, save the whole text again behind the ID of the version before:
-`claude-dashboard handoff design save 6rcca7bmz55kpzsm`.
+`agent9s handoff design save 6rcca7bmz55kpzsm`.
 
 ## 2. Let the user approve it
 
 Show the user the design and its ID, and wait. The user approves in their own terminal:
 
 ```sh
-claude-dashboard handoff design approve 6rcca7bmz55kpzsm
+agent9s handoff design approve 6rcca7bmz55kpzsm
 ```
 
 Only if the user tells you in this conversation to approve this version, run the same
@@ -69,8 +69,8 @@ command with `--told-by-user`.
 ## 3. Send it
 
 ```sh
-claude-dashboard handoff design preview 6rcca7bmz55kpzsm
-claude-dashboard handoff design send 6rcca7bmz55kpzsm
+agent9s handoff design preview 6rcca7bmz55kpzsm
+agent9s handoff design send 6rcca7bmz55kpzsm
 ```
 
 The answer names the task: `Sent to cd-impl as task 4yhum2p2lm7niw6a.`
@@ -81,8 +81,8 @@ Ask the user which one is meant. The user closes a link that is no longer used.
 ## 4. Wait and answer questions
 
 ```sh
-claude-dashboard handoff inbox wait
-claude-dashboard handoff inbox show vibk3ilujnhzvbuj
+agent9s handoff inbox wait
+agent9s handoff inbox show vibk3ilujnhzvbuj
 ```
 
 Look at the KIND of each record.
@@ -102,17 +102,17 @@ An answer marks its question as read. Mark every other record as read yourself, 
 them again at once.
 
 ```sh
-claude-dashboard handoff task answer vibk3ilujnhzvbuj <<'EOF'
+agent9s handoff task answer vibk3ilujnhzvbuj <<'EOF'
 hello, in lower case.
 EOF
 ```
 
 ```sh
-claude-dashboard handoff inbox ack 4s3abr2uls4kdy5x
+agent9s handoff inbox ack 4s3abr2uls4kdy5x
 ```
 
 ```sh
-claude-dashboard handoff task resolve 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task resolve 4yhum2p2lm7niw6a <<'EOF'
 vet is there now
 EOF
 ```
@@ -123,8 +123,8 @@ user. Only the user can give the task to another session.
 ## 5. Review the result
 
 ```sh
-claude-dashboard handoff task reviews
-claude-dashboard handoff task show 4yhum2p2lm7niw6a
+agent9s handoff task reviews
+agent9s handoff task show 4yhum2p2lm7niw6a
 ```
 
 - Exit codes and evidence are what the implementer reports. This tool ran nothing. Read
@@ -145,7 +145,7 @@ Then answer that result, by the ID of the result and not of the task. To ask for
 changes, write a list item for each file:
 
 ```sh
-claude-dashboard handoff task revise o7e5xcdwq36edqd3 <<'EOF'
+agent9s handoff task revise o7e5xcdwq36edqd3 <<'EOF'
 - `main.go`: add a comment that says what main does
 EOF
 ```
@@ -153,13 +153,13 @@ EOF
 Go back to step 4. For the next result, this shows what changed since the last one:
 
 ```sh
-claude-dashboard handoff task compare vy2yozttz23bd67g
+agent9s handoff task compare vy2yozttz23bd67g
 ```
 
 When everything is right, approve exactly the result that you read:
 
 ```sh
-claude-dashboard handoff task approve vy2yozttz23bd67g
+agent9s handoff task approve vy2yozttz23bd67g
 ```
 
 The approval is refused when the checkout is not as it was submitted. Nothing has happened
@@ -172,7 +172,7 @@ then. The message says which of these it is:
   you have reviewed it as it is now, confirm that commit:
 
 ```sh
-claude-dashboard handoff task approve vy2yozttz23bd67g --head 92e42b4db0958f050a8d6cf3b878995aa1aa7280
+agent9s handoff task approve vy2yozttz23bd67g --head 92e42b4db0958f050a8d6cf3b878995aa1aa7280
 ```
 
 The task is then done. Nothing was merged or committed: tell the user what was approved,
@@ -181,7 +181,7 @@ and on which commit. The user decides what happens with it.
 ## When a command is refused
 
 Read the message: it says why, and often what to do. This prints where the task stands:
-`claude-dashboard handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
+`agent9s handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
 
 - 1, with a message about tmux such as `tmux does not answer: try again` or
   `signal: killed`: wait a moment and run the same command again. If it fails three times,

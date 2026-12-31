@@ -22,7 +22,7 @@ import (
 
 func TestNotifyCommand(t *testing.T) {
 	got := NotifyCommand("darwin", `a"b\c is waiting for you`)
-	want := `display notification "a\"b\\c is waiting for you" with title "claude-dashboard"`
+	want := `display notification "a\"b\\c is waiting for you" with title "agent9s"`
 	if len(got) != 3 || got[0] != "osascript" || got[2] != want {
 		t.Errorf("darwin: got %q, want script %q", got, want)
 	}

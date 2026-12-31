@@ -12,8 +12,8 @@ tmux() {
   # With -S, since tmux goes to /tmp when it cannot use TMUX_TMPDIR.
   command tmux -S "$demo_socket" "$@"
 }
-claude-dashboard() {
-  echo "no claude-dashboard: the demo is not set up" >&2
+agent9s() {
+  echo "no agent9s: the demo is not set up" >&2
   return 1
 }
 
@@ -45,7 +45,7 @@ export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
 git config --global user.name demo && git config --global user.email demo@example.com || return 1
 
 demo_socket="$demo_home/tmux-$(id -u)/default"
-unset -f claude-dashboard
+unset -f agent9s
 
 # demo_repo DIR BRANCH: a repository with the files that are in DIR as its only commit.
 demo_repo() {

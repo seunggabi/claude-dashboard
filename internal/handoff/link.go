@@ -150,7 +150,7 @@ func (l Link) closeRefused() error {
 	if why == "" { // held only because another server is running
 		why = "it is suspended until the user confirms it"
 	}
-	return fmt.Errorf("%w: link %s: %s, so only the user can close it now, with \"claude-dashboard handoff link close %s\" in a terminal outside tmux",
+	return fmt.Errorf("%w: link %s: %s, so only the user can close it now, with \"agent9s handoff link close %s\" in a terminal outside tmux",
 		ErrRefused, l.ID, why, l.ID)
 }
 
@@ -375,7 +375,7 @@ func (s *State) CheckNewLink(by Party, ends LinkEnds) error {
 			if len(l.PausedBy) == 1 && l.PausedBy[0] != RoleUser {
 				who = "only the session that paused it or the user"
 			}
-			return fmt.Errorf("%w: link %s between %s and %s cannot be used, since its first record is damaged, but %s: %s can link these sessions again; the user does it with \"claude-dashboard handoff link create\" in a terminal outside tmux",
+			return fmt.Errorf("%w: link %s between %s and %s cannot be used, since its first record is damaged, but %s: %s can link these sessions again; the user does it with \"agent9s handoff link create\" in a terminal outside tmux",
 				ErrRefused, l.ID, l.Designer.Name, l.Implementer.Name, l.Reason(l.Server), who)
 		}
 	}

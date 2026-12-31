@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 )
 
 //go:embed scripts/tmux-mouse-toggle.sh
@@ -26,9 +29,9 @@ type scriptInfo struct {
 }
 
 var helperScripts = []scriptInfo{
-	{"claude-dashboard-mouse-toggle", mouseToggleScript},
-	{"claude-dashboard-status-bar", statusBarScript},
-	{"claude-dashboard-save-history", saveHistoryScript},
+	{"agent9s-mouse-toggle", mouseToggleScript},
+	{"agent9s-status-bar", statusBarScript},
+	{"agent9s-save-history", saveHistoryScript},
 }
 
 // InstallScripts installs the helper scripts to ~/.local/bin
@@ -54,37 +57,45 @@ func InstallScripts() error {
 	return nil
 }
 
-// tmuxConfigBlock is the configuration claude-dashboard appends to ~/.tmux.conf.
-const tmuxConfigBlock = `
-# claude-dashboard: Increase scrollback buffer for full history capture
+// tmuxConfigBlock is the configuration that is appended to ~/.tmux.conf. command is the
+// name under which tmux finds this program.
+func tmuxConfigBlock(command string) string {
+	return strings.ReplaceAll(tmuxConfigTemplate, "COMMAND", command)
+}
+
+const tmuxConfigTemplate = `
+# agent9s: Increase scrollback buffer for full history capture
 set -g history-limit 50000
 
-# claude-dashboard: F12 key binding for mouse mode toggle
-bind-key -n F12 run-shell "~/.local/bin/claude-dashboard-mouse-toggle"
+# agent9s: F12 key binding for mouse mode toggle
+bind-key -n F12 run-shell "~/.local/bin/agent9s-mouse-toggle"
 
-# claude-dashboard: Ctrl+S key binding for saving pane history
-bind-key -n C-s run-shell "~/.local/bin/claude-dashboard-save-history"
+# agent9s: Ctrl+S key binding for saving pane history
+bind-key -n C-s run-shell "~/.local/bin/agent9s-save-history"
 
-# claude-dashboard: Ctrl+B g opens the dashboard in a popup (tmux 3.2+)
-bind-key g display-popup -E -w 90% -h 80% claude-dashboard
+# agent9s: Ctrl+B g opens the dashboard in a popup (tmux 3.2+)
+bind-key g display-popup -E -w 90% -h 80% COMMAND
 
-# claude-dashboard: Status bar with session counts, version check and mouse status
+# agent9s: Status bar with session counts, version check and mouse status
 set -g status-right-length 120
-set -g status-right "#(claude-dashboard status)#(~/.local/bin/claude-dashboard-status-bar) | [F12] #[fg=#{?mouse,green,red}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
+set -g status-right "#(COMMAND status)#(~/.local/bin/agent9s-status-bar) | [F12] #[fg=#{?mouse,green,red}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
 set -g status-interval 30
 
-# claude-dashboard: Enable mouse mode by default
+# agent9s: Enable mouse mode by default
 set -g mouse on
 
-# claude-dashboard: Terminal overrides for better mouse support
+# agent9s: Terminal overrides for better mouse support
 set -g terminal-overrides 'xterm*:smcup@:rmcup@'
 `
 
-// buildTmuxConfig returns existing with any earlier claude-dashboard block
-// removed and the current block appended. It is pure so it can be tested
+// ownLine finds the lines that call a helper script, under the old or the new name.
+var ownLine = regexp.MustCompile(`(claude-dashboard|agent9s)-(version-check|mouse-toggle|status-bar|save-history)`)
+
+// buildTmuxConfig returns existing with any earlier block removed, also one of
+// claude-dashboard, and the block for command appended. It is pure so it can be tested
 // without touching the real home directory.
-func buildTmuxConfig(existing string) string {
-	// Remove old/duplicate claude-dashboard configurations
+func buildTmuxConfig(existing, command string) string {
+	// Remove old/duplicate configurations
 	lines := strings.Split(existing, "\n")
 	var cleanedLines []string
 	skipUntilBlank := false
@@ -92,18 +103,16 @@ func buildTmuxConfig(existing string) string {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 
-		// Skip old claude-dashboard comment blocks and their following lines
+		// Skip old comment blocks and their following lines
 		if strings.HasPrefix(trimmed, "# Claude Dashboard -") ||
-			strings.HasPrefix(trimmed, "# claude-dashboard:") {
+			strings.HasPrefix(trimmed, "# "+brand.Old+":") ||
+			strings.HasPrefix(trimmed, "# "+brand.Command+":") {
 			skipUntilBlank = true
 			continue
 		}
 
 		// Skip lines that reference old scripts or duplicate bindings
-		if strings.Contains(line, "claude-dashboard-version-check") ||
-			strings.Contains(line, "claude-dashboard-mouse-toggle") ||
-			strings.Contains(line, "claude-dashboard-status-bar") ||
-			strings.Contains(line, "claude-dashboard-save-history") {
+		if ownLine.MatchString(line) {
 			continue
 		}
 
@@ -123,7 +132,7 @@ func buildTmuxConfig(existing string) string {
 		cleanedLines = cleanedLines[:len(cleanedLines)-1]
 	}
 
-	return strings.Join(cleanedLines, "\n") + tmuxConfigBlock
+	return strings.Join(cleanedLines, "\n") + tmuxConfigBlock(command)
 }
 
 // SetupTmuxConfig adds the required tmux configuration.
@@ -148,14 +157,14 @@ func SetupTmuxConfigWithBackup() (string, error) {
 	existed := readErr == nil
 	existingConfig := string(data)
 
-	newConfig := buildTmuxConfig(existingConfig)
+	newConfig := buildTmuxConfig(existingConfig, brand.Installed())
 	if existed && newConfig == existingConfig {
 		return "", nil
 	}
 
 	backupPath := ""
 	if existed {
-		backupPath = tmuxConfPath + ".claude-dashboard-bak-" + time.Now().Format("20060102-150405")
+		backupPath = tmuxConfPath + ".agent9s-bak-" + time.Now().Format("20060102-150405")
 		if err := os.WriteFile(backupPath, data, 0644); err != nil {
 			return "", fmt.Errorf("failed to back up tmux config: %w", err)
 		}
@@ -186,14 +195,15 @@ func ReloadTmuxConfig() error {
 	return nil
 }
 
-// UpdateVersionCache updates the cached version information
+// UpdateVersionCache updates the cached version information. The directory keeps the old
+// name: status bar scripts from before the rename read it until setup runs again.
 func UpdateVersionCache(version string) error {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("failed to get home directory: %w", err)
 	}
 
-	cacheDir := filepath.Join(homeDir, ".cache", "claude-dashboard")
+	cacheDir := filepath.Join(homeDir, ".cache", brand.Old)
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
@@ -215,7 +225,7 @@ func UpdateVersionCache(version string) error {
 // Setup performs the complete setup
 func Setup(silent bool, version string) error {
 	if !silent {
-		fmt.Println("🔧 Installing claude-dashboard helper scripts...")
+		fmt.Println("🔧 Installing agent9s helper scripts...")
 	}
 
 	if err := InstallScripts(); err != nil {
@@ -309,22 +319,22 @@ func Setup(silent bool, version string) error {
 	return nil
 }
 
-// CheckSetup checks if setup has been completed
+// CheckSetup checks if setup has been completed, now or before the rename: a user who
+// upgrades is not asked again.
 func CheckSetup() bool {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return false
 	}
 
-	binDir := filepath.Join(homeDir, ".local", "bin")
-
-	// Check if all helper scripts exist
-	for _, script := range helperScripts {
-		scriptPath := filepath.Join(binDir, script.name)
-		if _, err := os.Stat(scriptPath); err != nil {
-			return false
+	installed := func(command string) bool {
+		for _, script := range helperScripts {
+			file := command + strings.TrimPrefix(script.name, brand.Command)
+			if _, err := os.Stat(filepath.Join(homeDir, ".local", "bin", file)); err != nil {
+				return false
+			}
 		}
+		return true
 	}
-
-	return true
+	return installed(brand.Command) || installed(brand.Old)
 }

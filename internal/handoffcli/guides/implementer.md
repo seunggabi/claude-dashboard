@@ -18,7 +18,7 @@ quotes around `'EOF'` keep the shell from changing the text.
 ## 1. Wait for a task
 
 ```sh
-claude-dashboard handoff task wait
+agent9s handoff task wait
 ```
 
 It waits for 90 seconds. Exit code 3 means that nothing arrived: run it again. Otherwise
@@ -27,8 +27,8 @@ it prints `Task 4yhum2p2lm7niw6a from cd-design is waiting.`
 ## 2. Read and accept it
 
 ```sh
-claude-dashboard handoff task show 4yhum2p2lm7niw6a
-claude-dashboard handoff task accept 4yhum2p2lm7niw6a
+agent9s handoff task show 4yhum2p2lm7niw6a
+agent9s handoff task accept 4yhum2p2lm7niw6a
 ```
 
 Run `accept` in the checkout in which you will work; the result has to be submitted from
@@ -39,7 +39,7 @@ with `--head` on your own.
 If you cannot do the task at all, decline it instead, with the reason:
 
 ```sh
-claude-dashboard handoff task reject 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task reject 4yhum2p2lm7niw6a <<'EOF'
 This checkout has no main.go.
 EOF
 ```
@@ -52,7 +52,7 @@ as above; before that everything else is refused.
 ## 3. Ask when something is not clear
 
 ```sh
-claude-dashboard handoff task ask 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task ask 4yhum2p2lm7niw6a <<'EOF'
 Which text exactly: hello or Hello?
 EOF
 ```
@@ -60,7 +60,7 @@ EOF
 It prints `The question is vibk3ilujnhzvbuj.` Only when it has done that, wait for the answer:
 
 ```sh
-claude-dashboard handoff task wait 4yhum2p2lm7niw6a
+agent9s handoff task wait 4yhum2p2lm7niw6a
 ```
 
 The answer comes under `Answer to question vibk3ilujnhzvbuj:`. If another ID stands there,
@@ -73,7 +73,7 @@ Commit only if the user wants that.
 Say now and then where you are: the current step, an empty line, and what is left.
 
 ```sh
-claude-dashboard handoff task progress 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task progress 4yhum2p2lm7niw6a <<'EOF'
 main.go written
 
 - go vet
@@ -84,7 +84,7 @@ If something stops you that a question does not solve, say so: the step that fai
 empty line, and what is needed. Then wait for the task as in step 3.
 
 ```sh
-claude-dashboard handoff task block 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task block 4yhum2p2lm7niw6a <<'EOF'
 go vet main.go
 
 a vet binary
@@ -95,7 +95,7 @@ If a command says that the task is `cancel_requested`, stop, leave the files as 
 and say what is left:
 
 ```sh
-claude-dashboard handoff task stop 4yhum2p2lm7niw6a <<'EOF'
+agent9s handoff task stop 4yhum2p2lm7niw6a <<'EOF'
 main.go is written, go vet was not run
 EOF
 ```
@@ -105,7 +105,7 @@ EOF
 Write the form to a file outside the repository and fill it in.
 
 ```sh
-claude-dashboard handoff task template 4yhum2p2lm7niw6a > /tmp/result-4yhum2p2lm7niw6a.md
+agent9s handoff task template 4yhum2p2lm7niw6a > /tmp/result-4yhum2p2lm7niw6a.md
 ```
 
 - Under "Tests", replace `not run` by the exit code and the time the command ended, as in
@@ -116,14 +116,14 @@ claude-dashboard handoff task template 4yhum2p2lm7niw6a > /tmp/result-4yhum2p2lm
 - Leave the evidence for a condition empty if you have none.
 
 ```sh
-claude-dashboard handoff task submit 4yhum2p2lm7niw6a < /tmp/result-4yhum2p2lm7niw6a.md
+agent9s handoff task submit 4yhum2p2lm7niw6a < /tmp/result-4yhum2p2lm7niw6a.md
 ```
 
 Look at what it prints: the designer sees the same warnings. If it says that the result is
 not complete, fill in what it names and submit again. Then wait for the review:
 
 ```sh
-claude-dashboard handoff task wait 4yhum2p2lm7niw6a
+agent9s handoff task wait 4yhum2p2lm7niw6a
 ```
 
 Change no files and make no commit while you wait. The approval is refused when the checkout
@@ -140,7 +140,7 @@ is not as it was submitted.
 ## When a command is refused
 
 Read the message: it says why, and often what to do. This prints where the task stands:
-`claude-dashboard handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
+`agent9s handoff task show 4yhum2p2lm7niw6a`. The exit code says how to go on:
 
 - 1, with a message about tmux such as `tmux does not answer: try again` or
   `signal: killed`: wait a moment and run the same command again. If it fails three times,

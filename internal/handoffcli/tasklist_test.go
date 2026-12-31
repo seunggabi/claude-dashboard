@@ -17,7 +17,7 @@ type listReply struct {
 // backdate makes a stored record older.
 func backdate(t *testing.T, id string, by time.Duration) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", "*", "log", "*-"+id+"-*"))
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", "*", "log", "*-"+id+"-*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("%v, %v", files, err)
 	}

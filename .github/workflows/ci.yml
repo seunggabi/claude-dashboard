@@ -48,7 +48,7 @@ jobs:
 
       - name: Build
         if: matrix.os != 'ubuntu-22.04'
-        run: make build && .github/mergelocals/check.sh bin/claude-dashboard
+        run: make build && .github/mergelocals/check.sh bin/agent9s && .github/mergelocals/check.sh bin/claude-dashboard
 
       # Builds as a release does, with the check of the compiler flags in it.
       - name: Release build

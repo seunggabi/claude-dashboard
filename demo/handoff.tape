@@ -25,7 +25,7 @@ Sleep 500ms
 Show
 
 # List: two linked sessions with role, partner and the state of the task
-Type "claude-dashboard" Sleep 500ms Enter
+Type "agent9s" Sleep 500ms Enter
 Wait+Screen@15s /PARTNER/
 Sleep 4s
 Screenshot demo/shots/h1-list.png

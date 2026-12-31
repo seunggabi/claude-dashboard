@@ -94,7 +94,7 @@ func (s *Store) SubmitResult(ctx context.Context, in SubmitInput) (Result, Task,
 	if errors.Is(err, ErrConflict) {
 		if st, failed := s.State(); failed == nil {
 			if t, _ := st.Task(in.Task); t.State == StateSubmitted {
-				err = fmt.Errorf("%w: task %s has a result already, which waits for the review: see \"claude-dashboard handoff task show %s\"", ErrConflict, t.ID, t.ID)
+				err = fmt.Errorf("%w: task %s has a result already, which waits for the review: see \"agent9s handoff task show %s\"", ErrConflict, t.ID, t.ID)
 			}
 		}
 	}

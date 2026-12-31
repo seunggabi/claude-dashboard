@@ -326,7 +326,7 @@ func TestInboxWaitWithDamageAndALock(t *testing.T) {
 		}
 	})
 
-	lock, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "lock"), os.O_RDWR, 0)
+	lock, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", projectStore(t).ProjectID(), "lock"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

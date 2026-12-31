@@ -106,7 +106,7 @@ func pageResult(page handoff.Page) result {
 				fmt.Fprintln(w, "No unread records.")
 			} else {
 				writeRecords(w, records)
-				fmt.Fprintln(w, "Read one with: claude-dashboard handoff inbox show <record>")
+				fmt.Fprintln(w, "Read one with: agent9s handoff inbox show <record>")
 			}
 			writeDamaged(w, page.Damaged)
 			if page.More {

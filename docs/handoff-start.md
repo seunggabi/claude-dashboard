@@ -13,7 +13,7 @@ all this are in [the design notes](handoff.md).
 - Nothing is typed into a session, and nothing is merged or committed for you.
 - This guide was run from start to finish with stand-in programs named `codex` and
   `claude`, not with the real ones; those may ask you to allow access to tmux or to
-  `~/.claude-dashboard`.
+  `~/.agent9s` (`~/.claude-dashboard` if you had it before the rename).
 
 Steps 1, 2 and 5 and the commands of "When a task is stuck" are for you: run them in a
 **normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
@@ -23,14 +23,14 @@ session. The IDs are examples; use those that your commands print.
 
 ```sh
 cd ~/app
-claude-dashboard new --cli codex --name design
+agent9s new --cli codex --name design
 ```
 
 The session opens. Leave it with `Ctrl+B d`; it keeps running. The very first start asks
 whether to set up tmux; handoff does not need that, so `n` is fine. Then:
 
 ```sh
-claude-dashboard new --cli claude --name impl
+agent9s new --cli claude --name impl
 ```
 
 Leave it with `Ctrl+B d` too.
@@ -38,9 +38,9 @@ Leave it with `Ctrl+B d` too.
 ## 2. Turn handoff on and link the sessions
 
 ```sh
-claude-dashboard handoff enable
-claude-dashboard handoff sessions
-claude-dashboard handoff link create cd-design cd-impl
+agent9s handoff enable
+agent9s handoff sessions
+agent9s handoff link create cd-design cd-impl
 ```
 
 The names have `cd-` in front. The designer comes first.
@@ -58,23 +58,23 @@ bzq74gi3bs6rkk6z  active  2026-12-31 01:29:30  cd-design  cd-impl      -
 
 The program prints them, so they always fit the installed version. It never writes into
 your `CLAUDE.md` or `AGENTS.md`. Open the Codex session with
-`claude-dashboard attach cd-design` and write to Codex:
+`agent9s attach cd-design` and write to Codex:
 
-> Run `claude-dashboard handoff guide designer` and follow it. Then write a design for: ...
+> Run `agent9s handoff guide designer` and follow it. Then write a design for: ...
 
 ## 4. Let Claude wait
 
-Open the other session with `claude-dashboard attach cd-impl` and write to Claude:
+Open the other session with `agent9s attach cd-impl` and write to Claude:
 
-> Run `claude-dashboard handoff guide implementer` and follow it. Wait for a task.
+> Run `agent9s handoff guide implementer` and follow it. Wait for a task.
 
 ## 5. Read and approve the design
 
 Codex tells you the ID of the design. Read it, and approve exactly that version:
 
 ```sh
-claude-dashboard handoff design show 6rcca7bmz55kpzsm
-claude-dashboard handoff design approve 6rcca7bmz55kpzsm
+agent9s handoff design show 6rcca7bmz55kpzsm
+agent9s handoff design approve 6rcca7bmz55kpzsm
 ```
 
 Tell Codex that it is approved. It sends the design:
@@ -86,7 +86,7 @@ Sent to cd-impl as task 4yhum2p2lm7niw6a.
 The wait in the Claude session ends:
 
 ```text
-Task 4yhum2p2lm7niw6a from cd-design is waiting. Read it with: claude-dashboard handoff task show 4yhum2p2lm7niw6a
+Task 4yhum2p2lm7niw6a from cd-design is waiting. Read it with: agent9s handoff task show 4yhum2p2lm7niw6a
 ```
 
 From here on the two agents follow their instructions.
@@ -94,8 +94,8 @@ From here on the two agents follow their instructions.
 ## See where it stands
 
 ```sh
-claude-dashboard handoff task list
-claude-dashboard handoff task history 4yhum2p2lm7niw6a
+agent9s handoff task list
+agent9s handoff task history 4yhum2p2lm7niw6a
 ```
 
 To look at a result yourself, open the dashboard, press `d` on one of the two sessions and
@@ -111,22 +111,22 @@ This shows the tasks that have waited longer than ten minutes to be accepted. No
 sent again: look into the Claude session, which may not be waiting.
 
 ```sh
-claude-dashboard handoff task list --late 10m
+agent9s handoff task list --late 10m
 ```
 
 **The Claude session has ended.** `task show` says so:
 
 ```text
-Its implementer, session cd-impl, has ended: the work is interrupted. What it reported is kept. Record that with: claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
+Its implementer, session cd-impl, has ended: the work is interrupted. What it reported is kept. Record that with: agent9s handoff task interrupt 7npw77b4m3pmn5x2
 ```
 
 Start a new session, link it, and give it the task:
 
 ```sh
-claude-dashboard new --cli claude --name impl2
-claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
-claude-dashboard handoff link create cd-design cd-impl2
-claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
+agent9s new --cli claude --name impl2
+agent9s handoff task interrupt 7npw77b4m3pmn5x2
+agent9s handoff link create cd-design cd-impl2
+agent9s handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
 ```
 
 ```text
@@ -138,10 +138,10 @@ leave out the second command: the new session is then only needed when Codex ask
 changes. When the task was assigned, close the old link:
 
 ```sh
-claude-dashboard handoff link close wrjkgci3e7trevpf
+agent9s handoff link close wrjkgci3e7trevpf
 ```
 
-`claude-dashboard handoff link status` shows it as `(gone)`. While it is open, Codex cannot
+`agent9s handoff link status` shows it as `(gone)`. While it is open, Codex cannot
 send its next design without naming a session. Then do step 4 in the new session. Claude
 accepts the task again before it goes on.
 
@@ -149,10 +149,10 @@ accepts the task again before it goes on.
 confirm the link, and give the task to both:
 
 ```sh
-claude-dashboard handoff link confirm j4igbf75y5xzkeft
-claude-dashboard handoff task interrupt 7npw77b4m3pmn5x2
-claude-dashboard handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
-claude-dashboard handoff task assign 7npw77b4m3pmn5x2 designer j4igbf75y5xzkeft
+agent9s handoff link confirm j4igbf75y5xzkeft
+agent9s handoff task interrupt 7npw77b4m3pmn5x2
+agent9s handoff task assign 7npw77b4m3pmn5x2 implementer j4igbf75y5xzkeft
+agent9s handoff task assign 7npw77b4m3pmn5x2 designer j4igbf75y5xzkeft
 ```
 
 If the result was already submitted, leave out the second command here too. Then do steps 3
@@ -162,7 +162,7 @@ and 4 again: the new sessions do not know their instructions.
 says what is left:
 
 ```sh
-claude-dashboard handoff task cancel 7npw77b4m3pmn5x2
+agent9s handoff task cancel 7npw77b4m3pmn5x2
 ```
 
 If Claude has ended and cannot answer, add `--without-implementer`.
@@ -185,12 +185,13 @@ What is left of the work is not known: the implementer did not report it.
 ## Turn it off
 
 ```sh
-claude-dashboard handoff link status
-claude-dashboard handoff link close bzq74gi3bs6rkk6z
-claude-dashboard handoff disable
+agent9s handoff link status
+agent9s handoff link close bzq74gi3bs6rkk6z
+agent9s handoff disable
 ```
 
 `disable` alone is enough: after it, only `handoff sessions`, `whoami` and `enable` still
 work in this repository.
-The records stay in `~/.claude-dashboard/handoff`, and so do links that you did not close:
+The records stay in `~/.agent9s/handoff` (`~/.claude-dashboard/handoff` if you had it
+before the rename), and so do links that you did not close:
 they work again after the next `enable`. The sessions keep running.

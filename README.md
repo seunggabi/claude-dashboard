@@ -1,6 +1,6 @@
-# claude-dashboard
+# agent9s
 
-**k9s-style terminal dashboard for Claude Code and Codex CLI sessions in tmux: see what each one does, attach, create and kill. An optional handoff lets Codex design and review while Claude does the work.**
+**k9s for coding agents: one terminal dashboard for your Claude Code and Codex CLI sessions in tmux. See what each one does, attach, create and kill. An optional handoff lets Codex design and review while Claude does the work.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![GitHub Stars](https://img.shields.io/github/stars/seunggabi/claude-dashboard?style=social)](https://github.com/seunggabi/claude-dashboard/stargazers)
@@ -11,13 +11,15 @@
 
 ---
 
+> **This was `claude-dashboard` up to v0.27.1.** Nothing you have stops working: see [Coming from claude-dashboard](#coming-from-claude-dashboard).
+
 ## Demo
 
-<p align="center"><img src="demo/demo.gif" alt="claude-dashboard demo" width="820"></p>
+<p align="center"><img src="demo/demo.gif" alt="agent9s demo" width="820"></p>
 
 <sub>Recorded with [VHS](https://github.com/charmbracelet/vhs) from [`demo/demo.tape`](demo/demo.tape). Stand-ins run in place of `claude` and `codex`.</sub>
 
-> **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts a claude-dashboard session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
+> **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts an agent9s session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
 
 > **Using ChatGPT's Codex CLI?** `codex` sessions are listed, created and attached too, with a few limits. See [Codex CLI sessions](#codex-cli-sessions).
 
@@ -43,15 +45,15 @@ This installs the binary to `~/.local/bin`. To install it under a different name
 curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash -s -- --name <your-binary-name>
 ```
 
-When the install finishes in a terminal, the script offers once to star this repo on GitHub with your `gh` login (`[y/N]`, default no). **Nothing is starred unless you answer `y`.** If you have already starred it, you are not asked; if `gh` is missing or not signed in, you only see the link. It is offered a single time, so re-running the installer to upgrade never asks again. To turn it off, set `CLAUDE_DASHBOARD_NO_STAR=1` (for example `curl -fsSL ... | CLAUDE_DASHBOARD_NO_STAR=1 bash`). It is asked only when both input and output are a terminal (so never in CI, in scripts or with output redirected to a file) and never as root or when the `CI` environment variable is set. If you do not answer within 30 seconds, it counts as no.
+When the install finishes in a terminal, the script offers once to star this repo on GitHub with your `gh` login (`[y/N]`, default no). **Nothing is starred unless you answer `y`.** If you have already starred it, you are not asked; if `gh` is missing or not signed in, you only see the link. It is offered a single time, so re-running the installer to upgrade never asks again. To turn it off, set `AGENT9S_NO_STAR=1` (for example `curl -fsSL ... | AGENT9S_NO_STAR=1 bash`). It is asked only when both input and output are a terminal (so never in CI, in scripts or with output redirected to a file) and never as root or when the `CI` environment variable is set. If you do not answer within 30 seconds, it counts as no.
 
 ### Go
 
 ```bash
-go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/{agent9s,claude-dashboard}@latest
 ```
 
-The flag avoids a [bug of the Go compiler](https://github.com/golang/go/issues/84367); the releases are built with it too.
+The second command is the old name, for hooks and key bindings that call it. The flag avoids a [bug of the Go compiler](https://github.com/golang/go/issues/84367); the releases are built with it too.
 
 ### From source
 
@@ -64,22 +66,22 @@ make install
 ### First run
 
 ```bash
-claude-dashboard   # Launch the TUI dashboard
+agent9s   # Launch the TUI dashboard
 ```
 
-On the first run in a terminal, claude-dashboard offers to set up its tmux integration. It shows exactly what would change and asks `[y/N]`. **Nothing is modified unless you answer `y`.** If you decline, you are not asked again; run `claude-dashboard setup` whenever you want it.
+On the first run in a terminal, agent9s offers to set up its tmux integration. It shows exactly what would change and asks `[y/N]`. **Nothing is modified unless you answer `y`.** If you decline, you are not asked again; run `agent9s setup` whenever you want it.
 
 Setup:
 
 - installs three helper scripts to `~/.local/bin/`
-- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, `Ctrl+B g` dashboard popup, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback. It replaces your own `status-right`, `terminal-overrides` and bindings of these keys, and your values of `history-limit`, `mouse`, `status-interval` and `status-right-length`
-- backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds the Claude Code hooks shown in [Exact status with Claude Code hooks](#exact-status-with-claude-code-hooks), which report each session's exact state. Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
+- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.agent9s-bak-<timestamp>`, then appends an `agent9s` block: `F12` mouse toggle, `Ctrl+S` history save, `Ctrl+B g` dashboard popup, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback. It replaces your own `status-right`, `terminal-overrides` and bindings of these keys, and your values of `history-limit`, `mouse`, `status-interval` and `status-right-length`
+- backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.agent9s-bak-<timestamp>`, then adds the Claude Code hooks shown in [Exact status with Claude Code hooks](#exact-status-with-claude-code-hooks), which report each session's exact state. Your other settings and hooks are kept, and an event that already runs `agent9s hook` is left alone; hooks of `claude-dashboard`, the old name, are renamed
 
-To preview the changes without applying them, run `claude-dashboard setup --dry-run`. To never be offered setup (for example on a shared machine), set `CLAUDE_DASHBOARD_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
+To preview the changes without applying them, run `agent9s setup --dry-run`. To never be offered setup (for example on a shared machine), set `AGENT9S_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
 
 ### 💡 Pro Tip: Super Fast Session Creation
 
-Type just **`cdn`** instead of `claude-dashboard new`:
+Type just **`cdn`** instead of `agent9s new`:
 
 ```bash
 # One-line setup (adds cdn, and cxn for codex, to your shell rc file)
@@ -87,7 +89,7 @@ source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard
 ```
 
 ```bash
-# Before: claude-dashboard new my-project --path ~/code/foo
+# Before: agent9s new my-project --path ~/code/foo
 # After:  cdn my-project --path ~/code/foo  ⚡️
 
 cdn -r                                 # Resume (interactive picker)
@@ -104,22 +106,34 @@ cxn k2 -- "fix the bug"                # Name, then a prompt for codex
 ```bash
 # Homebrew
 brew update
-brew upgrade claude-dashboard
+brew upgrade claude-dashboard   # the formula still has the old name
 
 # Install script
 curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash
 
 # Go
-go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/claude-dashboard@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/{agent9s,claude-dashboard}@latest
 ```
 
 After upgrading, run setup again to apply new tmux configuration:
 
 ```bash
-claude-dashboard setup
+agent9s setup
 ```
 
-## Why claude-dashboard
+### Coming from claude-dashboard
+
+agent9s is `claude-dashboard` under a new name, since it manages Codex sessions as well. After an upgrade everything goes on as before, also without a new setup:
+
+- **The command `claude-dashboard`** is installed next to `agent9s` and does the same. Hooks, key bindings, the status bar, aliases and registered MCP servers that call it keep working.
+- **Your files stay where they are.** Settings and handoff records in `~/.claude-dashboard` are used there; nothing is moved or copied. Users without that directory get `~/.agent9s`. To move it yourself, close all dashboards and agents first, then rename the whole directory.
+- **Environment variables** work under both names: `AGENT9S_NO_SETUP` and `CLAUDE_DASHBOARD_NO_SETUP`, `AGENT9S_NO_STAR` and `CLAUDE_DASHBOARD_NO_STAR`.
+- **`agent9s setup`** replaces the old block in `~/.tmux.conf` and renames the old hooks in `~/.claude/settings.json`; it adds no second set. Lines that call a helper script are replaced too; other lines, and hooks that call the command in another way, such as with a path, are left alone. The old helper scripts stay in `~/.local/bin/`. Delete those that start with `claude-dashboard-` only when no other file calls them.
+- **Running sessions** are not touched. Their names still start with `cd-`.
+
+The repository and the Homebrew formula still have the old name. Once the repository is renamed, the old status bar script no longer announces new versions: run `agent9s setup` before that.
+
+## Why agent9s
 
 ### The Problem
 
@@ -132,7 +146,7 @@ Running multiple Claude Code or Codex sessions across different projects quickly
 
 ### The Solution
 
-claude-dashboard gives you a **single pane of glass** for all your Claude Code and Codex sessions:
+agent9s gives you a **single pane of glass** for all your Claude Code and Codex sessions:
 
 - **Unified session detection** - Finds Claude and Codex sessions in tmux, in terminal tabs, and anywhere in the process tree
 - **Conversation history** - View Claude's past interactions directly from the dashboard
@@ -213,7 +227,7 @@ Also shows the git changes (`g`).
 
 ### Inside an Attached Session
 
-These are tmux bindings added by `claude-dashboard setup`, plus the tmux defaults they build on.
+These are tmux bindings added by `agent9s setup`, plus the tmux defaults they build on.
 
 | Key        | Action                                                    |
 |------------|-----------------------------------------------------------|
@@ -228,14 +242,14 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 ## Features
 
 - **Session Dashboard** - All Claude and Codex sessions in one table with real-time status, CPU/memory, and uptime (refreshes every 2s by default).
-- **Session Detection** - Lists tmux sessions created by claude-dashboard, any other tmux session with `claude` or `codex` in its process tree, and Claude or Codex processes running in plain terminal tabs.
+- **Session Detection** - Lists tmux sessions created by agent9s, any other tmux session with `claude` or `codex` in its process tree, and Claude or Codex processes running in plain terminal tabs.
 - **Log Viewer** (`l`) - For tmux sessions, the pane scrollback. For Claude in a terminal tab, the conversation history from the `.jsonl` files in `~/.claude/projects/`.
 - **Attach / Detach** (`enter` / `Ctrl+B d`) - Attach to tmux sessions and return to the dashboard on detach. Terminal sessions are read-only: they can be viewed but not attached or killed.
 - **Overview** - Press `o` to see every session at once: its title, the last prompt you typed, and its unfinished todos. Read from the Claude Code conversation log, so nothing has to be configured; `codex` sessions show none of this.
-- **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from claude-dashboard, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
+- **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from agent9s, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
 - **Git Changes** (`g`) - `git status` and `git diff HEAD` of the session's directory, so you can see what an agent changed without attaching. New (untracked) files are listed by name only, and output over 2 MB is cut. No program that git config names is run for this (fsmonitor, external diff, textconv, filters such as git-lfs), so a file a filter converts can show as changed. If the git configuration has a filter, this needs git 2.31 or newer.
 - **CLI Column** - Shows whether a session runs `claude` or `codex`. The filter matches it too. Hidden when the terminal is narrower than 124 columns.
-- **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`. With `notify: true` and linked [handoff](docs/handoff.md) sessions there is also one for each new question and each review request between them. It names the two sessions and never holds any text of a message. The dashboard sends it while it is open, and otherwise `claude-dashboard status`, so it needs one of the two; `notify_questions: false` and `notify_reviews: false` turn them off separately.
+- **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `agent9s hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`. With `notify: true` and linked [handoff](docs/handoff.md) sessions there is also one for each new question and each review request between them. It names the two sessions and never holds any text of a message. The dashboard sends it while it is open, and otherwise `agent9s status`, so it needs one of the two; `notify_questions: false` and `notify_reviews: false` turn them off separately.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 
 ### Handoff between Codex and Claude (off by default)
@@ -252,50 +266,50 @@ To try it, run this in a terminal **outside tmux**. Only you can turn handoff on
 
 ```bash
 cd ~/app                                               # your repository
-claude-dashboard new --cli codex --name design         # opens the session; leave it with Ctrl+B d
-claude-dashboard new --cli claude --name impl          # the same
-claude-dashboard handoff enable                        # for this repository only
-claude-dashboard handoff link create cd-design cd-impl # designer first
+agent9s new --cli codex --name design         # opens the session; leave it with Ctrl+B d
+agent9s new --cli claude --name impl          # the same
+agent9s handoff enable                        # for this repository only
+agent9s handoff link create cd-design cd-impl # designer first
 ```
 
-Open each session with `claude-dashboard attach cd-design` or `claude-dashboard attach cd-impl`, and write to its agent:
+Open each session with `agent9s attach cd-design` or `agent9s attach cd-impl`, and write to its agent:
 
-- To Codex: Run `claude-dashboard handoff guide designer` and follow it. Then write a design for: ...
-- To Claude: Run `claude-dashboard handoff guide implementer` and follow it. Wait for a task.
+- To Codex: Run `agent9s handoff guide designer` and follow it. Then write a design for: ...
+- To Claude: Run `agent9s handoff guide implementer` and follow it. Wait for a task.
 
 Codex tells you the ID of its design. Read and approve it, again outside tmux:
 
 ```bash
-claude-dashboard handoff design show <design>
-claude-dashboard handoff design approve <design>
+agent9s handoff design show <design>
+agent9s handoff design approve <design>
 ```
 
 Tell Codex that it is approved. It sends the design as a task, Claude does the work and submits a result, and Codex asks for changes or approves it. Follow the task here:
 
 ```bash
-claude-dashboard handoff task list                     # open tasks with their IDs
-claude-dashboard handoff task show <task>              # design, questions and result of one task
+agent9s handoff task list                     # open tasks with their IDs
+agent9s handoff task show <task>              # design, questions and result of one task
 ```
 
 Once Codex has approved the result, `task show` calls the task `done`. The changes are in your checkout: look at them and commit them yourself.
 
-`claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary.
+`agent9s handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary.
 
-Read more: [start in one directory](docs/handoff-start.md) (the same steps with their output), [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck), [separate worktrees](docs/handoff-worktrees.md), [design notes](docs/handoff.md). `claude-dashboard handoff --help` lists all commands.
+Read more: [start in one directory](docs/handoff-start.md) (the same steps with their output), [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck), [separate worktrees](docs/handoff-worktrees.md), [design notes](docs/handoff.md). `agent9s handoff --help` lists all commands.
 
 ### Create Session
 
 **TUI**: Press `n` and enter a name and a directory. **CLI**:
 
 ```bash
-claude-dashboard new                   # Auto-name from current directory
-claude-dashboard new my-project        # Explicit name
-claude-dashboard new --path ~/project  # Specify directory
-claude-dashboard new --args "--model opus"
-claude-dashboard new --cli codex       # Run OpenAI Codex CLI instead of claude
-claude-dashboard new --cli codex k2    # Same, named k2 (also: new k2 --cli codex)
-claude-dashboard new -c --name k2      # --name works in any position
-claude-dashboard new --dry-run         # Show what would happen, change nothing
+agent9s new                   # Auto-name from current directory
+agent9s new my-project        # Explicit name
+agent9s new --path ~/project  # Specify directory
+agent9s new --args "--model opus"
+agent9s new --cli codex       # Run OpenAI Codex CLI instead of claude
+agent9s new --cli codex k2    # Same, named k2 (also: new k2 --cli codex)
+agent9s new -c --name k2      # --name works in any position
+agent9s new --dry-run         # Show what would happen, change nothing
 ```
 
 The name goes first, or right after `--path` and `--cli`. Put it before any option meant for the agent: in `new -r abc`, `abc` belongs to `-r`. Any word without spaces in that position is taken as the name; up to v0.24.0 a word after `--cli` or `--path` went to the agent. To start the agent with a one-word prompt or a subcommand and no name, put it after `--`: `new --cli codex -- resume --last`. A quoted prompt with spaces after `--cli` or `--path` is still passed on as a prompt.
@@ -314,7 +328,7 @@ If a session with the same name already exists, `new` attaches to it instead. Wi
 
 Flags other than `--name`, `--path`, `--cli` (each also as `--name=NAME`, `--path=DIR`, `--cli=CLI`), `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
 
-`-h` and `--help` before `--` print the help of claude-dashboard and start nothing; for the help of the agent write `new -- --help`. The other commands refuse an option they do not know with exit status 2 (`hook` with 1, because Claude Code takes 2 from a hook as an order to stop). A name or directory that starts with a dash is written as `new --name=-x`, `attach -- -x` and `new --path ./-dir`.
+`-h` and `--help` before `--` print the help of agent9s and start nothing; for the help of the agent write `new -- --help`. The other commands refuse an option they do not know with exit status 2 (`hook` with 1, because Claude Code takes 2 from a hook as an order to stop). A name or directory that starts with a dash is written as `new --name=-x`, `attach -- -x` and `new --path ./-dir`.
 
 `--args` is put into the shell command as it is, so `--args "--model opus"` becomes two arguments; the characters `` ` ; | & ( ) { } $ < > `` are refused there.
 
@@ -327,8 +341,8 @@ For `claude`:
 | `--model <model>` | Specify model (e.g., `opus`, `sonnet`) |
 
 ```bash
-claude-dashboard new my-project -c
-claude-dashboard new my-project --path ~/code/foo -r
+agent9s new my-project -c
+agent9s new my-project --path ~/code/foo -r
 ```
 
 ## Status Detection
@@ -343,7 +357,7 @@ claude-dashboard new my-project --path ~/code/foo -r
 ### Codex CLI sessions
 
 ```bash
-claude-dashboard new --cli codex
+agent9s new --cli codex
 ```
 
 To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in the [configuration](#configuration).
@@ -351,47 +365,47 @@ To make `codex` the agent for `new` and for the `n` form, set `cli: codex` in th
 The [alias setup](#-pro-tip-super-fast-session-creation) adds `cxn` for this next to `cdn`:
 
 ```bash
-alias cxn='claude-dashboard new --cli codex'
+alias cxn='agent9s new --cli codex'
 ```
 
 - The CLI column and the session detail view (`d`) show which agent a session runs.
 - Status comes from the screen check above; the hooks below are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.
 - A tmux session counts as `codex` when a process named `codex` (or `node …/codex.js`) runs in any of its panes. A `codex` binary under another name is not recognised.
-- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and prints a command with a free name to copy, such as `claude-dashboard new --name=k2-codex --cli codex`.
+- `new --cli codex` does not attach to an existing session that runs `claude` (or the other way round); it stops and prints a command with a free name to copy, such as `agent9s new --name=k2-codex --cli codex`.
 
 ### Exact status with Claude Code hooks
 
-The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. `claude-dashboard setup` adds exactly these hooks to `~/.claude/settings.json` for you, keeping your other settings and hooks and skipping any event that already runs `claude-dashboard hook`. To add them by hand instead, merge this into the `hooks` key of `~/.claude/settings.json`:
+The checks above are a guess from the screen. Claude Code hooks can report the state instead: a session shows `waiting` as soon as Claude asks for permission or asks a question, and `active` while Claude works, even when its output is quiet. `agent9s setup` adds exactly these hooks to `~/.claude/settings.json` for you, keeping your other settings and hooks and skipping any event that already runs `agent9s hook`. To add them by hand instead, merge this into the `hooks` key of `~/.claude/settings.json`:
 
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "claude-dashboard hook active" }] }],
-    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "claude-dashboard hook active" }] }],
-    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "claude-dashboard hook waiting" }] }],
-    "Notification": [{ "matcher": "elicitation_dialog", "hooks": [{ "type": "command", "command": "claude-dashboard hook waiting" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "claude-dashboard hook idle" }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "claude-dashboard hook idle" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "agent9s hook active" }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agent9s hook active" }] }],
+    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agent9s hook waiting" }] }],
+    "Notification": [{ "matcher": "elicitation_dialog", "hooks": [{ "type": "command", "command": "agent9s hook waiting" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "agent9s hook idle" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "agent9s hook idle" }] }]
   }
 }
 ```
 
-`claude-dashboard hook` stores the state in the `@claude_state` option of the tmux session that runs Claude, and does nothing outside tmux. After `idle` (Claude finished its turn) the screen check above decides between `waiting` and `idle`. Claude Code fires no hook when you interrupt it or cancel a prompt, so the screen check also takes over when an `active` report sees no output for 30 seconds, or when the pane keeps changing more than 5 seconds after a `waiting` report. The state belongs to the tmux session, so two Claude panes in one session share it.
+`agent9s hook` stores the state in the `@claude_state` option of the tmux session that runs Claude, and does nothing outside tmux. After `idle` (Claude finished its turn) the screen check above decides between `waiting` and `idle`. Claude Code fires no hook when you interrupt it or cancel a prompt, so the screen check also takes over when an `active` report sees no output for 30 seconds, or when the pane keeps changing more than 5 seconds after a `waiting` report. The state belongs to the tmux session, so two Claude panes in one session share it.
 
 ## MCP Server
 
-`claude-dashboard mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. With it, Claude Code, Codex or a desktop client can answer "which sessions wait for me?" or "what is cd-api working on?".
+`agent9s mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. With it, Claude Code, Codex or a desktop client can answer "which sessions wait for me?" or "what is cd-api working on?".
 
 ```bash
 # Claude Code (--scope user: in every project)
-claude mcp add --scope user claude-dashboard -- claude-dashboard mcp
+claude mcp add --scope user agent9s -- agent9s mcp
 ```
 
 ```toml
 # Codex: ~/.codex/config.toml
-[mcp_servers.claude-dashboard]
-command = "claude-dashboard"
+[mcp_servers.agent9s]
+command = "agent9s"
 args = ["mcp"]
 ```
 
@@ -405,13 +419,13 @@ args = ["mcp"]
 - **Text of other sessions.** Title and todos were written by another session. They are named so, shortened, and freed of control characters, but a model can still take them for instructions.
 - **Unknown stays unknown.** A status that cannot be read is `unknown`, so is the CLI of a session in which no agent was found (it may have ended), a tmux that does not answer is an error, and `complete` is `false` when sessions may be missing. That includes the answer without a tmux server, since a very busy tmux can look like none; a note says so. It looks a second time, 1.5 seconds later, when a session stopped its output less than 30 seconds ago or tmux shows no session. An answer takes at most about 20 seconds.
 - **Which tmux.** It reads the tmux server that the variable `TMUX` names, when the client was started inside tmux and passes it on, and otherwise the default one. A desktop client is outside tmux, and Codex does not pass `TMUX` on: both get the default one.
-- **`tmux was not found in PATH`.** Desktop clients often start programs with a short `PATH`. Name the full path of claude-dashboard and set `PATH` in the configuration of the client:
+- **`tmux was not found in PATH`.** Desktop clients often start programs with a short `PATH`. Name the full path of agent9s and set `PATH` in the configuration of the client:
 
 ```json
 {
   "mcpServers": {
-    "claude-dashboard": {
-      "command": "/opt/homebrew/bin/claude-dashboard",
+    "agent9s": {
+      "command": "/opt/homebrew/bin/agent9s",
       "args": ["mcp"],
       "env": { "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin" }
     }
@@ -421,19 +435,19 @@ args = ["mcp"]
 
 ## JetBrains IDEs: Agent Tabs
 
-If you keep many projects open in IntelliJ IDEA or another JetBrains IDE (best with macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/jetbrains-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with claude-dashboard:
+If you keep many projects open in IntelliJ IDEA or another JetBrains IDE (best with macOS merged window tabs), the [Agent Tabs](https://github.com/seunggabi/jetbrains-agent-tabs) plugin (formerly Branch Tab Title; [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37068-agent-tabs) — Settings → Plugins → search **Agent Tabs**) works with agent9s:
 
-- Opening a project runs `claude-dashboard new` in a terminal tab of that project.
-- Each tab title shows the branch and this dashboard's session state (`@claude_state`, written by the hooks `claude-dashboard setup` registers): ⏳ active, ❓ waiting, ✓ idle. A background tab that stops for input or finishes gets ● and a macOS notification.
+- Opening a project runs `agent9s new` in a terminal tab of that project.
+- Each tab title shows the branch and this dashboard's session state (`@claude_state`, written by the hooks `agent9s setup` registers): ⏳ active, ❓ waiting, ✓ idle. A background tab that stops for input or finishes gets ● and a macOS notification.
 - Tabs are sorted (release branches last) and switched with Cmd+1…9 / Cmd+[ ]; Cmd+0 opens a panel with model, context, tokens, `/compact` and a handoff prompt per session.
 
 ## Configuration
 
-`~/.claude-dashboard/config.yaml` (optional; these are the defaults):
+`~/.agent9s/config.yaml`, or `~/.claude-dashboard/config.yaml` if you have it from [before the rename](#coming-from-claude-dashboard) (optional; these are the defaults):
 
 ```yaml
 refresh_interval: 2s       # Auto-refresh interval
-session_prefix: "cd-"      # Prefix for sessions created by claude-dashboard
+session_prefix: "cd-"      # Prefix for sessions created by agent9s
 default_dir: ""            # Directory pre-filled in the new session form (default: current directory)
 log_history: 1000          # Number of pane lines shown in the log viewer
 cli: claude                # Agent CLI that new sessions run: claude or codex
@@ -445,17 +459,17 @@ notify_reviews: true       # With notify: also for review requests between linke
 ## Usage
 
 ```bash
-claude-dashboard                       # Launch TUI dashboard
-claude-dashboard new [name]            # Create session (auto-name if omitted)
-claude-dashboard attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
-claude-dashboard status                # Waiting/active counts, used by the tmux status bar
-claude-dashboard setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
-claude-dashboard setup --dry-run       # Show what setup would change, change nothing
-claude-dashboard hook <state>          # Record active, waiting or idle; for the Claude Code hooks
-claude-dashboard handoff <command>     # Handoff between Codex and Claude; handoff --help lists the commands
-claude-dashboard mcp                   # MCP server: tells an MCP client what the sessions do, read-only
-claude-dashboard --version             # Show version
-claude-dashboard --help                # Show help
+agent9s                       # Launch TUI dashboard
+agent9s new [name]            # Create session (auto-name if omitted)
+agent9s attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
+agent9s status                # Waiting/active counts, used by the tmux status bar
+agent9s setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
+agent9s setup --dry-run       # Show what setup would change, change nothing
+agent9s hook <state>          # Record active, waiting or idle; for the Claude Code hooks
+agent9s handoff <command>     # Handoff between Codex and Claude; handoff --help lists the commands
+agent9s mcp                   # MCP server: tells an MCP client what the sessions do, read-only
+agent9s --version             # Show version
+agent9s --help                # Show help
 ```
 
 ## Requirements
@@ -477,7 +491,7 @@ sudo apt install tmux
 ## Development
 
 ```bash
-make build    # Build to bin/claude-dashboard
+make build    # Build to bin/agent9s
 make run      # Build and start it
 make install  # Install to the bin directory of Go
 make test     # Run tests (requires tmux)
@@ -494,9 +508,11 @@ The Makefile sets the compiler flag `-gcflags=all=-d=mergelocals=0` against the 
 ### Project Structure
 
 ```
-claude-dashboard/
-├── cmd/claude-dashboard/   # CLI entry point, argument parsing, tests of the whole program
+agent9s/
+├── cmd/           # The commands agent9s and claude-dashboard (old name), both start internal/cli
 ├── internal/
+│   ├── cli/                # Argument parsing, tests of the whole program
+│   ├── brand/              # The old and the new name, and where the data is
 │   ├── app/                # Bubble Tea model: keys, refresh, attach, notifications
 │   ├── ui/                 # Views: list, detail, overview, logs, form, help, handoff
 │   ├── styles/             # Lipgloss styles and session colors

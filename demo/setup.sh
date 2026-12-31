@@ -51,7 +51,7 @@ tmux new-session -d -s cd-web-app -c "$HOME/code/web-app" "claude waiting"
 tmux new-session -d -s cd-infra -c "$HOME/code/infra" "claude idle"
 tmux new-session -d -s cd-payments -c "$HOME/code/payments" "codex working"
 
-claude-dashboard setup >/dev/null 2>&1
+agent9s setup >/dev/null 2>&1
 
 # Conversation logs for the overview view (o). Claude Code names the log
 # directory after the working directory with every non-alphanumeric

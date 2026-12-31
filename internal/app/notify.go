@@ -25,12 +25,12 @@ func NotifyCommand(goos, text string) []string {
 	case "darwin":
 		// The text sits inside an AppleScript string literal.
 		quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
-		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "claude-dashboard"`}
+		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "agent9s"`}
 	case "linux":
 		// "--": the text may start with "-". Desktops read it as markup, after
 		// notify-send has replaced escapes such as "\n".
 		quoted := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `\`, `\\`).Replace(text)
-		return []string{"notify-send", "--", "claude-dashboard", quoted}
+		return []string{"notify-send", "--", "agent9s", quoted}
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func announcer(cfg *config.Config) func(ui.Handoff) {
 }
 
 // announce sends one notification for each thing that is new since the last call
-// by any claude-dashboard of this user: the dashboard and "status", which the tmux
+// by any agent9s of this user: the dashboard and "status", which the tmux
 // status bar runs, both call it. dir holds the last sequence for each project and the
 // print of its log. The first call for a project only notes where it stands.
 //
@@ -123,7 +123,7 @@ func announced(file string) (seen uint64, print string, err error) {
 	return seen, print, err
 }
 
-// announceFromStatus is for "claude-dashboard status": a user who is attached to a
+// announceFromStatus is for "agent9s status": a user who is attached to a
 // session has no dashboard open that could tell.
 func announceFromStatus(client *tmux.Client, sessions []session.Session) {
 	tell := announcer(config.Load())

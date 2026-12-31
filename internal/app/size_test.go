@@ -111,7 +111,7 @@ func TestEveryViewFitsTheTerminal(t *testing.T) {
 					t.Errorf("%s: %d lines", where, len(lines))
 					return
 				}
-				if !strings.Contains(lines[0], "claude-dashboard") || !strings.Contains(lines[1], view.title) {
+				if !strings.Contains(lines[0], "agent9s") || !strings.Contains(lines[1], view.title) {
 					t.Errorf("%s: it starts with\n%s\n%s", where, lines[0], lines[1])
 				}
 				all := strings.Join(lines, "\n")

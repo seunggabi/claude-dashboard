@@ -319,7 +319,7 @@ func TestResendOverANewLink(t *testing.T) {
 	s.as("design", func() { old = must[taskReply](t, "design", "send", v.ID) })
 	must[linkReply](t, "link", "close", l.ID)
 	l2 := link()
-	s.as("design", func() { refuse(t, 6, "claude-dashboard handoff task cancel "+old.Task.ID, "design", "send", v.ID) })
+	s.as("design", func() { refuse(t, 6, "agent9s handoff task cancel "+old.Task.ID, "design", "send", v.ID) })
 	must[taskReply](t, "task", "cancel", old.Task.ID)
 	s.as("design", func() { next = must[taskReply](t, "design", "send", v.ID) })
 	if !next.Created || next.Task.Link != l2.ID || l2.ID == l.ID || unread(t, l2.Implementer.Instance) != 1 {

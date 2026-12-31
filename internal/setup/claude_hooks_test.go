@@ -14,7 +14,7 @@ func settingsFile(home string) string {
 
 func settingsBackups(t *testing.T, home string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(settingsFile(home) + ".claude-dashboard-bak-*")
+	matches, err := filepath.Glob(settingsFile(home) + ".agent9s-bak-*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestClaudeHooksMatchREADME(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range claudeHooks {
+	for _, h := range claudeHooks("agent9s") {
 		line := `"` + h.event + `": [{ `
 		if h.matcher != "" {
 			line += `"matcher": "` + h.matcher + `", `
@@ -95,7 +95,7 @@ func TestSetupClaudeHooksCreatesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range claudeHooks {
+	for _, h := range claudeHooks("agent9s") {
 		cmds := hookCommands(t, data, h.event)
 		if len(cmds) != 1 || cmds[0] != h.command {
 			t.Errorf("%s: got %v, want [%s]", h.event, cmds, h.command)
@@ -156,7 +156,7 @@ func TestSetupClaudeHooksPreservesExistingSettings(t *testing.T) {
 		t.Errorf("unrelated hook changed: %v", got)
 	}
 	stop := hookCommands(t, data, "Stop")
-	if len(stop) != 2 || stop[0] != "say done && echo <ok>" || stop[1] != "claude-dashboard hook idle" {
+	if len(stop) != 2 || stop[0] != "say done && echo <ok>" || stop[1] != "agent9s hook idle" {
 		t.Errorf("Stop hooks: got %v", stop)
 	}
 }
@@ -187,7 +187,7 @@ func TestSetupClaudeHooksIsIdempotent(t *testing.T) {
 func TestBuildClaudeSettingsSkipsEventsAlreadyHooked(t *testing.T) {
 	// A hand-written README-style entry with a matcher counts as present.
 	existing := []byte(`{"hooks":{"Notification":[{"matcher":"elicitation_dialog","hooks":[{"type":"command","command":"/opt/bin/claude-dashboard hook waiting"}]}]}}`)
-	out, changed, err := buildClaudeSettings(existing)
+	out, changed, err := buildClaudeSettings(existing, "agent9s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestSetupClaudeHooksLeavesInvalidJSONUntouched(t *testing.T) {
 
 func TestBuildClaudeSettingsRejectsWrongShapes(t *testing.T) {
 	for _, in := range []string{`[]`, `{"hooks": []}`, `{"hooks": {"Stop": {}}}`} {
-		if _, _, err := buildClaudeSettings([]byte(in)); err == nil {
+		if _, _, err := buildClaudeSettings([]byte(in), "agent9s"); err == nil {
 			t.Errorf("expected an error for %s", in)
 		}
 	}
@@ -233,7 +233,7 @@ func TestBuildClaudeSettingsRejectsWrongShapes(t *testing.T) {
 func TestPlanWritesNothing(t *testing.T) {
 	home := withHome(t)
 	plan := Plan()
-	for _, h := range claudeHooks {
+	for _, h := range claudeHooks("agent9s") {
 		if !strings.Contains(plan, h.event) || !strings.Contains(plan, h.matcher) {
 			t.Errorf("plan does not list hook %s (matcher %q)", h.event, h.matcher)
 		}
@@ -247,5 +247,70 @@ func TestPlanWritesNothing(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("Plan wrote files: %v", entries)
+	}
+}
+
+// Setup after the rename changes the commands that setup wrote before, in place. A
+// second set would run both, and notify twice.
+func TestBuildClaudeSettingsRenamesOldHooks(t *testing.T) {
+	fresh, _, err := buildClaudeSettings(nil, "agent9s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := buildClaudeSettings(nil, "claude-dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, changed, err := buildClaudeSettings(old, "agent9s")
+	if err != nil || !changed || string(got) != string(fresh) {
+		t.Errorf("changed %v, %v, got\n%s", changed, err, got)
+	}
+	if again, changed, err := buildClaudeSettings(got, "agent9s"); err != nil || changed || string(again) != string(got) {
+		t.Errorf("a second run: changed %v, %v", changed, err)
+	}
+
+	// Setup of an older version adds its own set next to the new one.
+	var both struct {
+		Hooks map[string][]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal(fresh, &both); err != nil {
+		t.Fatal(err)
+	}
+	var before struct {
+		Hooks map[string][]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal(old, &before); err != nil {
+		t.Fatal(err)
+	}
+	for event, groups := range before.Hooks {
+		both.Hooks[event] = append(both.Hooks[event], groups...)
+	}
+	data, err := json.Marshal(both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := buildClaudeSettings(data, "agent9s"); err != nil || string(got) != string(fresh) {
+		t.Errorf("after both sets: %v, got\n%s", err, got)
+	}
+}
+
+// Only the bare command is renamed: not the rest of its group, and not a command that
+// the user wrote.
+func TestBuildClaudeSettingsKeepsWhatIsNotItsOwn(t *testing.T) {
+	existing := []byte(`{"hooks":{
+		"Stop":[{"hooks":[{"type":"command","command":"say <done> && true","timeout":5},{"type":"command","command":"claude-dashboard hook idle","timeout":9}]}],
+		"SessionEnd":[{"hooks":[{"type":"command","command":"/opt/bin/claude-dashboard hook idle; true"}]}]}}`)
+	out, _, err := buildClaudeSettings(existing, "agent9s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hookCommands(t, out, "Stop"); len(got) != 2 || got[0] != "say <done> && true" || got[1] != "agent9s hook idle" {
+		t.Errorf("Stop: %q", got)
+	}
+	if !strings.Contains(string(out), `"timeout": 5`) || !strings.Contains(string(out), `"timeout": 9`) {
+		t.Errorf("options of the hooks are lost:\n%s", out)
+	}
+	if got := hookCommands(t, out, "SessionEnd"); len(got) != 1 || got[0] != "/opt/bin/claude-dashboard hook idle; true" {
+		t.Errorf("SessionEnd: %q", got)
 	}
 }

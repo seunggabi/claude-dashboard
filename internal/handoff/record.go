@@ -44,7 +44,7 @@ var (
 	ErrConflict    = errors.New("conflict")
 	ErrDamaged     = errors.New("damaged record")
 	ErrUnsafePath  = errors.New("not a regular file or directory")
-	ErrUnsupported = errors.New("not supported by this version of claude-dashboard")
+	ErrUnsupported = errors.New("not supported by this version of agent9s")
 	ErrBusy        = errors.New("the mailbox is locked by another process")
 )
 

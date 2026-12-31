@@ -55,7 +55,7 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 		return
 	}
 	s, repo := newProject(t)
-	mailbox := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff")
+	mailbox := filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff")
 	const secret = "secret step\nsecret rest"
 	design := func(name string) string { return strings.Replace(checkedDesign, "- B", "- secret "+name, 1) }
 	tried := map[string]bool{}

@@ -35,7 +35,13 @@ fi
 #   cxn k2                   the same, in a session named k2
 #   cxn k2 --path ~/foo      the name first, then other options
 #   cxn k2 -- "fix the bug"  the name, then a prompt for codex
-for ALIAS_DEF in "cdn|claude-dashboard new" "cxn|claude-dashboard new --cli codex"; do
+# Up to v0.27.1 the command is claude-dashboard. Later versions have both.
+COMMAND=agent9s
+if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/null 2>&1; then
+  COMMAND=claude-dashboard
+fi
+
+for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
   ALIAS_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "${ALIAS_DEF#*|}")"

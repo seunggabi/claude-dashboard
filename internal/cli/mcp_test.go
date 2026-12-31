@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -22,11 +22,11 @@ import (
 // which makes the other commands write the version cache.
 func (s *sandbox) buildInto() {
 	s.t.Helper()
-	path := filepath.Join(s.bin, "claude-dashboard")
+	path := filepath.Join(s.bin, "agent9s")
 	if err := os.Remove(path); err != nil {
 		s.t.Fatal(err)
 	}
-	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", path, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", path, "../../cmd/agent9s").CombinedOutput(); err != nil {
 		s.t.Fatalf("go build: %v\n%s", err, out)
 	}
 }
@@ -63,10 +63,10 @@ func TestMCPRoundTrip(t *testing.T) {
 	s.buildInto()
 	before := s.files()
 
-	cmd := exec.Command(filepath.Join(s.bin, "claude-dashboard"), "mcp")
+	cmd := exec.Command(filepath.Join(s.bin, "agent9s"), "mcp")
 	cmd.Dir = s.work
 	for _, v := range s.env {
-		if !strings.HasPrefix(v, "CLAUDE_DASHBOARD_NO_SETUP=") { // a first run
+		if !strings.HasPrefix(v, "AGENT9S_NO_SETUP=") { // a first run
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
@@ -113,7 +113,7 @@ func TestMCPRoundTrip(t *testing.T) {
 		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "test", "version": "1"},
 	}, &hello)
-	if hello.ServerInfo.Name != "claude-dashboard" || hello.ServerInfo.Version != "v9.9.9" {
+	if hello.ServerInfo.Name != "agent9s" || hello.ServerInfo.Version != "v9.9.9" {
 		t.Errorf("server: %+v", hello)
 	}
 	if err := in.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
@@ -192,7 +192,7 @@ func TestMCPRoundTrip(t *testing.T) {
 
 func TestMCPArguments(t *testing.T) {
 	s := newSandbox(t)
-	if out := s.run("mcp", "--help"); !strings.HasPrefix(out, "claude-dashboard - ") {
+	if out := s.run("mcp", "--help"); !strings.HasPrefix(out, "agent9s - ") {
 		t.Errorf("mcp --help: %s", out)
 	}
 	for _, arg := range []string{"serve", "--port", "--"} {
@@ -219,7 +219,7 @@ func TestMCPEnd(t *testing.T) {
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 `
 	start := func(t *testing.T) (cmd *exec.Cmd, send func(string), read func() string) {
-		cmd = exec.Command(filepath.Join(s.bin, "claude-dashboard"), "mcp")
+		cmd = exec.Command(filepath.Join(s.bin, "agent9s"), "mcp")
 		cmd.Env, cmd.Dir = s.env, s.work
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

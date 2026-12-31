@@ -46,7 +46,7 @@ func (s *State) startable(t Task) (DesignVersion, error) {
 	if t.State != StateSent && t.State != StateInterrupted && (t.State != StateChangesRequested || !t.NeedsStart()) {
 		return DesignVersion{}, fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, t.ID, t.State)
 	}
-	wayOut := "the user can take it back outside tmux with \"claude-dashboard handoff task cancel " + t.ID + "\", and the text can be saved, approved and sent as a new design"
+	wayOut := "the user can take it back outside tmux with \"agent9s handoff task cancel " + t.ID + "\", and the text can be saved, approved and sent as a new design"
 	if t.State != StateSent {
 		wayOut = "the user has to restore that file"
 	}
@@ -152,10 +152,10 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 	if st, failed := s.State(); failed == nil {
 		t, _ := st.Task(in.Task)
 		if t.State == StateSubmitted && t.Assignee.ID == in.By.ID && t.NeedsStart() {
-			return Task{}, fmt.Errorf("%w: there is nothing to accept in task %s yet: the result of the implementer before you waits for the review. If the designer asks for changes, accept it then; wait for that with \"claude-dashboard handoff task wait %[2]s\"", ErrConflict, t.ID)
+			return Task{}, fmt.Errorf("%w: there is nothing to accept in task %s yet: the result of the implementer before you waits for the review. If the designer asks for changes, accept it then; wait for that with \"agent9s handoff task wait %[2]s\"", ErrConflict, t.ID)
 		}
 		if t.startedBy(in.By.ID) && !t.NeedsStart() && !t.State.Final() && t.State != StateInterrupted {
-			return Task{}, fmt.Errorf("%w: this session has task %s already, which is %s: see \"claude-dashboard handoff task show %s\"", ErrConflict, t.ID, t.State, t.ID)
+			return Task{}, fmt.Errorf("%w: this session has task %s already, which is %s: see \"agent9s handoff task show %s\"", ErrConflict, t.ID, t.State, t.ID)
 		}
 	}
 	return Task{}, err

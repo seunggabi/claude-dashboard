@@ -20,7 +20,7 @@ part of the code follows. It is off by default; see "Opt-in".
 
 ## Storage
 
-    ~/.claude-dashboard/handoff/            0700
+    ~/.agent9s/handoff/                     0700
       <project>/                            0700
         project.json                        0600  v, path, enabled
         lock                                0600  flock: exclusive to write, shared to read
@@ -30,6 +30,9 @@ part of the code follows. It is off by default; see "Opt-in".
         log/<seq, 12 digits>-<id>-<link>-<task>.json
                                             0600  one record, never modified
 
+- **Before the rename** the directory was `~/.claude-dashboard/handoff`. Where that is, it
+  stays in use, and nothing is moved: a program of an older version may still run, and
+  a second mailbox would split the records.
 - `<project>` is the first 16 hex digits of the SHA-256 of the resolved git
   common directory, so all worktrees of a repository share one mailbox and two
   repositories with the same name do not. Outside git it is the resolved
@@ -654,7 +657,7 @@ a session, so without an instance ID. One table in code holds this, checked unde
 
 ## Commands
 
-`claude-dashboard handoff <noun> [verb] [args]`. Dispatched before the first-run
+`agent9s handoff <noun> [verb] [args]`. Dispatched before the first-run
 setup and before stdin is drained, because designs may arrive on stdin.
 
 - `--json` prints one object: `{"version":1,"ok":true,"data":...}` or

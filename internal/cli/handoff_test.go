@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"io"
@@ -12,9 +12,9 @@ import (
 // The handoff commands run before everything that reads the terminal or writes
 // under HOME.
 func TestHandoffDispatch(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "claude-dashboard")
+	bin := filepath.Join(t.TempDir(), "agent9s")
 	// A release version would write the version cache if dispatch came late.
-	build := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", bin, ".")
+	build := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", bin, "../../cmd/agent9s")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}

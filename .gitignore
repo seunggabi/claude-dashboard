@@ -1,5 +1,6 @@
 bin/
 dist/
+/agent9s
 /claude-dashboard
 *.exe
 *.exe~
