@@ -97,11 +97,17 @@ type pair struct {
 
 func newPair(t *testing.T) *pair {
 	t.Helper()
-	s := newSandbox(t)
+	return newSandbox(t).pair()
+}
+
+// pair starts the pair. The options are for the "new" of the implementer.
+func (s *sandbox) pair(options ...string) *pair {
+	t := s.t
+	t.Helper()
 	s.isolate()
 	s.run("new", "--cli", "codex", "design")
 	s.waitForAgents("codex []")
-	s.run("new", "--cli", "claude", "impl")
+	s.run(append([]string{"new", "--cli", "claude", "impl"}, options...)...)
 	s.waitForAgents("codex []", "claude []")
 
 	p := &pair{sandbox: s, user: func(c command) (reply, error) {
