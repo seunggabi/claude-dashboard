@@ -15,6 +15,9 @@ import (
 // A dashboard refresh must not ask tmux more often because of the names the
 // user gave their sessions.
 func TestRefreshCallsDoNotGrowWithNames(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	realTmux, err := exec.LookPath("tmux")
 	if err != nil {
 		realTmux = "tmux"
@@ -68,6 +71,9 @@ func TestRefreshCallsDoNotGrowWithNames(t *testing.T) {
 // A "|" in a name must not turn it into the name of another session, which
 // attach and kill would then reach.
 func TestRefreshKeepsNamesWithBars(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	// Names and paths must survive a locale that is not UTF-8.
 	t.Setenv("LC_ALL", "C")

@@ -91,7 +91,26 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
+	if err != nil {
+		err = located(err, rest[:len(rest)-len(cmdArgs)], cmdArgs)
+	}
 	return emit(stdout, stderr, asJSON, res, err)
+}
+
+// located puts the command that failed and the ID it was given in front of what the
+// system or the store says. Nothing else is told about a failure: no text of a
+// record, and there is no log.
+func located(err error, name, args []string) error {
+	e := asError(err)
+	if e.Exit != exitFailure && e.Exit != exitStorage {
+		return e
+	}
+	step := strings.Join(name, " ")
+	if len(args) > 0 && handoff.ValidID(args[0]) {
+		step += " " + args[0]
+	}
+	e.Message = step + ": " + e.Message
+	return e
 }
 
 // lookup finds "noun verb" first, then "noun".

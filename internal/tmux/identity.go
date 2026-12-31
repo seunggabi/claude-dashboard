@@ -92,6 +92,24 @@ func sessionNumber(id string) int {
 	return n
 }
 
+// Groups returns the session group of every live session in one, by session ID.
+func (c *Client) Groups(ctx context.Context) (map[string]string, error) {
+	out, err := c.query(ctx, "list-sessions", "-F", "#{session_id}|#{session_group}")
+	if err != nil {
+		if noServer(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	groups := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if id, group, _ := strings.Cut(line, "|"); group != "" {
+			groups[id] = group
+		}
+	}
+	return groups, nil
+}
+
 // PaneSession returns the session that owns a pane ("%12"). A pane shared by
 // grouped sessions or a linked window belongs to the oldest of them.
 func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, error) {

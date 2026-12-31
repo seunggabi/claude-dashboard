@@ -99,6 +99,9 @@ type Event struct {
 	Before  TaskState `json:"before,omitempty"`
 	After   TaskState `json:"after,omitempty"`
 	Damaged bool      `json:"damaged,omitempty"`
+	// SaysEnded is set when the user stated that the implementer had ended, which
+	// tmux could not tell.
+	SaysEnded bool `json:"user_says_implementer_ended,omitempty"`
 }
 
 // Task is the current state of one task.
@@ -193,7 +196,7 @@ func fold(records []Record, damaged []Damaged) *State {
 			delete(gap, r.Task)
 		}
 		t.track(r)
-		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State})
+		t.Events = append(t.Events, Event{ID: r.ID, Seq: r.Seq, Time: r.Time, Kind: r.Kind, From: r.From, To: r.To, Before: before, After: t.State, SaysEnded: r.saysEnded()})
 	}
 	addDamaged(1 << 63)
 	return st
@@ -343,7 +346,8 @@ func (s *State) admit(d Draft) error {
 // assignments. An assignment is the one record that names another link: from
 // then on the old link, and the party that was replaced, are refused. A new
 // implementer can only be assigned while the task is interrupted, and then
-// accepts it like the first one did. A new designer can be assigned until the
+// accepts it like the first one did, or while it is submitted: AssignTask allows
+// that only when the old one is gone. A new designer can be assigned until the
 // task is over.
 func (t *Task) admit(d Draft) error {
 	refused := func(why string) error { return fmt.Errorf("%w: task %s: %s", ErrRefused, t.ID, why) }
@@ -359,7 +363,7 @@ func (t *Task) admit(d Draft) error {
 			return refused("only the user can assign it")
 		case d.To.Role != RoleDesigner && d.To.Role != RoleImplementer:
 			return refused("it can be assigned to a designer or an implementer only")
-		case t.State.Final() || d.To.Role == RoleImplementer && t.State != StateInterrupted:
+		case t.State.Final() || d.To.Role == RoleImplementer && t.State != StateInterrupted && t.State != StateSubmitted:
 			return conflict("be assigned")
 		}
 		return nil

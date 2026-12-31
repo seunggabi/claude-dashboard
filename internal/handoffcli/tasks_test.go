@@ -88,6 +88,9 @@ func (s *testServer) newTask(body string) (task sentInfo) {
 }
 
 func TestWaitForATask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	s.as("impl", func() { refuse(t, 4, "not the implementer of an open link", "task", "wait") })
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
@@ -139,6 +142,9 @@ func TestWaitForATask(t *testing.T) {
 }
 
 func TestWaitEnds(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	args := []string{"task", "wait", "--timeout", "60s", "--json"}
@@ -200,6 +206,9 @@ func TestWaitEnds(t *testing.T) {
 // A task that accept refuses whatever happens must not be returned, or an agent
 // would ask for it for ever.
 func TestWaitDoesNotReturnAStuckTask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	stuck := s.newTask(designText).ID
@@ -249,6 +258,9 @@ func TestWaitDoesNotReturnAStuckTask(t *testing.T) {
 }
 
 func TestWaitNamesDamagedTasks(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.newTask(designText)
@@ -264,6 +276,9 @@ type showReply struct {
 }
 
 func TestShowTheVersionThatWasSent(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	if err := os.WriteFile("note.md", []byte("attached \x1b[1m\n"), 0o600); err != nil {
@@ -315,6 +330,9 @@ func TestShowTheVersionThatWasSent(t *testing.T) {
 }
 
 func TestAcceptATask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("other", "claude", repo)
@@ -371,6 +389,9 @@ type acceptReply struct {
 }
 
 func TestAcceptOnAnotherCommit(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.newTask(designText)
@@ -400,6 +421,9 @@ func TestAcceptOnAnotherCommit(t *testing.T) {
 }
 
 func TestFilesChangedBeforeTheStart(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.newTask(designText)
@@ -430,6 +454,9 @@ func TestFilesChangedBeforeTheStart(t *testing.T) {
 }
 
 func TestNoticeOfFilters(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	for name, attributes := range map[string]string{"not used": "", "used": "a filter=lfs\n"} {
 		t.Run(name, func(t *testing.T) {
 			s, repo := newProject(t)
@@ -456,6 +483,9 @@ func TestNoticeOfFilters(t *testing.T) {
 // The way of one task between two real sessions, each command in a process of
 // its own.
 func TestTwoSessionsUpToTheStart(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	first := approved(t, designText)
@@ -499,7 +529,6 @@ func TestTwoSessionsUpToTheStart(t *testing.T) {
 	if started.Task.ID != sent.Task.ID || started.Task.State != handoff.StateAccepted || started.Start.Git == nil || open() != 1 {
 		t.Errorf("got %+v, %d open", started, open())
 	}
-	s.as("design", func() { refuse(t, 6, "accepted", "task", "cancel", sent.Task.ID) })
 	if n := unread(t, l.Designer.Instance); n != 2 { // the rejection and the start
 		t.Errorf("the designer has %d messages", n)
 	}
@@ -546,6 +575,9 @@ func (s *testServer) started(body string) string {
 }
 
 func TestProgressOfATask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.started(designText)
@@ -575,6 +607,9 @@ func TestProgressOfATask(t *testing.T) {
 }
 
 func TestRejectATask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.newTask(designText)
@@ -645,6 +680,9 @@ func (s *testServer) ask(task, text string) string {
 }
 
 func TestAskAboutATask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	sent := s.newTask(designText).ID
@@ -679,6 +717,9 @@ func TestAskAboutATask(t *testing.T) {
 }
 
 func TestAnswerAndGoOn(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.started(designText)
@@ -737,6 +778,9 @@ func TestAnswerAndGoOn(t *testing.T) {
 }
 
 func TestBlockAndResolve(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("other", "claude", repo)
@@ -787,6 +831,9 @@ func TestBlockAndResolve(t *testing.T) {
 
 // A damaged record stops every command that adds to its task.
 func TestDamagedTaskTakesNoReports(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.started(designText)
@@ -808,6 +855,9 @@ func TestDamagedTaskTakesNoReports(t *testing.T) {
 // The designer sends and takes back while the implementer accepts, all as real
 // processes: one version is never worked on twice.
 func TestSendCancelAndAcceptAtOnce(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	v := approved(t, designText)
@@ -837,11 +887,15 @@ func TestSendCancelAndAcceptAtOnce(t *testing.T) {
 		// Accepting asks git first: without a delay the cancel always wins.
 		time.Sleep(time.Duration(i) * 40 * time.Millisecond)
 		run = append(run, s.start("design", "task", "cancel", id, "--json"))
-		won := 0
-		for _, b := range run {
+		accepts, cancels := 0, 0
+		for i, b := range run {
 			switch code, r := b.end(); code {
 			case 0:
-				won++
+				if i < 2 {
+					accepts++
+				} else {
+					cancels++
+				}
 			case 6:
 			default:
 				t.Errorf("exit %d, %+v", code, r.Error)
@@ -849,10 +903,18 @@ func TestSendCancelAndAcceptAtOnce(t *testing.T) {
 		}
 		got := must[showReply](t, "task", "show", id).Task
 		seen[got.State]++
-		if won != 1 || len(got.Events) != 2 {
-			t.Fatalf("%d won, %+v", won, got)
+		// A cancel that comes after the start only asks for the end.
+		want := handoff.StateCancelled
+		if accepts == 1 {
+			want = handoff.StateAccepted
+			if cancels == 1 {
+				want = handoff.StateCancelRequested
+			}
 		}
-		if got.State == handoff.StateAccepted {
+		if accepts > 1 || accepts+cancels == 0 || len(got.Events) != 1+accepts+cancels || got.State != want {
+			t.Fatalf("%d accepted, %d cancelled, %+v", accepts, cancels, got)
+		}
+		if accepts == 1 {
 			s.as("design", func() {
 				if again := must[taskReply](t, "design", "send", v.ID); again.Created || again.Task.ID != id {
 					t.Errorf("sent again: %+v", again)
@@ -867,6 +929,9 @@ func TestSendCancelAndAcceptAtOnce(t *testing.T) {
 // The way of a task from the sender to the work after an answer, each command in
 // a process of its own.
 func TestTwoSessionsFromSendToResume(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	v := approved(t, designText)
@@ -922,6 +987,9 @@ func (s *testServer) refuseAnswers(exit int, text, task string) {
 }
 
 func TestNoAnswerOverALinkThatDoesNotDeliver(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	link := func() string { return must[linkReply](t, "link", "create", "design", "impl").Link.ID }
 	readable := func(task string) {

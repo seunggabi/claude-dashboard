@@ -14,7 +14,9 @@ part of the code follows. It is off by default; see "Opt-in".
    and key behaves exactly as before.
 4. **Roles are guard rails, not a security boundary.** All sessions run as the
    same user, who can edit the files. The checks stop mistakes and hostile
-   *content*, not a hostile local user.
+   *content*, not a hostile local user. An agent that wants to can still act as
+   another session or as the user: by setting `$TMUX_PANE` to a pane of that session,
+   by starting a process that hides where it comes from, or by writing to the log.
 
 ## Storage
 
@@ -72,7 +74,10 @@ part of the code follows. It is off by default; see "Opt-in".
 - **Write:** take the lock, check the request key and the state transition,
   write to `tmp/`, fsync, rename into `log/`, fsync the directory. Success is
   reported only after that. Any error removes the temp file and is returned, so
-  the same request can be retried after a full disk.
+  the same request can be retried after a full disk. When only the last sync fails,
+  a record without a request key is taken back for the same reason; one with a key
+  stays and is found by the retry. A command whose output cannot be written fails as
+  well, with exit code 1: its record is stored then.
 - **Read:** take the shared lock. Listing a directory while files are added may
   show a new file and miss an older one, and a cursor would pass that one for
   ever. Under the lock no sequence is assigned but not yet in the log. Waiting
@@ -118,6 +123,12 @@ one write. The ID of a link or task is the ID of the record that started it.
   with `set-option -o` and read back. A session made again under the same name
   has no option and so gets a new ID. Only a command that needs the ID, such as
   linking, creates it; `sessions` and `whoami` show it when it exists.
+- **tmux session ID** (`$3`): a link stores it for both ends when it is made and when
+  it is confirmed. It stays through a rename, is not given again while the server
+  runs, and cannot be changed, unlike the option. On another server it says nothing.
+  A session that carries an instance ID recorded for another `$N` has a bad ID: it
+  cannot act, cannot be linked and is not taken for that session. Without a recorded
+  `$N`, an ID that two sessions carry identifies neither.
 - **Server ID:** the tmux server's pid and start time. A link stores the server
   it was made on. On another server it is *suspended* until the user confirms.
 - **Caller:** the session that owns `$TMUX_PANE` on the server named in
@@ -143,6 +154,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   not. History stays readable in every state.
 - **Gone:** a session whose instance ID is not on the running tmux server has
   ended. Its link stays as it is, but nothing can be sent to that session.
+  For the recovery of a task that is stricter: a session has ended only when tmux
+  answered and does not have its ID, on the server on which the session was linked,
+  or when that server no longer runs. When no server answers, when the caller is on
+  another server, or when a session has an unusable ID, it is *unknown*, and nothing
+  that needs a session to be gone is done.
 
 ### Links in the log
 
@@ -548,14 +564,54 @@ a session, so without an instance ID. One table in code holds this, checked unde
   party in `to` and the new link in `link`. It does not change the state. The task
   moves to that link; the old link and the replaced party are refused from then
   on, which also covers a late result.
-  - A new implementer can be assigned only while the task is `interrupted`, and
-    then accepts it. An implementer cannot take over a task by itself.
+  - A new implementer can be assigned while the task is `interrupted`, and then
+    accepts it. When the old one is gone, one can also be assigned while the task is
+    `submitted`, which it stays: a request for changes then has somebody to go to.
+    An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
+  - `task assign <task> <role> <link>` names the link; the session is its end with
+    that role. The link must be open and made on, or confirmed for, the running
+    server. Its other end must be the other session of the task, unless that one has
+    ended: then it is assigned next, with a second command. After a restart the user
+    confirms the link and then assigns both. The new session gets the assignment in
+    its inbox, but not the unread records of the old one: `task show` has them.
+  - Given to its own implementer, an interrupted task waits for that one again. This
+    is also the way out for a task on a closed link: interrupt it, make a new link,
+    assign it. A designer is moved to the new link without an interruption.
+- **An implementer that is gone:** `task show` says so and calls the work interrupted.
+  Reading writes nothing, so the state changes only with a record of kind
+  `task.interrupt`, from the user or the designer. Everything that was reported stays.
+  The record needs no reason, and the implementer can also stop like this.
+- **Late tasks:** `task list --late <time>` shows the tasks that have waited longer
+  than that to be accepted, since they were sent or last assigned. They are only
+  shown: nothing is sent again, and nothing is written.
+- **Cancel after the start:** the designer (over an active link) or the user asks with
+  a record of kind `task.cancel.request`. It goes to the implementer, who sees it in
+  the inbox. The session is not ended and no file is touched. The implementer
+  confirms with `task stop`, a record of kind `task.cancel` with a text that says what
+  is left. The commit and the files that differ from it are added, as for a start; if
+  git cannot tell them, that is recorded instead. A task that is
+  interrupted is cancelled at once, since nobody works on it.
 - **Cancel without the implementer:** when the implementer is gone, the user may
   close a requested cancel. The record then comes from the user, which says that
   there is no report from the implementer: what is left is shown as not known.
-  There is no way back to `accepted`.
+  There is no way back to `accepted`. The command looks for the session first and is
+  refused when it is there or unknown.
+- **Whether a session has ended:** it has when a tmux server answers and that is the
+  server it was linked on, without its `$N`, or when no process has the ID of that
+  server any more. It is unknown when its `$N` is there with another instance ID or
+  none, when the log does not say its server or its `$N`, and while there is a session
+  group in which no session was linked, since a view keeps the panes of an original
+  that ended. Other sessions do not matter. `task show` says why it is unknown and
+  which sessions it could be.
+- **The user knows more:** for an implementer that is unknown, the user can state that
+  it has ended with `--implementer-ended`, to close a requested cancel or to assign
+  the task to a link with another implementer. It is refused when tmux can tell.
+  The record has `user_says_implementer_ended` in its data, and the task and its
+  history show it as the word of the user. What is left of the work is not known.
+  Late records of the old session are refused as after any assignment or end. An
+  interruption by the user needs no such word.
 - A reply must stay on the link of the record it answers. A reply to a record of a
   task must name the same task, so the rules above apply to it. Only read marks
   name no task.
@@ -584,7 +640,6 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `design approve <version>` | yes | with `--told-by-user` | no |
   | `design preview <version> [<target>]` | yes | yes | no |
   | `design send <version> [<target>]` | no | yes | no |
-  | `task cancel <task>` | yes | its designer | no |
 
   A preview stores nothing and works before the approval; to give up, do not send.
   For the user the target is any open link of the project. `save`, `show`,
@@ -596,6 +651,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | Command | User | Implementer | Others |
   |---|---|---|---|
   | `task wait [<task>] [--timeout <time>]` | no | of an open link, or of the task | no |
+  | `task list [--late <time>]` | yes | yes | yes |
   | `task show <task>` | yes | yes | yes |
   | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |
@@ -610,6 +666,12 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task revise <result>`, paths and reasons on stdin | no | no | designer of the task |
   | `task approve <result> [--head <commit>]` | no | no | designer of the task |
   | `task reviews` | those of all sessions | an empty list | those it is the designer of |
+  | `task interrupt <task>` | yes | of the task | designer of the task |
+  | `task cancel <task>` | yes | no | designer of the task |
+  | `task cancel <task> --without-implementer` | yes | no | no |
+  | `task cancel <task> --implementer-ended` | yes | no | no |
+  | `task stop <task>`, what is left on stdin | no | of the task | no |
+  | `task assign <task> <role> <link> [--implementer-ended]` | yes | no | no |
 
   The time is written as `90s` or `10m`, at most `24h`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
@@ -663,7 +725,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   other characters too. U+FE0F stays, since ordinary emoji have it. The joiner in an emoji sequence is no exception: the
   sequence is shown as its parts with `\u200d` between them. JSON output keeps the
   exact text, with the same characters escaped.
-- An error message names the task ID and the failed step, never body text.
+- An error message names the task ID and the failed step, never body text. There is
+  no log beside it.
 
 ## Opt-in
 

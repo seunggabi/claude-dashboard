@@ -6,8 +6,9 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/styles"
 )
 
-// RenderHelp renders the help overlay.
-func RenderHelp(width int) string {
+// RenderHelp renders the help overlay. handoffKeys are the keys of the
+// collaboration that work now; without any the help does not mention it.
+func RenderHelp(width int, handoffTitle string, handoffKeys []Key) string {
 	var b strings.Builder
 
 	title := styles.Title.Render(" Help - Keybindings ")
@@ -61,6 +62,16 @@ func RenderHelp(width int) string {
 				{"ctrl+c", "Force quit"},
 			},
 		},
+	}
+
+	// Last, since a low screen shows the end of the help.
+	if len(handoffKeys) > 0 {
+		own := sections[0]
+		own.title, own.keys = handoffTitle, nil
+		for _, k := range handoffKeys {
+			own.keys = append(own.keys, struct{ key, desc string }{k.Name, cut(k.Desc, width-14)})
+		}
+		sections = append(sections, own)
 	}
 
 	for _, section := range sections {

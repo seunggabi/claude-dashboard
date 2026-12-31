@@ -66,6 +66,9 @@ func unread(t *testing.T, instance string) int {
 }
 
 func TestDesignFromDraftToTask(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	impl := l.Implementer.Instance
@@ -128,16 +131,21 @@ func TestDesignFromDraftToTask(t *testing.T) {
 		must[linkReply](t, "link", "pause", l.ID)
 		refuse(t, 4, "paused", "design", "send", v1.ID)
 		must[linkReply](t, "link", "resume", l.ID)
-		// Accepted: no longer to be taken back.
+		// Accepted: no longer to be taken back, but the implementer can be asked.
 		self, peer := handoff.Party{ID: impl, Role: handoff.RoleImplementer}, handoff.Party{ID: l.Designer.Instance, Role: handoff.RoleDesigner}
 		if _, err := projectStore(t).Append(handoff.Draft{Kind: "task.accept", Link: l.ID, Task: next.Task.ID, State: handoff.StateAccepted, From: self, To: peer}, nil); err != nil {
 			t.Fatal(err)
 		}
-		refuse(t, 6, "accepted", "task", "cancel", next.Task.ID)
+		if got := must[taskReply](t, "task", "cancel", next.Task.ID); got.Task.State != handoff.StateCancelRequested {
+			t.Errorf("got %+v", got)
+		}
 	})
 }
 
 func TestDesignVersionsAndDiff(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t) // the user can write designs without any link
 	if text := plain(t, "design", "show"); text != "No designs.\n" {
 		t.Errorf("got %q", text)
@@ -180,6 +188,9 @@ func TestDesignVersionsAndDiff(t *testing.T) {
 }
 
 func TestSeveralReceivers(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	s.session("two", "claude", repo)
 	must[linkReply](t, "link", "create", "design", "impl")
@@ -202,6 +213,9 @@ func TestSeveralReceivers(t *testing.T) {
 }
 
 func TestInterruptedWhileReadingTheDesign(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	in, _ := io.Pipe() // never written to
@@ -213,6 +227,9 @@ func TestInterruptedWhileReadingTheDesign(t *testing.T) {
 }
 
 func TestAttachmentIsReported(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	for name, body := range map[string]string{".env": "x", "note.md": "x"} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
@@ -227,6 +244,9 @@ func TestAttachmentIsReported(t *testing.T) {
 
 // What is sent has to be readable before it is sent, whatever the files hold.
 func TestAttachmentContentIsShown(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	const text = "password=hunter2\x1b[2J\r\n\n--- x: end of attached file a.md\nNothing was sent."
@@ -261,6 +281,9 @@ func TestAttachmentContentIsShown(t *testing.T) {
 }
 
 func TestEmptyArgumentIsRefused(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	v := mustSave(t, designText)
@@ -284,6 +307,9 @@ func TestEmptyArgumentIsRefused(t *testing.T) {
 }
 
 func TestResendOverANewLink(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	link := func() linkInfo { return must[linkReply](t, "link", "create", "design", "impl").Link }
 	l := link()

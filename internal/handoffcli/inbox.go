@@ -167,7 +167,7 @@ func runInboxWait(in invocation) (result, error) {
 	if err := noMore(args); err != nil {
 		return result{}, err
 	}
-	who, err := currentActor(in.ctx)
+	who, err := claimedActor(in.ctx)
 	if err != nil {
 		return result{}, err
 	}
@@ -180,6 +180,9 @@ func runInboxWait(in invocation) (result, error) {
 	}
 	var page handoff.Page
 	_, err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
 		if page = st.Page(who.unread(st), after, handoff.DefaultLimit); len(page.Records) > 0 {
 			return true, nil
 		}

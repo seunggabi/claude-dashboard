@@ -1,7 +1,9 @@
 package handoffcli
 
 import (
+	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,6 +47,50 @@ func main() {
 // need a real process.
 const runEnv = "HANDOFFCLI_TEST_RUN"
 
+// aloneEnv holds the directory of the fake agents in a process started by alone.
+const aloneEnv = "HANDOFFCLI_TEST_ALONE"
+
+// Few at once: each of them runs a tmux server and many short programs.
+var aloneSlots = make(chan struct{}, 4)
+
+// alone runs the calling test in a process of its own, next to other tests, and
+// reports true when that is done. In that process it reports false, and the test goes
+// on. The tests change HOME, TMUX and the current directory, which a process has only
+// once, so they could not run at the same time otherwise.
+func alone(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(aloneEnv) != "" || testing.CoverMode() != "" {
+		return false
+	}
+	t.Parallel()
+	agents, err := buildAgents()
+	if err != nil {
+		t.Fatalf("build fake agents: %v", err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := "^" + t.Name() + "$"
+	if _, sub, ok := strings.Cut(flag.Lookup("test.run").Value.String(), "/"); ok {
+		run += "/" + sub
+	}
+	cmd := exec.Command(self, "-test.v", "-test.run="+run, "-test.timeout="+flag.Lookup("test.timeout").Value.String())
+	cmd.Env = append(os.Environ(), aloneEnv+"="+agents)
+	aloneSlots <- struct{}{}
+	out, err := cmd.CombinedOutput()
+	<-aloneSlots
+	switch ended := func(how string) bool { return bytes.Contains(out, []byte("--- "+how+": "+t.Name()+" (")) }; {
+	case err == nil && ended("SKIP"):
+		t.Skipf("%s", out)
+	case err != nil || !ended("PASS"):
+		t.Errorf("%v\n%s", err, out)
+	case testing.Verbose():
+		t.Logf("%s", out)
+	}
+	return true
+}
+
 // TestMain removes what buildAgents left behind.
 func TestMain(m *testing.M) {
 	if os.Getenv(runEnv) != "" {
@@ -62,6 +108,9 @@ var agentDir string
 // buildAgents compiles the fake agent once per test run. It has to happen
 // before HOME is replaced, which would hide the Go build cache.
 var buildAgents = sync.OnceValues(func() (string, error) {
+	if dir := os.Getenv(aloneEnv); dir != "" {
+		return dir, nil
+	}
 	dir, err := os.MkdirTemp("/tmp", "cd-agents-")
 	if err != nil {
 		return "", err
@@ -138,6 +187,19 @@ func (s *testServer) tmux(args ...string) string {
 	if err != nil {
 		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
 	}
+	// The server answers this command before it has closed its socket, and drops
+	// whoever connects in between.
+	if args[0] == "kill-server" {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			text, err := exec.Command("tmux", "list-sessions").CombinedOutput()
+			if err != nil && !bytes.Contains(text, []byte("server exited")) && !bytes.Contains(text, []byte("lost server")) {
+				break
+			}
+			if time.Now().After(deadline) {
+				s.t.Fatalf("the tmux server did not end: %s", text)
+			}
+		}
+	}
 	// An agent is only seen once it runs under its own name.
 	if strings.HasPrefix(args[len(args)-1], s.agents) {
 		for deadline := time.Now().Add(10 * time.Second); ready() == before; time.Sleep(10 * time.Millisecond) {
@@ -165,6 +227,9 @@ func (s *testServer) instanceOption(session string) string {
 }
 
 func TestInstanceID(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	ctx := context.Background()
 	c := client(t)
@@ -225,6 +290,9 @@ func TestInstanceID(t *testing.T) {
 }
 
 func TestServerID(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	ctx := context.Background()
 	c := client(t)

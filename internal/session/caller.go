@@ -95,7 +95,7 @@ func CallerClient() (*tmux.Client, error) {
 // "tmux" for a tmux server (a pane, run-shell or a hook), or "" for neither. It
 // works without $TMUX, but does not see a process that was detached from them.
 func StartedBy() (string, error) {
-	table, err := monitor.ReadProcessTable()
+	table, err := monitor.ReadProcessTable(context.Background())
 	if err != nil {
 		return "", err
 	}

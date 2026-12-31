@@ -16,6 +16,7 @@ import (
 type scene struct {
 	client   *tmux.Client
 	server   string // "" when no server is running
+	st       *handoff.State
 	sessions []liveSession
 }
 
@@ -23,19 +24,42 @@ type liveSession struct {
 	tmux.SessionRef
 	instance string // "" when it has none, or none that can be used
 	badID    bool
+	foreign  bool   // badID, since it carries the ID of another session
+	group    string // its session group, "" for none
 }
 
-// look reads the server the caller is on. It changes nothing.
+var errForeign = errors.New("it carries the instance ID of another session")
+
+// foreignID reports whether a session that carries an ID is not the one that was
+// linked with it. Any process can change the option, but not the tmux session ID.
+func foreignID(st *handoff.State, instance, server, id string) bool {
+	at := st.Place(instance)
+	return at.Server != "" && (at.Server != server || at.Session != "" && at.Session != id)
+}
+
+// look reads the server the caller is on. It changes nothing. A session with the ID
+// of another one counts as one with a bad ID.
 func look(ctx context.Context) (scene, error) {
 	client, err := session.CallerClient()
 	if err != nil {
 		return scene{}, err
 	}
+	store, err := openHere()
+	if err != nil {
+		return scene{}, err
+	}
 	now := scene{client: client}
+	if now.st, err = store.State(); err != nil {
+		return scene{}, err
+	}
 	if now.server, err = client.ServerID(ctx); err != nil || now.server == "" {
 		return now, err
 	}
 	refs, err := client.Sessions(ctx)
+	if err != nil {
+		return scene{}, err
+	}
+	groups, err := client.Groups(ctx)
 	if err != nil {
 		return scene{}, err
 	}
@@ -46,7 +70,17 @@ func look(ctx context.Context) (scene, error) {
 		if err != nil && !bad {
 			return scene{}, fmt.Errorf("session %s: %w", ref.Name, err)
 		}
-		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id, badID: bad})
+		now.sessions = append(now.sessions, liveSession{SessionRef: ref, instance: id, badID: bad, group: groups[ref.ID]})
+	}
+	carried := map[string]int{}
+	for _, l := range now.sessions {
+		carried[l.instance]++
+	}
+	for i := range now.sessions {
+		l := &now.sessions[i]
+		if l.instance != "" && (foreignID(now.st, l.instance, now.server, l.ID) || carried[l.instance] > 1 && now.st.Place(l.instance).Session == "") {
+			l.instance, l.badID, l.foreign = "", true, true
+		}
 	}
 	return now, nil
 }
@@ -59,10 +93,25 @@ func (s scene) live(p handoff.Party) (liveSession, bool) {
 	return s.sessions[i], true
 }
 
+// linked returns the session that was linked as p on this server, whatever ID it
+// carries now.
+func (s scene) linked(p handoff.Party) (liveSession, bool) {
+	if s.st == nil {
+		return liveSession{}, false
+	}
+	at := s.st.Place(p.ID)
+	i := slices.IndexFunc(s.sessions, func(l liveSession) bool { return at.Server == s.server && at.Session == l.ID })
+	if i < 0 {
+		return liveSession{}, false
+	}
+	return s.sessions[i], true
+}
+
 // gone reports whether the session has ended, as far as this server knows.
 func (s scene) gone(p handoff.Party) bool {
-	_, ok := s.live(p)
-	return !ok
+	_, carries := s.live(p)
+	_, there := s.linked(p)
+	return !carries && !there
 }
 
 // name is what the session is called now, or was called when it was linked.
@@ -121,7 +170,7 @@ func (s scene) ends(l handoff.Link) (designer, implementer liveSession, err erro
 }
 
 func ended(l handoff.Link, p handoff.Party) error {
-	return Refused("session %s of link %s has ended: close the link and make a new one", p.Name, l.ID)
+	return Refused("session %s of link %s has ended, or does not carry its instance ID any more: close the link and make a new one", p.Name, l.ID)
 }
 
 // checkEnds refuses two sessions that cannot be linked in this project, with
@@ -159,6 +208,9 @@ func (s scene) checkEnds(ctx context.Context, store *handoff.Store, designer, im
 		}
 	}
 	for _, l := range []liveSession{designer, implementer} {
+		if l.foreign {
+			return Refused("session %s: %v; take it away with: tmux set-option -u -t '%s' @cd_instance", l.Name, errForeign, l.ID)
+		}
 		if l.badID {
 			return Refused("session %s: %v", l.Name, tmux.ErrBadInstance)
 		}
@@ -177,6 +229,7 @@ func (s scene) checkEnds(ctx context.Context, store *handoff.Store, designer, im
 // link. It is called after every check that can be made without the store.
 func (s scene) bind(ctx context.Context, designer, implementer liveSession) (handoff.LinkEnds, error) {
 	ends := handoff.LinkEnds{
+		DesignerSession: designer.ID, ImplementerSession: implementer.ID,
 		Server:      s.server,
 		Designer:    handoff.Party{Name: designer.Name, Role: handoff.RoleDesigner},
 		Implementer: handoff.Party{Name: implementer.Name, Role: handoff.RoleImplementer},
