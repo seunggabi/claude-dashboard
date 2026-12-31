@@ -80,6 +80,9 @@ func (s *Store) SendDesign(version, link, server string, from, to Party) (t Task
 		switch {
 		case err != nil:
 			return err
+		case sent && old.Damaged:
+			// It can neither be worked on nor taken back.
+			return fmt.Errorf("%w: this version was sent as task %s, which has a damaged record and accepts no others; save the text as a new version, approve it and send that", ErrDamaged, old.ID)
 		case sent && old.Link == link && old.Assignee.ID == to.ID && old.Designer.ID == from.ID:
 			t = old
 			return errNoChange

@@ -276,7 +276,9 @@ task, whose ID both sides use.
   the same link to the same session returns that task, anything else is a conflict,
   and after a rejection or a cancellation it can be sent again. So when the link of
   a task that was not accepted is closed and a new one made, the user cancels the
-  task first. If a damaged record may be that task, a new version has to be saved,
+  task first. If a record of
+  the task is damaged, the task can neither go on nor be cancelled, and a new version
+  has to be saved and sent. If a damaged record may be that task, a new version has to be saved,
   or a new design when the record was renamed. The user approves and previews, but does not
   send: a task belongs to a designer session.
 - **Taking back:** while a task is `sent`, the designer (over an active link) or the
@@ -436,8 +438,12 @@ setup and before stdin is drained, because designs may arrive on stdin.
   and attachments, how it was started, how far it is, all questions with their
   answers, all blockers, and the reason of a rejection. A newer version is only
   named: it is not part of the task.
-- Control characters in stored text are made visible before they are printed to
-  a terminal. JSON output keeps the exact text, escaped.
+- Characters in stored text that a terminal acts on or does not show are made
+  visible before they are printed to it: control characters, format characters (Cf:
+  zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
+  `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
+  sequence is shown as its parts with `\u200d` between them. JSON output keeps the
+  exact text, with the same characters escaped.
 - An error message names the task ID and the failed step, never body text.
 
 ## Opt-in

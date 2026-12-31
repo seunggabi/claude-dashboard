@@ -238,3 +238,37 @@ func TestSendAgainstCancel(t *testing.T) {
 		t.Errorf("%d tasks sent, %q is open", sent, open)
 	}
 }
+
+func TestSentTaskWithADamagedRecord(t *testing.T) {
+	for _, relink := range []bool{false, true} {
+		s, l, in, task := sentDesign(t)
+		version, err := mustState(t, s).TaskVersion(task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, Task: task.ID, From: l.Designer, To: l.Implementer}).ID)
+		if relink {
+			if _, err := s.CloseLink(l.ID, user); err != nil {
+				t.Fatal(err)
+			}
+			l = mustLink(t, s)
+		}
+		_, _, err = s.SendDesign(version, l.ID, l.Server, l.Designer, l.Implementer)
+		if !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), task.ID) || !strings.Contains(err.Error(), "new version") || strings.Contains(err.Error(), "task cancel") {
+			t.Errorf("new link %v: %v", relink, err)
+		}
+		// The way out that the message names.
+		in.Previous = version
+		v := mustSave(t, s, in)
+		if _, err := s.ApproveDesign(v.ID, user, false); err != nil {
+			t.Fatal(err)
+		}
+		next, made, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+		if err != nil || !made {
+			t.Fatalf("new link %v: %v, %v", relink, made, err)
+		}
+		if _, err := accept(s, next.ID, l.Server, l.Implementer, in.Dir); err != nil {
+			t.Errorf("new link %v: %v", relink, err)
+		}
+	}
+}
