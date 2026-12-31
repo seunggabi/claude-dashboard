@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,22 @@ func files(t *testing.T, dir string) string {
 	return b.String()
 }
 
+// sameFiles compares two results of files and names what is different.
+func sameFiles(t *testing.T, before, after string) {
+	t.Helper()
+	old, now := strings.Split(before, "\n"), strings.Split(after, "\n")
+	for _, line := range old {
+		if !slices.Contains(now, line) {
+			t.Errorf("before only: %s", line)
+		}
+	}
+	for _, line := range now {
+		if !slices.Contains(old, line) {
+			t.Errorf("after only: %s", line)
+		}
+	}
+}
+
 func TestChangesBeforeTheStart(t *testing.T) {
 	dir := repo(t, t.TempDir(), "r")
 	for _, name := range []string{"same", "touched", "modified", "staged", "deleted", "removed", "old name", "secret.yml", "link", "mode"} {
@@ -108,9 +125,7 @@ func TestChangesBeforeTheStart(t *testing.T) {
 
 	before := files(t, dir)
 	got, c := mustChanges(t, dir, headOf(t, dir))
-	if files(t, dir) != before {
-		t.Error("reading the changes changed the checkout or its .git directory")
-	}
+	sameFiles(t, before, files(t, dir))
 	want := []ChangedFile{
 		{Path: "modified", State: ChangeModified, Hash: hashOf("2")},
 		{Path: "mode", State: ChangeModified, Hash: hashOf("mode")},
@@ -262,9 +277,7 @@ func TestChangesWithAFilterThatAFileUses(t *testing.T) {
 	if len(c.Files) != 2 || got["modified "+name].Hash != hashOf("2") || !c.Filters {
 		t.Errorf("got %+v", c)
 	}
-	if files(t, dir) != before {
-		t.Error("reading the changes changed the checkout or its .git directory")
-	}
+	sameFiles(t, before, files(t, dir))
 	// A name that is not UTF-8, which not every file system can hold.
 	write(t, "*.bin filter=lfs\n\xff filter=lfs\n", dir, ".gitattributes")
 	raw := []ChangedFile{{Path: "\uFFFD", Raw: []byte("\xff")}}
