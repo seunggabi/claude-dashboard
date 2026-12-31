@@ -381,7 +381,7 @@ func runAutoSetup() {
 }
 
 func printHelp() {
-	fmt.Println(`claude-dashboard - k9s-style Claude Code Session Manager
+	fmt.Println(`claude-dashboard - k9s-style session manager for Claude Code and Codex
 
 Usage:
   claude-dashboard                                     Start the TUI dashboard
@@ -391,6 +391,7 @@ Usage:
   claude-dashboard attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook
+  claude-dashboard handoff COMMAND                     Pass designs and reviews between Codex and Claude (off by default)
   claude-dashboard --version                           Show version
   claude-dashboard --help                              Show this help (also -h, and after any command)
 
@@ -420,6 +421,11 @@ Keybindings:
   r       Refresh
   ?       Help
   q       Quit
+  Linked handoff sessions have more keys: ? lists those that work for the selected one.
+
+Handoff (Codex designs and reviews, Claude does the work):
+  All commands:  claude-dashboard handoff --help
+  How to start:  https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md
 
 Requirements:
   - tmux must be installed

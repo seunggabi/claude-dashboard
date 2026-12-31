@@ -91,6 +91,20 @@ func TestOptionsHaveNoEffect(t *testing.T) {
 	}
 }
 
+// The help names every command, and where to read about the handoff and its keys.
+func TestHelpIsComplete(t *testing.T) {
+	help := newSandbox(t).run("--help")
+	for _, want := range []string{
+		"claude-dashboard setup", "claude-dashboard new", "claude-dashboard attach", "claude-dashboard status",
+		"claude-dashboard hook", "claude-dashboard handoff COMMAND", "claude-dashboard handoff --help",
+		"docs/handoff-start.md", "handoff sessions have more keys: ?",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help lacks %q", want)
+		}
+	}
+}
+
 // The documented ways to write a name or a directory that starts with a dash.
 func TestNamesWithADash(t *testing.T) {
 	s := newSandbox(t)
