@@ -144,16 +144,19 @@ already made writes no record. A record that breaks the rules below has no effec
 A damaged record that names a link and no task may have been a pause or the end of
 that link, but also a plain message: its kind cannot be read. The link is then
 suspended until the user confirms it, and an earlier pause that cannot be read is
-lost with that. A pause that can be read stays. If the damaged record was a
-confirmation and no pause came after it, the log does not tell the new instance IDs,
-so a session that was renamed since is not recognised. When the first record is
-damaged, the link cannot be used and a new one has to be made. If the link was
-paused by someone other than the session that asks, as far as its other records
-tell, that session cannot make it, by the same rule as for a held link below: the
-user can, and so can a session whose pause is the only one. Once one of them has
-done so, or when the pause record is damaged too, that pause no longer counts. Links
-between other sessions are not affected, unless both have the names of the two: they
-are taken for the same sessions.
+lost with that. A pause that can be read stays. `link confirm` warns when it
+confirms a link with such damage (`warning` in JSON): `link status` shows who has
+paused the link, and a pause that is missing has to be made again. If the damaged
+record was a confirmation and no pause came after it, the log does not tell the new
+instance IDs, so a session that was renamed since is not recognised: it can make a
+new, active link, also when the link was paused before that confirmation. When the
+first record is damaged, the link cannot be used and a new one has to be made. If
+the link was paused by someone other than the session that asks, as far as its other
+records tell, that session cannot make it, by the same rule as for a held link
+below: the user can, and so can a session whose pause is the only one. Once one of
+them has done so, or when the pause record is damaged too, that pause no longer
+counts. Links between other sessions are not affected, unless both have the names of
+the two: they are taken for the same sessions.
 
 ### Who may change a link
 

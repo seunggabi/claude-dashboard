@@ -541,6 +541,59 @@ func TestDamageDoesNotEndAPause(t *testing.T) {
 	}
 }
 
+type confirmReply struct {
+	linkReply
+	Warning *string `json:"warning"`
+}
+
+func TestConfirmWarnsOfALostPause(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	confirm := func(when string, warned bool, state handoff.LinkState) {
+		t.Helper()
+		got := must[confirmReply](t, "link", "confirm", l.ID)
+		if (got.Warning != nil) != warned || got.Link.State != state {
+			t.Errorf("%s: %+v", when, got)
+		}
+		if warned && !strings.Contains(*got.Warning, "a pause may have been lost") {
+			t.Errorf("%s: %q", when, *got.Warning)
+		}
+	}
+	text := func(args ...string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, errOut.String())
+		}
+		return out.String()
+	}
+	confirm("nothing to confirm", false, handoff.LinkActive)
+	s.tmux("kill-server")
+	s.session("design", "codex", repo)
+	s.session("impl", "claude", repo)
+	confirm("after a restart", false, handoff.LinkActive) // record 2
+	must[linkReply](t, "link", "pause", l.ID)             // record 3
+	damageRecord(t, 3)
+	confirm("a lost pause", true, handoff.LinkActive)
+	confirm("again", false, handoff.LinkActive)
+
+	// What the warning says to do: the missing pause can be made again, also
+	// beside one that is still there.
+	s.as("design", func() { must[linkReply](t, "link", "pause", l.ID) }) // record 5
+	must[linkReply](t, "link", "pause", l.ID)                            // record 6
+	damageRecord(t, 6)
+	if got := text("link", "confirm", l.ID); !strings.Contains(got, "Warning: a record of this link is damaged") || !strings.Contains(got, "paused by the designer.") {
+		t.Errorf("got %s", got)
+	}
+	must[linkReply](t, "link", "pause", l.ID)
+	if got := text("link", "status"); !strings.Contains(got, "paused by the designer and the user") {
+		t.Errorf("got %s", got)
+	}
+	if got := text("link", "confirm", l.ID); strings.Contains(got, "Warning") {
+		t.Errorf("got %s", got)
+	}
+}
+
 func TestDamagedConfirmationKeepsAPause(t *testing.T) {
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
