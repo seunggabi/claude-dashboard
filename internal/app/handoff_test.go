@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -784,5 +785,101 @@ func TestNarrowListKeepsNameAndState(t *testing.T) {
 			t.Errorf("height %d: %d lines", height, n)
 		}
 		contains(t, screen(m), "▌ 32 ")
+	}
+}
+
+// The cursor stays with its session when the list changes above it, in every view.
+func TestSelectionStaysWithItsSession(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	task := o.task(o.link(d, i), designText)
+	first := o.ask(task, "first?")
+	above := func(m tea.Model, name string) tea.Model {
+		o.sessions = append([]session.Session{{Name: name, Managed: true}}, o.sessions...)
+		m, _ = m.Update(SessionsMsg{Sessions: o.sessions})
+		return o.look(m)
+	}
+
+	m := above(press(o.model(120, 40), "d", "a"), "new1")
+	o.answer(task, first, "the answer")
+	m = o.look(m)
+	contains(t, screen(m), "0 open, 1 answered", "the answer")
+	contains(t, screen(press(m, "esc")), "Session Detail: cd-d")
+	m = above(press(m, "esc", "esc", "p"), "new2")
+	if selectedName(m) != "cd-i" {
+		t.Errorf("after p the cursor went to %q", selectedName(m))
+	}
+
+	// Without a link it stays in its row, as it always did.
+	check(t, o.store.Disable())
+	m = o.look(m)
+	row := m.(Model).cursor
+	if m = above(m, "new3"); m.(Model).cursor != row || selectedName(m) != "cd-d" {
+		t.Errorf("row %d, on %q; want row %d", m.(Model).cursor, selectedName(m), row)
+	}
+}
+
+func TestNothingOfHandoffStaysWhenItIsTurnedOff(t *testing.T) {
+	o := newOffice(t)
+	o.link(o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer))
+	m := press(o.model(120, 60), "p")
+	contains(t, screen(press(m, "?")), "Handoff:", "Return to where you came from")
+	check(t, o.store.Disable())
+	m = o.look(m)
+	lacks(t, screen(press(m, "?")), "Handoff:", "Return to where")
+	if after := press(m, "b"); moved(m, after) {
+		t.Error("b still goes back")
+	}
+	check(t, o.store.Enable())
+	lacks(t, screen(o.look(m)), "b:return")
+}
+
+// Between a new list and the look that follows, no name may be known.
+func TestTaskFilterOutlivesNewNames(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	o.hire("alone", handoff.RoleImplementer)
+	o.ask(o.task(o.link(d, i), designText), "?")
+	m := press(o.model(120, 24), "f")
+	o.live.Sessions[d.ID], o.live.Sessions[i.ID] = "x-d", "x-i"
+	m = o.look(m) // it knows the new names before the list does
+	o.sessions = slices.Clone(o.sessions)
+	o.sessions[0].Name, o.sessions[1].Name = "x-d", "x-i"
+	m, _ = m.Update(SessionsMsg{Sessions: o.sessions})
+	if m = o.look(m); names(m) != "x-d x-i" || m.(Model).filterLabel() != "waiting for an answer" {
+		t.Errorf("after the new names: %q, filter %q", names(m), m.(Model).filterLabel())
+	}
+}
+
+// Long questions take a while to lay out, and the screen waits for it.
+func TestQuestionsAreLaidOutOnlyAfterAChange(t *testing.T) {
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	l := o.link(d, i)
+	task := o.task(l, designText)
+	question := o.ask(task, strings.Repeat("a line of the question\n", 4000))
+	m := press(o.model(120, 40), "d", "a")
+	o.message(l, i, d, "the log is read again, and the question is the same")
+	msg := o.loader.load(context.Background(), o.sessions)
+	if n := testing.AllocsPerRun(3, func() { m.Update(msg) }); n > 2000 {
+		t.Errorf("%.0f allocations for a look without news", n)
+	}
+	o.answer(task, question, "!")
+	contains(t, screen(press(o.look(m), "home")), "0 open, 1 answered")
+}
+
+func TestStatusLineWithBothFiltersTakesOneLine(t *testing.T) {
+	o := newOffice(t)
+	o.ask(o.task(o.link(o.hire("cd-설계-session", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)), designText), "?")
+	m := press(o.model(120, 24), "/", "c", "d", "-", "설", "계", "-", "s")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = press(m, "f")
+	contains(t, screen(m), "Filter: cd-설계-s, waiting for an answer")
+	for width := 42; width <= 90; width++ {
+		text := screen(resize(m, width, 24))
+		if n := strings.Count(text, "\n") + 1; n != 24 {
+			t.Errorf("width %d: %d lines, want 24", width, n)
+		}
+		contains(t, text, "Filter: c", "View: dashboard")
 	}
 }

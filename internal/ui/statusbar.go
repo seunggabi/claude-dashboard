@@ -31,6 +31,12 @@ func StatusBar(width int, sessionCount int, view string, filter string) string {
 	return styles.StatusBar.Width(width).Render(bar)
 }
 
+// FitFilter cuts the text about the filters so that StatusBar takes one line.
+func FitFilter(width, sessionCount int, view, filter string) string {
+	rest := lipgloss.Width(fmt.Sprintf(" Sessions: %d  Filter:  View: %s ", sessionCount, view))
+	return cut(filter, width-rest)
+}
+
 // Key is a key that works right now, for the hints and the help.
 type Key struct {
 	Name  string

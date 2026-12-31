@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -59,10 +60,17 @@ func who(p handoff.Party) string {
 // HasQuestions reports whether anything was asked about the task.
 func (i HandoffItem) HasQuestions() bool { return len(i.questions) > 0 }
 
+func questionsTitle(i HandoffItem) string { return "Questions: " + i.Title }
+
+// Shows reports whether d is what QuestionsDoc returns for i. It is much faster.
+func (d Doc) Shows(i HandoffItem) bool {
+	return d.Title == questionsTitle(i) && reflect.DeepEqual(d.questions, i.questions)
+}
+
 // QuestionsDoc is every question about the task with its answer, the open ones
 // first and otherwise in the order they were asked.
 func (i HandoffItem) QuestionsDoc() Doc {
-	d := Doc{Name: "questions", Title: "Questions: " + i.Title}
+	d := Doc{Name: "questions", Title: questionsTitle(i), questions: i.questions}
 	var open, answered []handoff.Question
 	for _, q := range i.questions {
 		if q.Answer == nil {

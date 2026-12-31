@@ -27,8 +27,10 @@ func NotifyCommand(goos, text string) []string {
 		quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
 		return []string{"osascript", "-e", `display notification "` + quoted + `" with title "claude-dashboard"`}
 	case "linux":
-		// "--": the text may start with "-".
-		return []string{"notify-send", "--", "claude-dashboard", text}
+		// "--": the text may start with "-". Desktops read it as markup, after
+		// notify-send has replaced escapes such as "\n".
+		quoted := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `\`, `\\`).Replace(text)
+		return []string{"notify-send", "--", "claude-dashboard", quoted}
 	}
 	return nil
 }
@@ -73,12 +75,15 @@ func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
 	for _, news := range h.News {
 		file := filepath.Join(dir, "handoff-"+news.Project)
 		seen, print, err := announced(file)
-		if err == nil && seen == news.Last && print == news.Print {
+		if err == nil && seen >= news.Last && print == news.Print {
 			continue
 		}
+		// This look may be older than one that another process has told about. The
+		// sequence never goes back, or that would be told again.
+		last := max(seen, news.Last)
 		// Written before the notification: rather none than the same one again
 		// and again when this fails.
-		if os.WriteFile(file, []byte(fmt.Sprintln(news.Last, news.Print)), 0o600) != nil || err != nil {
+		if note(file, fmt.Sprintln(last, news.Print)) != nil || err != nil {
 			continue
 		}
 		sent := map[string]bool{}
@@ -94,6 +99,15 @@ func announce(h ui.Handoff, cfg *config.Config, dir string, send func(string)) {
 			}
 		}
 	}
+}
+
+// note replaces the file in one step: "status" reads it without the lock, and a
+// process that dies here must not leave it empty. The caller holds the lock.
+func note(file, text string) error {
+	if err := os.WriteFile(file+".new", []byte(text), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(file+".new", file)
 }
 
 // announced reads what announce noted for a project.

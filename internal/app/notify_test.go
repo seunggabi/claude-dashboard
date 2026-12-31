@@ -1,7 +1,10 @@
 package app
 
 import (
+	"fmt"
+	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +23,10 @@ func TestNotifyCommand(t *testing.T) {
 	}
 	if got := NotifyCommand("linux", "s is waiting for you"); len(got) != 4 || got[1] != "--" || got[3] != "s is waiting for you" {
 		t.Errorf("linux: got %q", got)
+	}
+	// notify-send replaces escapes in the text, and the desktop reads it as markup.
+	if got := NotifyCommand("linux", `<b>a</b> & c\nd`); got[3] != `&lt;b&gt;a&lt;/b&gt; &amp; c\\nd` {
+		t.Errorf("linux: got %q", got[3])
 	}
 	if got := NotifyCommand("windows", "s"); got != nil {
 		t.Errorf("windows: got %q, want nil", got)
@@ -88,5 +95,56 @@ func TestAnnouncerIsOffUnlessAskedFor(t *testing.T) {
 		if got := announcer(&config.Config{Notify: tt.notify, NotifyQuestions: tt.questions, NotifyReviews: tt.reviews}) != nil; got != tt.want {
 			t.Errorf("%+v: got %v", tt, got)
 		}
+	}
+}
+
+// Several processes look at the same log, each at another time. Each question is
+// told once, also when an older look comes last.
+func TestAnnounceBetweenProcesses(t *testing.T) {
+	const last = 60
+	cfg := &config.Config{Notify: true, NotifyQuestions: true}
+	look := func(dir string, seq int, send func(string)) {
+		news := ui.HandoffNews{Project: "p", Last: uint64(seq), Print: fmt.Sprint("print", seq)}
+		for n := 1; n <= seq; n++ {
+			news.Events = append(news.Events, ui.HandoffEvent{Seq: uint64(n), From: fmt.Sprint("s", n), To: "d"})
+		}
+		announce(ui.Handoff{News: []ui.HandoffNews{news}}, cfg, dir, send)
+	}
+	if dir := os.Getenv("CD_ANNOUNCE"); dir != "" {
+		order := rand.Perm(last)
+		for _, n := range order {
+			look(dir, n+1, func(text string) { fmt.Println("SENT", text) })
+		}
+		return
+	}
+
+	dir := t.TempDir()
+	look(dir, 0, func(string) {})
+	var children []*exec.Cmd
+	var outs []*strings.Builder
+	for range 6 {
+		cmd, out := exec.Command(os.Args[0], "-test.run=^TestAnnounceBetweenProcesses$"), &strings.Builder{}
+		cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), "CD_ANNOUNCE="+dir), out, out
+		check(t, cmd.Start())
+		children, outs = append(children, cmd), append(outs, out)
+	}
+	sent := map[string]int{}
+	for n, cmd := range children {
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("%v: %s", err, outs[n])
+		}
+		for _, line := range strings.Split(outs[n].String(), "\n") {
+			if text, ok := strings.CutPrefix(line, "SENT "); ok {
+				sent[text]++
+			}
+		}
+	}
+	for text, n := range sent {
+		if n != 1 {
+			t.Errorf("%q was sent %d times", text, n)
+		}
+	}
+	if seen, _, err := announced(filepath.Join(dir, "handoff-p")); len(sent) != last || seen != last || err != nil {
+		t.Errorf("%d sent, noted %d, %v; want %d", len(sent), seen, err, last)
 	}
 }

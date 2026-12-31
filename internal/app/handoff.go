@@ -276,17 +276,24 @@ func (m Model) filterLabel() string {
 	return label
 }
 
-// keepSelection makes a change to the list. Under a filter by task the rows come
-// and go by themselves, so the cursor then stays with its session.
+// keepSelection makes a change to the list. With linked sessions the cursor stays
+// with its session, wherever that moves. Without any it stays in its row, as it
+// did before there was collaboration.
 func (m *Model) keepSelection(change func()) {
-	before := m.taskFilter
+	linked := m.linked()
 	s, ok := m.selected()
 	change()
-	if ok && (before != ui.AllTasks || m.taskFilter != ui.AllTasks) {
+	if ok && (linked || m.linked()) {
 		m.selectSession(s.Name)
 	}
-	if !m.linked() {
-		m.taskFilter = ui.AllTasks
+}
+
+// setHandoff takes over what a look found. Only a look can tell that no link is
+// left: a list of sessions may just have other names than the look before it.
+func (m *Model) setHandoff(h ui.Handoff) {
+	m.handoff = h
+	if len(h.Rows) == 0 {
+		m.taskFilter, m.origins = ui.AllTasks, nil
 	}
 }
 
@@ -326,7 +333,7 @@ func (m *Model) openDoc(doc ui.Doc) {
 // refreshDoc brings the questions on the screen up to date. A design never changes.
 func (m *Model) refreshDoc() {
 	item, ok := m.currentItem()
-	if m.view == ViewDoc && m.doc.Doc.Name == "questions" && ok && item.Key() == m.item && item.HasQuestions() {
+	if m.view == ViewDoc && m.doc.Doc.Name == "questions" && ok && item.Key() == m.item && item.HasQuestions() && !m.doc.Doc.Shows(item) {
 		m.doc.SetDoc(item.QuestionsDoc())
 	}
 }
@@ -358,6 +365,9 @@ func (m *Model) jump() {
 
 // jumpBack undoes the last jump whose session is still there.
 func (m *Model) jumpBack() {
+	if !m.canJumpBack() {
+		return
+	}
 	for n := len(m.origins); n > 0; n = len(m.origins) {
 		to := m.origins[n-1]
 		m.origins = m.origins[:n-1]
@@ -371,7 +381,7 @@ func (m *Model) jumpBack() {
 
 // canJumpBack reports whether jumpBack has somewhere to go.
 func (m Model) canJumpBack() bool {
-	return slices.ContainsFunc(m.origins, func(p place) bool { return m.listed(p.session) })
+	return m.linked() && slices.ContainsFunc(m.origins, func(p place) bool { return m.listed(p.session) })
 }
 
 // showSession selects a session that is in the list, if need be without filters.

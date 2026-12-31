@@ -204,7 +204,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case HandoffMsg:
 		m.loadingHandoff = false
 		if msg.Err == nil {
-			m.keepSelection(func() { m.handoff = msg.Handoff })
+			m.keepSelection(func() { m.setHandoff(msg.Handoff) })
 			m.refreshDoc()
 		}
 		m.clampCursor()
@@ -634,7 +634,11 @@ func (m Model) View() string {
 	// Status bar
 	viewName := m.viewName()
 	b.WriteString("\n")
-	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, m.filterLabel()))
+	filter := m.filterLabel()
+	if m.linked() {
+		filter = ui.FitFilter(m.width, len(sessions), viewName, filter)
+	}
+	b.WriteString(ui.StatusBar(m.width, len(sessions), viewName, filter))
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {

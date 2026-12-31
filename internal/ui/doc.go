@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
 	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
 	"github.com/seunggabi/claude-dashboard/internal/styles"
 )
@@ -18,6 +19,8 @@ type Doc struct {
 	Name  string // for the status bar
 	Title string // one safe line
 	lines []docLine
+
+	questions []handoff.Question // that it was made from, if any
 }
 
 type docLine struct {
