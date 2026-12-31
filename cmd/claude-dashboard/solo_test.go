@@ -24,8 +24,6 @@ cli: claude
 notify: false
 `
 
-var panePoll = regexp.MustCompile(`^tmux \[capture-pane\] \[-t\] \[=cd-[a-z]+:\] \[-p\]$`)
-
 const soloGolden = "testdata/solo-v0.25.1.golden"
 
 // Without handoff, one claude and one codex session are created, attached to and
@@ -91,6 +89,7 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 
 	var did strings.Builder
 	log := filepath.Join(s.home, "tmux.log")
+	attached := "" // the target of the last client
 	commands := func() []string {
 		data, err := os.ReadFile(log)
 		if err != nil {
@@ -98,11 +97,13 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 		}
 		must(os.Remove(log))
 		// While a client is attached, and for a moment when it fails to, the pane is
-		// read again and again, by the clock. Nothing else is left out.
-		attached := false
+		// read again and again, by the clock. The last time may come after the command
+		// has ended. Nothing else is left out.
 		return slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), func(l string) bool {
-			attached = attached || strings.HasPrefix(l, "tmux [attach-session]")
-			return attached && panePoll.MatchString(l)
+			if to, ok := strings.CutPrefix(l, "tmux [attach-session]"); ok {
+				attached = to
+			}
+			return attached != "" && l == "tmux [capture-pane]"+attached+" [-p]"
 		})
 	}
 	commands()
