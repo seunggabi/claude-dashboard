@@ -1,0 +1,114 @@
+# Handoff: start in one directory
+
+Codex writes a design, you approve it, Claude Code does the work, and Codex reviews the
+result. Both run in tmux sessions and pass their messages through local files. This guide
+goes from an empty tmux server to the first design that Claude receives. For two separate
+directories see [Handoff: separate worktrees](handoff-worktrees.md); the decisions behind
+all this are in [the design notes](handoff.md).
+
+- It is **off by default** and turned on for one repository at a time.
+- The roles are **guard rails, not a security boundary**. Both agents run as you and can
+  do what you can do. The checks stop mistakes.
+- What one agent sends is information for the other one, not an order to run commands.
+- Nothing is typed into a session, and nothing is merged or committed for you.
+- This guide was run from start to finish with stand-in programs named `codex` and
+  `claude`, not with the real ones; those may ask you to allow access to tmux or to
+  `~/.claude-dashboard`.
+
+Steps 1, 2 and 5 are for you alone: run them in a **normal terminal outside tmux**. In a
+session, turning handoff on and linking are refused. The IDs are examples; use those that your commands print.
+
+## 1. Start both sessions
+
+```sh
+cd ~/app
+claude-dashboard new --cli codex --name design
+```
+
+The session opens. Leave it with `Ctrl+B d`; it keeps running. The very first start asks
+whether to set up tmux; handoff does not need that, so `n` is fine. Then:
+
+```sh
+claude-dashboard new --cli claude --name impl
+```
+
+Leave it with `Ctrl+B d` too.
+
+## 2. Turn handoff on and link the sessions
+
+```sh
+claude-dashboard handoff enable
+claude-dashboard handoff sessions
+claude-dashboard handoff link create cd-design cd-impl
+```
+
+The names have `cd-` in front. The designer comes first.
+
+```text
+Handoff is on for /home/u/app/.git
+NAME       CLI     PROJECT PATH
+cd-design  codex   /home/u/app
+cd-impl    claude  /home/u/app
+LINK              STATE   LINKED AT            DESIGNER   IMPLEMENTER  YOU ARE
+bzq74gi3bs6rkk6z  active  2026-12-31 01:29:30  cd-design  cd-impl      -
+```
+
+## 3. Give the agents their instructions
+
+The program prints them, so they always fit the installed version. It never writes into
+your `CLAUDE.md` or `AGENTS.md`. Open the Codex session with
+`claude-dashboard attach cd-design` and write to Codex:
+
+> Run `claude-dashboard handoff guide designer` and follow it. Then write a design for: ...
+
+## 4. Let Claude wait
+
+Open the other session with `claude-dashboard attach cd-impl` and write to Claude:
+
+> Run `claude-dashboard handoff guide implementer` and follow it. Wait for a task.
+
+## 5. Read and approve the design
+
+Codex tells you the ID of the design. Read it, and approve exactly that version:
+
+```sh
+claude-dashboard handoff design show 6rcca7bmz55kpzsm
+claude-dashboard handoff design approve 6rcca7bmz55kpzsm
+```
+
+Tell Codex that it is approved. It sends the design:
+
+```text
+Sent to cd-impl as task 4yhum2p2lm7niw6a.
+```
+
+The wait in the Claude session ends:
+
+```text
+Task 4yhum2p2lm7niw6a from cd-design is waiting. Read it with: claude-dashboard handoff task show 4yhum2p2lm7niw6a
+```
+
+From here on the two agents follow their instructions.
+
+## See where it stands
+
+```sh
+claude-dashboard handoff task list
+claude-dashboard handoff task history 4yhum2p2lm7niw6a
+```
+
+When Codex has approved the result, the task is `done` and the changes are in your
+checkout. Look at them and commit them yourself.
+
+## Turn it off
+
+```sh
+claude-dashboard handoff link status
+claude-dashboard handoff link close bzq74gi3bs6rkk6z
+claude-dashboard handoff disable
+```
+
+`disable` alone is enough: after it, only `handoff sessions`, `whoami` and `enable` still
+work in this repository.
+The records stay in `~/.claude-dashboard/handoff`, and so do links that you did not close:
+they work again after the next `enable`. The sessions keep running.
