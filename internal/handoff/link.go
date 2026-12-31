@@ -61,6 +61,8 @@ type Link struct {
 	// Unsure is set when a record of the link itself cannot be used. It may have
 	// been a pause or the end of the link, so the user has to confirm it.
 	Unsure bool
+
+	doubtful bool // Unsure at any time; a confirmation does not change it
 }
 
 // State returns the state of the link as seen on the given tmux server, ""
@@ -119,6 +121,23 @@ func (e LinkEnds) admits(by Party) bool {
 		by.ID == e.Implementer.ID && by.Role == RoleImplementer)
 }
 
+// heldAgainst reports whether the link waits for someone other than the session
+// with this role: another role paused it, or the user has to confirm it.
+func (l Link) heldAgainst(role Role) bool {
+	return l.Unsure || slices.ContainsFunc(l.PausedBy, func(r Role) bool { return r != role })
+}
+
+// closeRefused is the error for a session that would end a held link: it could
+// make a new one then, and the hold would be gone.
+func (l Link) closeRefused() error {
+	why := l.Reason(l.Server)
+	if why == "" { // held only because another server is running
+		why = "it is suspended until the user confirms it"
+	}
+	return fmt.Errorf("%w: link %s: %s, so only the user can close it now, with \"claude-dashboard handoff link close %s\" in a terminal outside tmux",
+		ErrRefused, l.ID, why, l.ID)
+}
+
 // errNoChange stops an Append that would change nothing.
 var errNoChange = errors.New("no change")
 
@@ -138,6 +157,12 @@ func (l *Link) apply(d Draft) error {
 	at := slices.Index(l.PausedBy, d.From.Role)
 	switch d.Kind {
 	case KindLinkClose:
+		// After damage it is not known whether the link was held at this point: a
+		// resume may be what is missing. CloseLink refused the close then if it
+		// was, so a recorded one counts, and damage never opens a closed link.
+		if d.From.Role != RoleUser && !l.doubtful && l.heldAgainst(d.From.Role) {
+			return l.closeRefused()
+		}
 		l.Closed = true
 	case KindLinkPause:
 		if at >= 0 {
@@ -194,7 +219,7 @@ func (s *State) Links() []Link {
 	addDamaged := func(before uint64) {
 		for ; len(rest) > 0 && rest[0].Seq < before; rest = rest[1:] {
 			if i, ok := at[rest[0].Link]; ok && rest[0].Task == "" {
-				out[i].Unsure = true
+				out[i].Unsure, out[i].doubtful = true, true
 			}
 		}
 	}
@@ -273,11 +298,11 @@ func (s *Store) CreateLink(by Party, ends LinkEnds) (l Link, made bool, err erro
 		return Link{}, false, err
 	}
 	r, err := s.Append(Draft{Kind: KindLink, Link: Self, From: by, Data: data}, func(st *State) error {
-		if old, ok := st.joined(ends); ok {
+		if old, ok := st.joined(ends, ""); ok {
 			l = old
 			return errNoChange
 		}
-		return st.CheckNewLink(by.Role, ends.Server, ends.Designer.Name, ends.Implementer.Name)
+		return st.CheckNewLink(by, ends)
 	})
 	if errors.Is(err, errNoChange) {
 		return l, false, nil
@@ -289,25 +314,37 @@ func (s *Store) CreateLink(by Party, ends LinkEnds) (l Link, made bool, err erro
 	return l, true, err
 }
 
-// CheckNewLink refuses a session that would make a new link in the place of a
-// suspended one between sessions of the same names: only the user may decide
-// that these are still the right two. CreateLink applies it too.
-func (s *State) CheckNewLink(by Role, server, designer, implementer string) error {
-	if by == RoleUser {
+// CheckNewLink refuses a session that would make a new link in the place of one
+// that is held: suspended, or paused by someone else. Only the user may decide
+// that. It counts as the same link when both ends have the ID or the name of an
+// end of the held one, in either role, so neither a session that was made again
+// nor swapped roles are a way around it. Asking for the held link itself is fine,
+// since it is returned as it is. CreateLink applies this too; before it, the IDs
+// in ends may be empty.
+func (s *State) CheckNewLink(by Party, ends LinkEnds) error {
+	if _, ok := s.joined(ends, ""); ok || by.Role == RoleUser {
 		return nil
 	}
+	same := func(a, b Party) bool { return a.ID != "" && a.ID == b.ID || a.Name == b.Name }
 	for _, l := range s.Links() {
-		if l.State(server) == LinkSuspended && l.Designer.Name == designer && l.Implementer.Name == implementer {
-			return fmt.Errorf("%w: link %s between %s and %s waits for the user, who has to confirm or close it", ErrRefused, l.ID, designer, implementer)
+		self, _, _ := l.Sides(by.ID) // no role if it is not one of the ends
+		if l.Closed || l.State(ends.Server) != LinkSuspended && !l.heldAgainst(self.Role) {
+			continue
+		}
+		if same(l.Designer, ends.Designer) && same(l.Implementer, ends.Implementer) ||
+			same(l.Designer, ends.Implementer) && same(l.Implementer, ends.Designer) {
+			return fmt.Errorf("%w: link %s between %s and %s waits for the user or the other session: %s", ErrRefused, l.ID,
+				l.Designer.Name, l.Implementer.Name, l.Reason(ends.Server))
 		}
 	}
 	return nil
 }
 
-// joined returns the open link between the same two sessions.
-func (s *State) joined(ends LinkEnds) (Link, bool) {
+// joined returns the open link between the same two sessions, other than the link
+// except.
+func (s *State) joined(ends LinkEnds, except string) (Link, bool) {
 	for _, l := range s.Links() {
-		if !l.Closed && l.Designer.ID == ends.Designer.ID && l.Implementer.ID == ends.Implementer.ID {
+		if !l.Closed && l.ID != except && l.Designer.ID == ends.Designer.ID && l.Implementer.ID == ends.Implementer.ID {
 			return l, true
 		}
 	}
@@ -328,7 +365,7 @@ func (s *Store) ConfirmLink(id string, by Party, ends LinkEnds) (Link, error) {
 		if l.State(ends.Server) != LinkSuspended && !l.Closed {
 			return errNoChange
 		}
-		if other, ok := st.joined(ends); ok && other.ID != id {
+		if other, ok := st.joined(ends, id); ok {
 			return fmt.Errorf("%w: link %s already joins these sessions", ErrConflict, other.ID)
 		}
 		return nil
@@ -346,9 +383,17 @@ func (s *Store) ResumeLink(id string, by Party) (Link, error) {
 	return s.changeLink(Draft{Kind: KindLinkResume, Link: id, From: by}, nil)
 }
 
-// CloseLink ends a link for good. Its records stay readable.
-func (s *Store) CloseLink(id string, by Party) (Link, error) {
-	return s.changeLink(Draft{Kind: KindLinkClose, Link: id, From: by}, nil)
+// CloseLink ends a link for good. Its records stay readable. A session cannot
+// close a link that another role paused or that is suspended on this server.
+func (s *Store) CloseLink(id, server string, by Party) (Link, error) {
+	return s.changeLink(Draft{Kind: KindLinkClose, Link: id, From: by}, func(_ *State, l Link) error {
+		// The fold cannot test all of this: a damaged record may have changed what
+		// it sees, and which server is running is not in the log.
+		if by.Role != RoleUser && (l.heldAgainst(by.Role) || l.State(server) == LinkSuspended) {
+			return l.closeRefused()
+		}
+		return nil
+	})
 }
 
 // changeLink adds a record that changes a link and returns the link after it. A
