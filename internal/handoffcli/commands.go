@@ -32,7 +32,9 @@ var commands = map[string]command{
 	"inbox wait": {args: "[--after <cursor>] [--timeout <time>]", summary: "Wait for an unread record; 90s by default", run: runInboxWait},
 	"thread":     {args: "<record>", summary: "Show a record and all replies to it, in order", run: runThread},
 
-	"task history": {args: "<task>", summary: "Show who changed the task and when, from the start", run: runTaskHistory},
+	"task history":  {args: "<task>", summary: "Show who changed the task and when, from the start", run: runTaskHistory},
+	"prune preview": {args: "[--older <time>]", summary: "Show the finished records that can be removed; 30d by default", run: runPrunePreview},
+	"prune run":     {args: "<plan>", summary: "Remove exactly what a preview showed", run: runPruneRun},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},
 	"link status":  {args: "[<link>] [--all]", summary: "Show the links (--all: closed ones too)", run: runLinkStatus},
