@@ -20,6 +20,7 @@ const (
 // Session represents a Claude Code tmux session.
 type Session struct {
 	ID        string // of tmux ("$3"), "" for a terminal process
+	Server    int    // PID of the tmux server, 0 when it is not known
 	Name      string
 	Project   string
 	Status    Status

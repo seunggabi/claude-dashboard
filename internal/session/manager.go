@@ -180,7 +180,7 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 func (m *Manager) Kill(ctx context.Context, s Session) error {
 	err := tmux.ValidateSessionName(s.Name)
 	if err == nil {
-		err = m.client.KillSession(ctx, s.ID, s.StartedAt)
+		err = m.client.KillSession(ctx, s.ID, s.StartedAt, s.Server)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to kill session %s: %w", s.Name, err)

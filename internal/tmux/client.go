@@ -203,9 +203,10 @@ func (c *Client) SetStatusInterval(ctx context.Context, seconds int) error {
 // ErrSessionEnded is returned by KillSession when the session is no longer there.
 var ErrSessionEnded = errors.New("that one has ended, any new one still runs")
 
-// KillSession kills the session with this ID that was created at that time. A name can
-// belong to a new session by now, and so can an ID after a restart of the server.
-func (c *Client) KillSession(ctx context.Context, id string, created time.Time) error {
+// KillSession kills the session with this ID that was created at that time on the server
+// with that PID, which may be 0 for not known. A name can belong to a new session by now,
+// and so can an ID after a restart of the server.
+func (c *Client) KillSession(ctx context.Context, id string, created time.Time, server int) error {
 	if !sessionIDRe.MatchString(id) {
 		return fmt.Errorf("invalid session ID %q", id)
 	}
@@ -213,6 +214,9 @@ func (c *Client) KillSession(ctx context.Context, id string, created time.Time) 
 	// not wait. has-session ends the call when the ID is not there: the server of tmux
 	// 3.2 and 3.2a crashes, with all sessions, where #{session_created} has no session.
 	same := fmt.Sprintf("#{==:#{session_id} #{session_created},%s %d}", id, created.Unix())
+	if server != 0 {
+		same = fmt.Sprintf("#{==:#{session_id} #{session_created} #{pid},%s %d %d}", id, created.Unix(), server)
+	}
 	out, err := c.query(ctx, "has-session", "-t", id, ";", "if-shell", "-F", "-t", id, same,
 		fmt.Sprintf("display-message -p -t '%s' killed ; kill-session -t '%s'", id, id))
 	if err == nil && out != "killed" || err != nil && strings.Contains(err.Error(), "can't find session") {

@@ -68,7 +68,7 @@ func testClient(t *testing.T) *Client {
 func kill(t *testing.T, c *Client, name string) {
 	t.Helper()
 	raw := find(t, c, name)
-	if err := c.KillSession(context.Background(), raw.ID, raw.Created); err != nil {
+	if err := c.KillSession(context.Background(), raw.ID, raw.Created, raw.Server); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,7 +238,7 @@ func TestKillReachesOnlyTheChosenSession(t *testing.T) {
 	refused := func(what string, id string, created time.Time, want error) {
 		t.Helper()
 		before := names(run)
-		if err := c.KillSession(ctx, id, created); err == nil || want != nil && !errors.Is(err, want) {
+		if err := c.KillSession(ctx, id, created, old.Server); err == nil || want != nil && !errors.Is(err, want) {
 			t.Errorf("%s: %v", what, err)
 		}
 		if got := names(run); !slices.Equal(got, before) {
@@ -251,7 +251,7 @@ func TestKillReachesOnlyTheChosenSession(t *testing.T) {
 
 	run("rename-session", "-t", "=a", "b")
 	run("new-session", "-d", "-s", "a", "sleep 600")
-	if err := c.KillSession(ctx, old.ID, old.Created); err != nil {
+	if err := c.KillSession(ctx, old.ID, old.Created, old.Server); err != nil {
 		t.Errorf("a session with a new name is still the same: %v", err)
 	}
 	if got := names(run); !slices.Equal(got, []string{"a", "keep"}) {
@@ -260,18 +260,18 @@ func TestKillReachesOnlyTheChosenSession(t *testing.T) {
 	refused("a new session with the name", old.ID, old.Created, ErrSessionEnded)
 
 	run("kill-server")
-	if err := c.KillSession(ctx, old.ID, old.Created); !errors.Is(err, ErrNoServer) {
+	if err := c.KillSession(ctx, old.ID, old.Created, old.Server); !errors.Is(err, ErrNoServer) {
 		t.Errorf("without a server: %v", err)
-	}
-	for time.Now().Unix() <= old.Created.Unix() { // tmux knows the time in seconds
-		time.Sleep(20 * time.Millisecond)
 	}
 	run("new-session", "-d", "-s", "keep", "sleep 600")
 	run("new-session", "-d", "-s", "a", "sleep 600")
-	if again := find(t, c, "a"); again.ID != old.ID {
-		t.Fatalf("test setup: ID %s after the restart, %s before", again.ID, old.ID)
+	if id := find(t, c, "a").ID; id != old.ID {
+		t.Fatalf("test setup: ID %s after the restart, %s before", id, old.ID)
 	}
 	refused("the same name and ID after a restart", old.ID, old.Created, ErrSessionEnded)
+	// tmux knows the time in seconds only, so a quick restart may give the same one.
+	again := find(t, c, "a")
+	refused("the same time too", again.ID, again.Created, ErrSessionEnded)
 }
 
 // A command that comes while the server ends with its last session is run again.
@@ -344,7 +344,7 @@ exit 1
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Client{tmuxPath: fake}).KillSession(context.Background(), "$1", time.Unix(1700000000, 0)); !errors.Is(err, ErrSessionEnded) {
+	if err := (&Client{tmuxPath: fake}).KillSession(context.Background(), "$1", time.Unix(1700000000, 0), 0); !errors.Is(err, ErrSessionEnded) {
 		t.Errorf("got %v", err)
 	}
 }
