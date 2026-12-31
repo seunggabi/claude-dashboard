@@ -8,7 +8,9 @@ part of the code follows. It is off by default; see "Opt-in".
 ## Rules
 
 1. **Pull only.** A receiver asks for its messages. The dashboard never types
-   into a pane, never runs text from a message and never starts an agent.
+   into a pane, never runs text from a message and never starts an agent. The one
+   command that starts agents for the user is `agent9s pair`: only the user can run it,
+   outside tmux, and a new agent gets its role as its start prompt.
 2. **Nothing changes the working tree.** No commit, merge, checkout or revert.
 3. **Off by default.** With handoff not enabled, every existing command, screen
    and key behaves exactly as before.

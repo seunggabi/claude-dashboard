@@ -262,20 +262,16 @@ Codex writes a design, you approve it, Claude does the work, and Codex reviews t
 
 It has been tested with stand-in programs named `codex` and `claude`, not yet with the real ones.
 
-To try it, run this in a terminal **outside tmux**. Only you can turn handoff on, and not from inside a session.
+To try it, run this in your repository, in a terminal **outside tmux**. Only you can turn handoff on, and not from inside a session.
 
 ```bash
-cd ~/app                                               # your repository
-agent9s new --cli codex --name design         # opens the session; leave it with Ctrl+B d
-agent9s new --cli claude --name impl          # the same
-agent9s handoff enable                        # for this repository only
-agent9s handoff link create cd-design cd-impl # designer first
+cd ~/app                                        # your repository
+agent9s pair -- "Add a --json option to status" # what Codex should design; without it, Codex asks you
 ```
 
-Open each session with `agent9s attach cd-design` or `agent9s attach cd-impl`, and write to its agent:
+It starts a Codex and a Claude session, or takes the ones that `agent9s new` started here, asks once before it turns handoff on for this repository, links the two and opens the Codex session. A new session gets its first instruction as its start prompt. Nothing is typed into a running one: the command prints what to write to it. If something fails, run it again; it goes on with what is there. `agent9s pair --dry-run` only shows the plan.
 
-- To Codex: Run `agent9s handoff guide designer` and follow it. Then write a design for: ...
-- To Claude: Run `agent9s handoff guide implementer` and follow it. Wait for a task.
+Claude waits in the other session. To see both at once, open a second terminal window and run the `agent9s attach` command that `pair` prints.
 
 Codex tells you the ID of its design. Read and approve it, again outside tmux:
 
@@ -461,6 +457,7 @@ notify_reviews: true       # With notify: also for review requests between linke
 ```bash
 agent9s                       # Launch TUI dashboard
 agent9s new [name]            # Create session (auto-name if omitted)
+agent9s pair [-- <task>]      # Open Codex and Claude for this directory, linked for a handoff
 agent9s attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
 agent9s status                # Waiting/active counts, used by the tmux status bar
 agent9s setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)
