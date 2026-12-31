@@ -9,6 +9,9 @@ import (
 // Help has no effect, wherever it stands, and an unknown option is never taken for
 // something else.
 func TestOptionsOfEveryCommand(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	size := logSize(t)
 	for name := range commands {

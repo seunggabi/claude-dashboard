@@ -86,7 +86,7 @@ exec '`+real+`' "$@"
 				if code != want && (!said || code == 0) {
 					t.Errorf("%q %v, call %d: exit %d, not %d: %s", tc.session, tc.args, n, code, want, text)
 				}
-				for _, bad := range []string{"set-option", "take it away", "say so", "handoff link", "confirms it", "has ended,", "has ended:", "has ended.", "No sessions to link.", "there is no session"} {
+				for _, bad := range []string{"(gone)", "set-option", "take it away", "say so", "handoff link", "confirms it", "has ended,", "has ended:", "has ended.", "No sessions to link.", "there is no session"} {
 					if strings.Contains(text, bad) {
 						t.Errorf("%q %v, call %d says %q: %s", tc.session, tc.args, n, bad, text)
 					}

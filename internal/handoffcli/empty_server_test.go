@@ -48,6 +48,10 @@ func TestAssignWithoutAnAnswer(t *testing.T) {
 	})
 	s.tmux("kill-server")
 	refuse(t, 1, "tmux does not answer", assign...)
+	refuse(t, 1, "tmux does not answer", assign[:5]...)
+	if got := must[statusReply](t, "link", "status").Links; len(got) != 2 || got[0].Designer.Gone || !got[0].Designer.Unknown || got[0].State != handoff.LinkSuspended {
+		t.Errorf("got %+v", got)
+	}
 	if n := logSize(t); n != size {
 		t.Errorf("%d records", n-size)
 	}

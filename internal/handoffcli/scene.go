@@ -118,8 +118,12 @@ func (s scene) linked(p handoff.Party) (liveSession, bool) {
 	return s.sessions[i], true
 }
 
-// gone reports whether the session has ended, as far as this server knows.
+// gone reports whether the session has ended, as far as this server knows. Without an
+// answer of a server nothing is known.
 func (s scene) gone(p handoff.Party) bool {
+	if s.server == "" {
+		return false
+	}
 	_, carries := s.live(p)
 	_, there := s.linked(p)
 	return !carries && !there
