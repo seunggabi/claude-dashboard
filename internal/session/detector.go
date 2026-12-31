@@ -75,6 +75,11 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
 	raws, listErr := d.client.RawSessions(ctx)
+	if listErr == nil && len(raws) == 0 && len(agents) > 0 {
+		// A busy tmux says the same as none. Ask again before all sessions are gone.
+		time.Sleep(100 * time.Millisecond)
+		raws, listErr = d.client.RawSessions(ctx)
+	}
 	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
 
