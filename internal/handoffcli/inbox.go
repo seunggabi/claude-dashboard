@@ -150,7 +150,8 @@ func runInboxList(in invocation) (result, error) {
 
 // runInboxWait waits until an unread record of the session follows the cursor.
 // It marks nothing, so the same record is returned until it is marked as read or
-// the cursor is moved.
+// the cursor is moved. A damaged file does not end the wait: it cannot be marked, so
+// every wait would end at once.
 func runInboxWait(in invocation) (result, error) {
 	if err := noEmpty(in.args); err != nil {
 		return result{}, err
@@ -178,7 +179,7 @@ func runInboxWait(in invocation) (result, error) {
 		return ok
 	}
 	var page handoff.Page
-	err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+	_, err = poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
 		if page = st.Page(who.unread(st), after, handoff.DefaultLimit); len(page.Records) > 0 {
 			return true, nil
 		}

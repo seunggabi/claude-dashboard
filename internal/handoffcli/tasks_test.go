@@ -110,24 +110,30 @@ func TestWaitForATask(t *testing.T) {
 	if code != 0 || json.Unmarshal(r.Data, &got) != nil || len(got.Tasks) != 1 {
 		t.Fatalf("exit %d, %s, %+v", code, r.Data, r.Error)
 	}
-	if w := got.Tasks[0]; w.ID != task.ID || w.Version != task.Version || w.Link != l.ID || w.Blocked != "" || w.Designer.ID != l.Designer.Instance {
+	if w := got.Tasks[0]; w.ID != task.ID || w.Version != task.Version || w.Link != l.ID || w.Designer.ID != l.Designer.Instance {
 		t.Errorf("got %+v", w)
 	}
 	if n := logSize(t); n != size+3 { // the design, its approval and the task
 		t.Errorf("waiting wrote records: %d, then %d", size, n)
 	}
 
-	// Until it is accepted or rejected it is there for every wait. What came
-	// before a pause can be read, with the reason why it cannot be answered.
-	must[linkReply](t, "link", "pause", l.ID)
+	// Until it is accepted or rejected it is there for every wait, but not while
+	// accept would refuse it.
 	s.as("impl", func() {
-		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || !strings.Contains(got[0].Blocked, "paused by the user") {
-			t.Errorf("got %+v", got)
-		}
-		if text := plain(t, "task", "wait"); !strings.Contains(text, "task show "+task.ID) || !strings.Contains(text, "paused by the user") {
+		if text := plain(t, "task", "wait"); !strings.Contains(text, "task show "+task.ID) {
 			t.Errorf("got %s", text)
 		}
 	})
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("impl", func() { refuse(t, 3, "task "+task.ID+" waits, but", "task", "wait", "--timeout", "0s") })
+	wait = s.start("impl", "task", "wait", "--timeout", "60s", "--json")
+	time.Sleep(2 * waitStep)
+	wait.running()
+	must[linkReply](t, "link", "resume", l.ID)
+	if code, r := wait.end(); code != 0 || !strings.Contains(string(r.Data), task.ID) {
+		t.Errorf("resumed: exit %d, %s, %+v", code, r.Data, r.Error)
+	}
+	must[linkReply](t, "link", "pause", l.ID)
 	must[taskReply](t, "task", "cancel", task.ID)
 	s.as("impl", func() { refuse(t, 3, "paused by the user", "task", "wait", "--timeout", "0s") })
 }
@@ -164,6 +170,12 @@ func TestWaitEnds(t *testing.T) {
 	if code, _ := wait.end(); code != 130 || time.Since(from) > 5*time.Second {
 		t.Errorf("interrupted while the mailbox is locked: exit %d after %s", code, time.Since(from))
 	}
+	// The timeout holds as well.
+	from = time.Now()
+	wait = s.start("impl", "task", "wait", "--timeout", "2s", "--json")
+	if code, r := wait.end(); code != 3 || time.Since(from) > 10*time.Second || !strings.Contains(r.Error.Message, "lock") {
+		t.Errorf("a locked mailbox: exit %d after %s, %+v", code, time.Since(from), r.Error)
+	}
 	lock.Close()
 
 	closed, off := s.start("impl", args...), s.start("impl", args...)
@@ -183,6 +195,57 @@ func TestWaitEnds(t *testing.T) {
 	if code, r := off.end(); code != 4 || !strings.Contains(r.Error.Message, "not enabled") {
 		t.Errorf("turned off: exit %d, %+v", code, r.Error)
 	}
+}
+
+// A task that accept refuses whatever happens must not be returned, or an agent
+// would ask for it for ever.
+func TestWaitDoesNotReturnAStuckTask(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	stuck := s.newTask(designText).ID
+	const junk = "000000000099-junk.json.bak"
+	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log")
+	if err := os.WriteFile(filepath.Join(log, junk), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cancel := "claude-dashboard handoff task cancel " + stuck
+	s.as("impl", func() {
+		from := time.Now()
+		for _, want := range []string{stuck, junk, cancel} {
+			refuse(t, 7, want, "task", "wait", "--timeout", "60s")
+			refuse(t, 7, want, "task", "accept", stuck)
+		}
+		if time.Since(from) > 20*time.Second {
+			t.Errorf("waited %s for the timeout", time.Since(from))
+		}
+	})
+	// A task that was sent after that file is not in doubt and comes first.
+	next := s.newTask(strings.Replace(designText, "- B", "- C", 1)).ID
+	s.as("impl", func() {
+		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || got[0].ID != next {
+			t.Errorf("got %+v", got)
+		}
+		must[acceptReply](t, "task", "accept", next)
+	})
+	// The way out that the message names.
+	must[taskReply](t, "task", "cancel", stuck)
+	again := s.newTask(designText).ID
+	s.as("impl", func() {
+		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || got[0].ID != again {
+			t.Errorf("got %+v", got)
+		}
+		must[acceptReply](t, "task", "accept", again)
+	})
+
+	// Also for a design that cannot be read any more.
+	last := s.newTask(strings.Replace(designText, "- B", "- D", 1))
+	damage(t, last.Version)
+	s.as("impl", func() {
+		refuse(t, 7, "-"+last.Version+"-", "task", "wait", "--timeout", "60s")
+		refuse(t, 7, "task cancel "+last.ID, "task", "accept", last.ID)
+	})
+	must[taskReply](t, "task", "cancel", last.ID)
+	s.as("impl", func() { refuse(t, 3, "", "task", "wait", "--timeout", "0s") })
 }
 
 func TestWaitNamesDamagedTasks(t *testing.T) {
@@ -282,7 +345,7 @@ func TestAcceptATask(t *testing.T) {
 		t.Errorf("exit codes: %v", codes)
 	}
 	s.as("impl", func() {
-		refuse(t, 6, "is accepted", "task", "accept", task.ID)
+		refuse(t, 6, "this session has task "+task.ID+" already, which is accepted: see \"claude-dashboard handoff task show", "task", "accept", task.ID)
 		refuse(t, 3, "", "task", "wait", "--timeout", "0s")
 	})
 	if n := unread(t, l.Designer.Instance); n != 1 {
@@ -296,9 +359,7 @@ func TestAcceptATask(t *testing.T) {
 	s.tmux("kill-session", "-t", "=design")
 	s.as("impl", func() {
 		refuse(t, 4, "session design has ended", "task", "accept", next.ID)
-		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || got[0].Blocked != "session design has ended" {
-			t.Errorf("got %+v", got)
-		}
+		refuse(t, 3, "session design has ended", "task", "wait", "--timeout", "0s")
 	})
 	must[linkReply](t, "link", "close", l.ID)
 	s.as("impl", func() { refuse(t, 4, "", "task", "accept", next.ID) })
@@ -859,9 +920,7 @@ func TestNoAnswerOverALinkThatDoesNotDeliver(t *testing.T) {
 	s.refuseAnswers(4, "suspended", task)
 	readable(task)
 	s.as("impl", func() {
-		if got := must[waitReply](t, "task", "wait").Tasks; len(got) != 1 || !strings.Contains(got[0].Blocked, "suspended") {
-			t.Errorf("got %+v", got)
-		}
+		refuse(t, 3, "suspended", "task", "wait", "--timeout", "0s")
 	})
 
 	must[linkReply](t, "link", "close", l)

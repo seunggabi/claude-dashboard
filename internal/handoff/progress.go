@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,23 +18,67 @@ const (
 
 // Waiting returns the tasks that wait for this implementer session to accept or
 // reject them, oldest first: those sent to it, and interrupted ones that the user
-// assigned to it since. A damaged task and one without an open link
-// cannot be accepted and are left out.
-func (s *State) Waiting(instance string) []Task {
+// assigned to it since. A damaged task and one without an open link are left out.
+// stuck says of each task that AcceptTask would refuse whatever the links do, why
+// that is and what the user can do.
+func (s *State) Waiting(instance string) (tasks []Task, stuck []error) {
 	open := map[string]bool{}
 	for _, l := range s.Links() {
 		open[l.ID] = !l.Closed
 	}
-	var out []Task
 	for _, t := range s.Tasks() {
-		if instance == "" || t.Assignee.ID != instance || t.Damaged || !open[t.Link] {
+		if instance == "" || t.Assignee.ID != instance || t.Damaged || !open[t.Link] ||
+			t.State != StateSent && (t.State != StateInterrupted || !t.handedOver()) {
 			continue
 		}
-		if t.State == StateSent || t.State == StateInterrupted && t.handedOver() {
-			out = append(out, t)
+		if _, err := s.startable(t); err != nil {
+			stuck = append(stuck, err)
+		} else {
+			tasks = append(tasks, t)
 		}
 	}
-	return out
+	return tasks, stuck
+}
+
+// startable returns the design of a task if the work on it can start, as far as
+// the log tells. Links are for CheckLink.
+func (s *State) startable(t Task) (DesignVersion, error) {
+	if t.State != StateSent && t.State != StateInterrupted {
+		return DesignVersion{}, fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, t.ID, t.State)
+	}
+	wayOut := "the user can take it back outside tmux with \"claude-dashboard handoff task cancel " + t.ID + "\", and the text can be saved, approved and sent as a new design"
+	if t.State != StateSent {
+		wayOut = "the user has to restore that file"
+	}
+	// The task of a renamed record is not known. It may have been a start. Later
+	// records do not rule that out unless they changed the state.
+	var changed uint64
+	for _, e := range t.Events {
+		if e.Before != e.After {
+			changed = e.Seq
+		}
+	}
+	for _, d := range s.Damaged {
+		if d.ID == "" && leadingSeq(d.File) > changed {
+			return DesignVersion{}, fmt.Errorf("%w: task %s cannot be accepted: the file %s in the log may be a renamed record that says it was started already; %s", ErrDamaged, t.ID, d.File, wayOut)
+		}
+	}
+	version, err := s.TaskVersion(t.ID)
+	if err != nil {
+		return DesignVersion{}, err
+	}
+	v, err := s.ApprovedDesign(version)
+	if err == nil {
+		return v, nil
+	}
+	// It was approved when it was sent, so one of its records is damaged.
+	file := "of its design or approval"
+	for _, d := range s.Damaged {
+		if d.ID == version {
+			file = d.File
+		}
+	}
+	return DesignVersion{}, fmt.Errorf("%w: task %s cannot be accepted: the file %s in the log cannot be used; %s", ErrDamaged, t.ID, file, wayOut)
 }
 
 // handedOver reports whether the implementer was assigned after the last change
@@ -69,20 +114,8 @@ type AcceptInput struct {
 // Git is asked before the lock is taken, and only for a task that can be accepted.
 func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 	var v DesignVersion
-	check := func(st *State, t Task) error {
-		if t.State != StateSent && t.State != StateInterrupted {
-			return fmt.Errorf("%w: task %s is %s: only a task that was sent or interrupted can be accepted", ErrConflict, in.Task, t.State)
-		}
-		// The task of a renamed record is not known. It may have been a start.
-		for _, d := range st.Damaged {
-			if d.ID == "" && leadingSeq(d.File) > t.Events[len(t.Events)-1].Seq {
-				return fmt.Errorf("%w: %s may say that task %s was started already; the user can cancel the task, and the text can be sent as a new design", ErrDamaged, d.File, in.Task)
-			}
-		}
-		version, err := st.TaskVersion(in.Task)
-		if err == nil {
-			v, err = st.ApprovedDesign(version)
-		}
+	check := func(st *State, t Task) (err error) {
+		v, err = st.startable(t)
 		return err
 	}
 	data := func() ([]byte, error) {
@@ -97,7 +130,23 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 		return encode(start)
 	}
 	_, t, err := s.sendTask(Draft{Kind: KindTaskAccept, Task: in.Task, State: StateAccepted, From: in.By}, in.Server, taskSend{check: check, data: data})
-	return t, err
+	if !errors.Is(err, ErrConflict) {
+		return t, err
+	}
+	// Tell a session that has the task from one that comes too late.
+	if st, failed := s.State(); failed == nil {
+		if t, _ := st.Task(in.Task); t.startedBy(in.By.ID) && !t.State.Final() && t.State != StateInterrupted {
+			return Task{}, fmt.Errorf("%w: this session has task %s already, which is %s: see \"claude-dashboard handoff task show %s\"", ErrConflict, t.ID, t.State, t.ID)
+		}
+	}
+	return Task{}, err
+}
+
+// startedBy reports whether this session has accepted the task.
+func (t Task) startedBy(instance string) bool {
+	return slices.ContainsFunc(t.Events, func(e Event) bool {
+		return e.Kind == KindTaskAccept && !e.Damaged && instance != "" && e.From.ID == instance
+	})
 }
 
 // RejectTask declines a task that was sent to the implementer by. The reason goes

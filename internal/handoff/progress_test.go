@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ func TestWaiting(t *testing.T) {
 		t.Helper()
 		st := mustState(t, s)
 		for p, want := range map[Party]bool{l.Implementer: first, l2.Implementer: second, l.Designer: false, user: false} {
-			if got := st.Waiting(p.ID); (len(got) == 1 && got[0].ID == task.ID) != want || len(got) > 1 {
+			if got, stuck := st.Waiting(p.ID); len(stuck) > 0 || (len(got) == 1 && got[0].ID == task.ID) != want || len(got) > 1 {
 				t.Errorf("%s: %s %s waits for %+v", when, p.Role, p.ID, got)
 			}
 		}
@@ -61,7 +62,7 @@ func TestWaiting(t *testing.T) {
 	want("interrupted again", false, false)
 	mustAppend(t, s, assign(task.ID, l.ID, l.Implementer))
 	want("given back", true, false)
-	if _, err := s.CloseLink(l.ID, user); err != nil {
+	if _, err := s.CloseLink(l.ID, l.Server, user); err != nil {
 		t.Fatal(err)
 	}
 	want("closed", false, false)
@@ -70,11 +71,11 @@ func TestWaiting(t *testing.T) {
 func TestWaitingLeavesDamagedTasksOut(t *testing.T) {
 	s, l, _, task := sentDesign(t)
 	note := mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, Task: task.ID, From: l.Designer, To: l.Implementer})
-	if got := mustState(t, s).Waiting(l.Implementer.ID); !slices.ContainsFunc(got, func(w Task) bool { return w.ID == task.ID }) {
+	if got, _ := mustState(t, s).Waiting(l.Implementer.ID); !slices.ContainsFunc(got, func(w Task) bool { return w.ID == task.ID }) {
 		t.Fatalf("got %+v", got)
 	}
 	corrupt(t, s, note.ID)
-	if got := mustState(t, s).Waiting(l.Implementer.ID); len(got) != 0 {
+	if got, stuck := mustState(t, s).Waiting(l.Implementer.ID); len(got)+len(stuck) != 0 {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -107,11 +108,13 @@ func TestAcceptedOnce(t *testing.T) {
 
 func TestRenamedStartIsNotRepeated(t *testing.T) {
 	s, l, in, task := sentDesign(t)
-	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil {
+	started, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	st := mustState(t, s)
-	name := logFile(t, s, st.Records[len(st.Records)-1].ID)
+	// A later record that changes no state does not say that there was no start.
+	mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, Task: task.ID, From: l.Implementer, To: l.Designer})
+	name := logFile(t, s, started.Events[1].ID)
 	if err := os.Rename(name, name+".bak"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +123,9 @@ func TestRenamedStartIsNotRepeated(t *testing.T) {
 	}
 	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), task.ID) {
 		t.Errorf("started twice: %v", err)
+	}
+	if got, stuck := mustState(t, s).Waiting(l.Implementer.ID); len(got) != 0 || len(stuck) != 1 || !strings.Contains(stuck[0].Error(), filepath.Base(name)+".bak") {
+		t.Errorf("got %+v, %v", got, stuck)
 	}
 }
 
@@ -271,7 +277,7 @@ func TestRejectTask(t *testing.T) {
 	if got := st.Unread(l.Designer.ID); len(got) != 1 || got[0].Body != reason || got[0].Task != task.ID || st.Rejection(task.ID) != reason {
 		t.Errorf("the designer got %+v", got)
 	}
-	if len(st.Unread(l.Implementer.ID)) != 0 || len(st.Waiting(l.Implementer.ID)) != 0 {
+	if left, stuck := st.Waiting(l.Implementer.ID); len(st.Unread(l.Implementer.ID))+len(left)+len(stuck) != 0 {
 		t.Error("the implementer still has the task")
 	}
 	if _, err := s.RejectTask(task.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {
@@ -294,5 +300,29 @@ func TestRejectTask(t *testing.T) {
 	}
 	if _, err := s.RejectTask(next.ID, l.Server, l.Implementer, reason); !errors.Is(err, ErrConflict) {
 		t.Errorf("rejected after the start: %v", err)
+	}
+}
+
+// The record that sent a task is handled once the task is accepted. It stays in
+// the history, and is new for whoever gets the task next.
+func TestAcceptedTaskIsNotUnread(t *testing.T) {
+	s, l, in, task := sentDesign(t)
+	if n := len(mustState(t, s).Unread(l.Implementer.ID)); n != 1 {
+		t.Fatalf("%d unread", n)
+	}
+	if _, err := accept(s, task.ID, l.Server, l.Implementer, in.Dir); err != nil {
+		t.Fatal(err)
+	}
+	note := mustAppend(t, s, Draft{Kind: KindMessage, Link: l.ID, Task: task.ID, From: l.Designer, To: l.Implementer})
+	st := mustState(t, s)
+	if got := st.Unread(l.Implementer.ID); len(got) != 1 || got[0].ID != note.ID {
+		t.Errorf("got %+v", got)
+	}
+	if thread, err := st.Thread(task.ID); err != nil || len(thread) == 0 || thread[0].ID != task.ID || st.Read(task.ID) {
+		t.Errorf("got %+v, %v", thread, err)
+	}
+	page, err := s.List(Query{To: l.Implementer.ID})
+	if err != nil || len(page.Records) != 2 {
+		t.Errorf("the history has %+v, %v", page.Records, err)
 	}
 }

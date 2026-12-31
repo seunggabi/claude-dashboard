@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -274,6 +276,51 @@ func TestDesignerWaitsForAQuestion(t *testing.T) {
 		list := must[inboxReply](t, "inbox", "list").Records
 		if len(list) == 0 || list[len(list)-1].Kind != handoff.KindTaskAnswer {
 			t.Errorf("got %+v", list)
+		}
+	})
+}
+
+// A damaged file cannot be marked as read, so it must not end a wait. Neither may a
+// locked mailbox hold it.
+func TestInboxWaitWithDamageAndALock(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.started(designText)
+	s.as("impl", func() {
+		if got := must[inboxReply](t, "inbox", "list"); len(got.Records) != 0 { // it accepted the task
+			t.Errorf("got %+v", got)
+		}
+	})
+	damage(t, s.ask(task, "Which port?"))
+	s.as("design", func() {
+		for _, r := range must[inboxReply](t, "inbox", "list").Records {
+			must[struct{}](t, "inbox", "ack", r.ID)
+		}
+		if got := must[inboxReply](t, "inbox", "list"); len(got.Records) != 0 || len(got.Damaged) != 1 {
+			t.Fatalf("got %+v", got)
+		}
+		refuse(t, 3, "task "+task+" is damaged", "inbox", "wait", "--timeout", "1s")
+	})
+	r := message(t, l.ID, handoff.RoleImplementer, "", "x")
+	s.as("design", func() {
+		if got := must[inboxReply](t, "inbox", "wait"); !slices.Equal(listIDs(got.Records), []string{r.ID}) {
+			t.Errorf("got %+v", got)
+		}
+	})
+
+	lock, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	s.as("design", func() {
+		from := time.Now()
+		refuse(t, 3, "holds its lock", "inbox", "wait", "--timeout", "1s")
+		if took := time.Since(from); took < time.Second || took > 5*time.Second {
+			t.Errorf("it took %s", took)
 		}
 	})
 }

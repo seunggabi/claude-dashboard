@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -67,7 +68,7 @@ func emit(stdout, stderr io.Writer, asJSON bool, res result, err error) int {
 }
 
 // marshal encodes v as one JSON line that is safe to print: the exact text,
-// with DEL, C1 and bidirectional controls escaped as well as the C0 controls
+// with everything that isHidden names escaped, not only the C0 controls that
 // encoding/json already escapes.
 func marshal(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
@@ -79,7 +80,9 @@ func marshal(v any) ([]byte, error) {
 		r, size := utf8.DecodeRune(raw)
 		// Outside strings JSON is plain ASCII, so these only occur inside one.
 		if r >= 0x7f && isHidden(r) {
-			fmt.Fprintf(&b, `\u%04x`, r)
+			for _, unit := range utf16.Encode([]rune{r}) {
+				fmt.Fprintf(&b, `\u%04x`, unit)
+			}
 		} else {
 			b.Write(raw[:size])
 		}

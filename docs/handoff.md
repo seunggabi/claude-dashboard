@@ -49,11 +49,18 @@ part of the code follows. It is off by default; see "Opt-in".
   unreadable content still tells which task it belongs to.
 - This form of the file names is the same in every version, so that an older
   program always sees which sequences are used. Names that start with a dot are
-  ignored. Any other name is a leftover of an editor or a sync tool: it is reported
-  and changes nothing else, except that a name starting with 12 digits and `-`
-  keeps its sequence used: it may be a renamed record. A file with a name of this form but an unknown version
-  or above the size limit may come from a later version: it is reported, and the
-  project accepts no writes.
+  ignored. Any other name is reported as damaged. It is mostly a leftover of an
+  editor or a sync tool and then changes nothing else.
+- **Renamed records:** a name of another form that starts with 12 digits and `-` may
+  be a renamed record. What it said is not known, not even to which task or design it
+  belonged. So its sequence stays used, and whatever it could have made wrong is
+  refused with exit code 7 and the name of the file: a new version of an older design
+  (it may be a newer version), sending an older version (it may be a task with that
+  version), and accepting a task whose state last changed before it (it may be the
+  start, and the work would be done twice). Designs and tasks made after it are not
+  affected, nor is any other command.
+- A file with a name of the right form but an unknown version or above the size limit
+  may come from a later version: it is reported, and the project accepts no writes.
 - Only a missing root or project directory means "never enabled". A missing
   `log/` in a project with a `project.json` is an error, also for `enable`: a new
   log would use sequences again. A missing `tmp/` is created by the next writer.
@@ -151,13 +158,25 @@ new one has to be made.
 | Command | User | Its two sessions | Other sessions |
 |---|---|---|---|
 | `enable`, `disable` | yes | no | no |
-| `link create` | yes | yes, unless a suspended link has the same two names | no |
+| `link create` | yes | yes, for itself, unless a held link joins the same two | no |
 | `link pause` | yes | yes | no |
 | `link resume` | yes, ends every pause | only its own pause | no |
-| `link close` | yes | yes | no |
+| `link close` | yes | yes, unless the link is held | no |
 | `link confirm` | yes | no | no |
 | `link status` | yes | yes | yes |
 
+- **Held** means, for a session: suspended, or paused by anyone but itself. A
+  session could otherwise end such a hold by closing the link and making it again.
+  A close record of a session on a link that someone else paused has no effect. On
+  a link with a damaged record it counts: only the command refuses to write one
+  there, so damage that is found later never opens a closed link. The same goes for
+  a link of an earlier server, since the log does not tell which one was running. A
+  `link` record is accepted without a look at other links, because no command can
+  write one that breaks this. For `link create`, a held link joins the
+  same two when each end has the instance ID or the name of one of its ends, in
+  either role. This also refuses a session that was ended and started again, until
+  the user acts. The held link itself is returned as it is. A session with
+  another name is another session.
 - **The user** is a caller with neither `$TMUX` nor `$TMUX_PANE`, with no agent
   CLI and no tmux server among the processes that started it. A caller in any tmux
   pane is that session, also in a pane with only a shell. Everything else is
@@ -276,7 +295,9 @@ task, whose ID both sides use.
   the same link to the same session returns that task, anything else is a conflict,
   and after a rejection or a cancellation it can be sent again. So when the link of
   a task that was not accepted is closed and a new one made, the user cancels the
-  task first. If a damaged record may be that task, a new version has to be saved,
+  task first. If a record of
+  the task is damaged, the task can neither go on nor be cancelled, and a new version
+  has to be saved and sent. If a damaged record may be that task, a new version has to be saved,
   or a new design when the record was renamed. The user approves and previews, but does not
   send: a task belongs to a designer session.
 - **Taking back:** while a task is `sent`, the designer (over an active link) or the
@@ -287,16 +308,27 @@ task, whose ID both sides use.
   that are `sent` to it, and interrupted ones that the user assigned to it since.
   The wait looks at the state again and again, not at arrivals, so nothing is
   missed between two looks. It writes nothing: a task is returned until it is
-  accepted or rejected. A task that came before a pause is returned too, with the
-  reason why no answer can be sent. The wait ends with exit code 3 when the time is
-  over (then it names links that deliver nothing and damaged tasks), 130 on Ctrl-C,
-  and 4 when handoff is turned off or the last open link of the session is closed.
+  accepted or rejected. It uses the checks of accepting, so a task that would be
+  refused is not returned again and again:
+  - While the link of a task delivers nothing or its designer has ended, the wait
+    goes on, since the user may change that.
+  - A task that is stuck, because of a renamed record or a design that cannot be
+    read, needs the user. When there is no other task, the wait ends at once with exit
+    code 7 and names the task, the file and what the user can do.
+
+  A start on another commit is not checked here. The wait ends with exit code 3 when
+  the time is over (then it names what waits, links that deliver nothing and damaged
+  tasks), at most a second late even if the mailbox is locked; with 130 on Ctrl-C;
+  and with 4 when handoff is turned off or the last open link of the session is
+  closed.
 - **Accepting:** the implementer starts a task with a record of kind `task.accept`,
   over an active link, while the task is `sent` or `interrupted`. That is decided
   under the lock: of several processes, also of one session, one starts and the
   others get a conflict. A task that is accepted already is never reported as a
   success. The approved version must still be readable. A renamed record after the
-  last one of the task may have been its start, so the task is then not started.
+  last change of the state may have been the start, so the task is then not started.
+  The record that sent the task is no longer unread for the session that accepted
+  it. No read mark is written; it stays in the history.
 - **Commit of the start:** the commit of the checkout in which the command is run
   must be the Git base of the version that was sent. The branch does not matter.
   Otherwise the start is refused and nothing is stored; the message shows both
@@ -308,7 +340,8 @@ task, whose ID both sides use.
   again after an interruption is compared in the same way.
 - **Files changed before the start:** the record of the start lists the tracked files
   that differ from the commit and the untracked ones, so that the work can be told
-  from what was there. Ignored files are not listed.
+  from what was there. Ignored files are not listed, nor are changes to files marked
+  `assume-unchanged` or `skip-worktree`, which git does not report.
   - An entry has the name, `modified`, `added`, `deleted`, `conflict` or
     `untracked`, whether it is staged, and a SHA-256 of what is there now, never the
     content. A link is not followed; its target is hashed. A renamed file is a
@@ -452,12 +485,15 @@ setup and before stdin is drained, because designs may arrive on stdin.
   - "Others" are callers that are neither the user nor a session.
   - `inbox list` shows unread records, oldest first and without their text, 50 on a
     page. `next` is the cursor for `--after`. What arrives meanwhile is on a later
-    page, and reading or marking a record moves no other one. Only `inbox ack` marks
-    a record, also over a link that is paused, suspended or closed.
+    page, and reading or marking a record moves no other one. No command that reads
+    marks a record. `inbox ack` does, also over a link that is paused, suspended or
+    closed. The record that sent a task also counts as read, without a mark, once the
+    session has accepted the task or the task is over.
   - `inbox wait` returns what `inbox list` would, as soon as there is a record. One
     that is not marked is returned again: mark it, or go on behind it with `--after`.
     The time and the exit codes are those of `task wait`. Without an open link it
-    still returns what is unread, and is refused only when there is nothing.
+    still returns what is unread, and is refused only when there is nothing. Damaged
+    records do not end the wait, since they cannot be marked.
   - `thread` shows the record and every reply below it in order: for a question its
     answer, for a task all its records.
   - `task history` shows the time, the role and the change of state of each record of
@@ -470,8 +506,12 @@ setup and before stdin is drained, because designs may arrive on stdin.
     `prune run` removes exactly these. If anything else would be removed by now, or
     less, it is a conflict and nothing is removed. The time is written as `30d` or
     `12h`; without it, it is 30 days.
-- Control characters in stored text are made visible before they are printed to
-  a terminal. JSON output keeps the exact text, escaped.
+- Characters in stored text that a terminal acts on or does not show are made
+  visible before they are printed to it: control characters, format characters (Cf:
+  zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,
+  `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
+  sequence is shown as its parts with `\u200d` between them. JSON output keeps the
+  exact text, with the same characters escaped.
 - An error message names the task ID and the failed step, never body text.
 
 ## Opt-in
