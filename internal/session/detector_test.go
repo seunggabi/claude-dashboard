@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -132,7 +133,7 @@ func TestTerminalSessions_skipsTmuxPanesAndDetachedProcesses(t *testing.T) {
 		"40": {PID: "40", PPID: "1", TTY: "pts/4", Args: "vim claude"},               // not claude
 	}
 
-	got := terminalSessions(table, map[string]bool{"10": true})
+	got := terminalSessions(context.Background(), table, map[string]bool{"10": true})
 
 	if len(got) != 2 {
 		t.Fatalf("expected 2 terminal sessions, got %d: %+v", len(got), got)
@@ -188,7 +189,7 @@ func TestTerminalSessions_listsCodexWithItsAgent(t *testing.T) {
 		"23": {PID: "23", PPID: "22", TTY: "pts/2", Args: "zsh -c claude -p review"},
 		"24": {PID: "24", PPID: "23", TTY: "pts/2", Args: "claude -p review"}, // claude under codex, through a shell
 	}
-	got := terminalSessions(table, nil)
+	got := terminalSessions(context.Background(), table, nil)
 	if len(got) != 1 || got[0].Agent != "codex" {
 		t.Errorf("expected one codex terminal session, got %+v", got)
 	}
