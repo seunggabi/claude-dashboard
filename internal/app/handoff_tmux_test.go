@@ -226,7 +226,7 @@ func TestANewSessionWithTheNameIsNotKilled(t *testing.T) {
 		want  string
 	}{
 		{key("K"), "Error: failed to kill session cd-a b: that one has ended, any new one still runs"},
-		{tea.KeyMsg{Type: tea.KeyCtrlK}, "Error: no longer there: cd-a b"},
+		{tea.KeyMsg{Type: tea.KeyCtrlK}, "Error: no longer in the list: cd-a b"},
 	} {
 		t.Run(tt.press.String(), func(t *testing.T) {
 			run := ownServer(t)

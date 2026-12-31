@@ -1005,7 +1005,7 @@ func (m Model) killIdle(targets []session.Session) tea.Cmd {
 			texts = append(texts, fmt.Sprintf("%d left running: %s", len(running), strings.Join(running, ", ")))
 		}
 		if len(gone) > 0 {
-			texts = append(texts, "no longer there: "+strings.Join(gone, ", "))
+			texts = append(texts, "no longer in the list: "+strings.Join(gone, ", "))
 		}
 		if err := m.killSessions(idle)().(KillMsg).Err; err != nil {
 			texts = append(texts, err.Error())

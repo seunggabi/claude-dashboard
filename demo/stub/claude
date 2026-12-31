@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
-# Stand-in for the claude CLI, used only to record demo/demo.gif.
-# The argument picks what the fake session looks like: working | waiting | idle.
+# Stand-in for the claude and codex CLIs, used only to record the GIFs in demo/.
+# demo/stub/codex is a link to this file. The argument picks what the session looks
+# like: working | waiting | idle | seat.
+
+# The dashboard knows an agent by the name of its process, so run under that name.
+name="$(basename "$0")"
+if [ -z "$DEMO_STUB" ]; then
+    DEMO_STUB=1 exec -a "$name" bash "$0" "$@"
+fi
 
 case "${1:-idle}" in
 working)
-    echo "> add retry logic to the payment client"
+    if [ "$name" = codex ]; then
+        echo "> add retry logic to the payment client"
+        step="• Edited internal/payment/client.go"
+    else
+        echo "> add rate limiting to the login endpoint"
+        step="● Edit(internal/auth/limit.go)"
+    fi
     echo
     i=0
     while true; do
         i=$((i + 1))
-        echo "● Edit(internal/payment/client.go)  step $i"
+        echo "$step  step $i"
         sleep 1
     done
     ;;
@@ -17,8 +30,17 @@ waiting)
     printf '> run the database migration\n\n● Bash(make migrate)\n\nDo you want to proceed? (y/n)\n'
     cat >/dev/null
     ;;
+seat)
+    # Runs the handoff commands that demo/handoff-records.sh gives this session. They
+    # have to come from the session itself, as those of a real agent do.
+    printf '%s (demo stub)\n\n> ' "$name"
+    seat="$HOME/seat/$name"
+    while read -r line < "$seat/in"; do
+        { bash -c "$line" < "$seat/stdin"; echo $? > "$seat/status"; } > "$seat/out" 2>&1
+    done
+    ;;
 *)
-    printf 'claude (demo stub)\n\n> '
+    printf '%s (demo stub)\n\n> ' "$name"
     cat >/dev/null
     ;;
 esac
