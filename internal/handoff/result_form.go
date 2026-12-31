@@ -26,6 +26,9 @@ const (
 	// next to the list of changed files.
 	maxForm = 64 * 1024
 	maxRuns = 200
+	// formRoom is how many bytes the commands take in an empty form, and how many
+	// the texts of the conditions, so that there is room to fill it in.
+	formRoom = 16 * 1024
 	// clockSkew is how far in the future the time of a run may be.
 	clockSkew = 5 * time.Minute
 )
@@ -96,11 +99,20 @@ func (s *State) ResultForm(task string) (string, error) {
 
 `, SectionTask, task, v.ID, SectionSummary, SectionTests)
 	commands := designCommands(v.Commands)
+	listed, room := 0, formRoom
 	for _, c := range commands {
-		fmt.Fprintf(&b, "- %s: not run\n", quoteCommand(c))
+		line := fmt.Sprintf("- %s: not run\n", quoteCommand(c))
+		if room -= len(line); room < 0 || listed == maxRuns {
+			break
+		}
+		b.WriteString(line)
+		listed++
 	}
-	if len(commands) == 0 {
+	switch {
+	case len(commands) == 0:
 		b.WriteString("-\n")
+	case listed < len(commands):
+		fmt.Fprintf(&b, "\n<!-- There is no room for %d more commands of the design. -->\n", len(commands)-listed)
 	}
 	fmt.Fprintf(&b, `
 ## %s
@@ -110,10 +122,18 @@ func (s *State) ResultForm(task string) (string, error) {
 `, SectionEvidence)
 	for _, c := range v.Conditions {
 		// The text must not end the comment.
-		text := strings.NewReplacer("<!--", "<! --", "-->", "-- >").Replace(c.Text)
+		text := strings.NewReplacer("<!--", "<! --", "-->", "-- >").Replace(shorten(c.Text, formRoom/len(v.Conditions)))
 		fmt.Fprintf(&b, "\n<!-- %s -->\n- %s:\n", text, c.ID)
 	}
 	return b.String(), nil
+}
+
+// shorten returns the start of a text of more than n bytes.
+func shorten(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	return strings.ToValidUTF8(text[:n], "") + " ..."
 }
 
 // designCommands returns the commands in that section of a design: the lines of its
@@ -130,8 +150,14 @@ func designCommands(section string) []string {
 	part := ""
 	for _, l := range lines {
 		text := strings.TrimSpace(l.text)
-		if !l.code || part == "" && (text == "" || strings.HasPrefix(text, "#")) {
+		if !l.code {
+			if part != "" { // the block ends with a backslash
+				add(part)
+			}
 			part = ""
+			continue
+		}
+		if part == "" && (text == "" || strings.HasPrefix(text, "#")) {
 			continue
 		}
 		if rest, ok := strings.CutSuffix(text, `\`); ok {
@@ -140,6 +166,9 @@ func designCommands(section string) []string {
 		}
 		add(part + text)
 		part = ""
+	}
+	if part != "" {
+		add(part)
 	}
 	for _, it := range listItems(lines) {
 		if c, rest, err := it.quoted(); err == nil && rest == "" {

@@ -430,7 +430,10 @@ task, whose ID both sides use.
   - Files that were changed before the start and have the same hash now are listed
     apart, with their state at the start. Where there is no hash, as for a secret name,
     the list says that it cannot be told whether the file changed since. The file mode
-    is not compared for them.
+    is not compared for them. One that a commit changed and that differs from the
+    commit again counts as changed since.
+  - Changes to files marked `assume-unchanged` or `skip-worktree` are not found. The
+    number of these files is shown, without those that a sparse checkout left out.
   - A file that the paths of the design do not allow is marked and counted. Nothing is
     ever reverted.
   - Names, hashes, submodules, filters and the limits are those of "Files changed

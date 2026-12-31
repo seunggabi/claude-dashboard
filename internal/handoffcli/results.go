@@ -193,6 +193,9 @@ func writeResultFiles(w io.Writer, r handoff.Result) {
 	if f.EarlierUnknown > 0 {
 		fmt.Fprintf(w, "%d files that were changed before the start were not recorded then. They may be among the files above.\n", f.EarlierUnknown)
 	}
+	if f.Hidden > 0 {
+		fmt.Fprintf(w, "WARNING: the lists may be incomplete: git is told not to look at %d files (assume-unchanged or skip-worktree).\n", f.Hidden)
+	}
 	if f.Outside > 0 {
 		fmt.Fprintf(w, "WARNING: %d files are outside the paths of the design. Nothing was reverted.\n", f.Outside)
 	}

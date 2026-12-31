@@ -1,7 +1,6 @@
 package handoff
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -9,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +34,10 @@ type ResultFiles struct {
 	// EarlierUnknown is how many files that were changed before the start were not
 	// recorded then. They may be among Changed.
 	EarlierUnknown int `json:"earlier_unknown,omitempty"`
+	// Hidden is how many files git was told not to look at (assume-unchanged,
+	// skip-worktree). They are not in the lists, changed or not. A file that a
+	// sparse checkout left out does not count.
+	Hidden int `json:"hidden,omitempty"`
 	// Filters is as in Changes.
 	Filters bool `json:"filters,omitempty"`
 }
@@ -95,9 +99,30 @@ func treeChanges(ctx context.Context, top, base, head string) (map[string]treeCh
 		if len(info) != 5 || i+1 == len(parts) {
 			return nil, errors.New("git diff-tree: unexpected output")
 		}
-		changes[parts[i+1]] = treeChange{before: info[4] != "A", after: info[4] != "D", submodule: info[0] == "160000" || info[1] == "160000"}
+		changes[parts[i+1]] = treeChange{before: info[4] != "A", after: info[4] != "D", submodule: info[1] == "160000" || info[0] == "160000" && info[4] == "D"}
 	}
 	return changes, nil
+}
+
+type hiddenFile struct {
+	name   string
+	sparse bool // skip-worktree
+}
+
+// hiddenFiles returns the files whose changes git does not report. It reads the
+// index only.
+func hiddenFiles(ctx context.Context, top string) ([]hiddenFile, error) {
+	out, _, err := gitQuery(ctx, top, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var files []hiddenFile
+	for _, entry := range splitNames(out) { // "H name", in lower case for assume-unchanged
+		if mark, name, ok := strings.Cut(entry, " "); ok && (mark == "S" || mark == strings.ToLower(mark)) {
+			files = append(files, hiddenFile{name, strings.EqualFold(mark, "s")})
+		}
+	}
+	return files, nil
 }
 
 func splitNames(out string) []string {
@@ -167,6 +192,10 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		f.Path = name
 		then[name] = then[name].with(f)
 	}
+	hidden, err := hiddenFiles(ctx, top)
+	if err != nil {
+		return nil, "", err
+	}
 	names := map[string]bool{}
 	for name := range committed {
 		names[name] = true
@@ -191,7 +220,10 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		tree, inTree := committed[name]
 		dirty, isDirty := now[name]
 		old, wasDirty := then[name]
-		f := ChangedFile{Path: name, Kind: cmp.Or(dirty.Kind, old.Kind)}
+		f := ChangedFile{Path: name, Kind: old.Kind}
+		if isDirty {
+			f.Kind = dirty.Kind
+		}
 		if f.Kind == "link" { // identify finds out what it is now
 			f.Kind = ""
 		}
@@ -203,7 +235,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		case wasDirty:
 			// It may be ignored by now, which git does not tell.
 			_, err := root.Lstat(name)
-			existed, exists = old.exists, !errors.Is(err, fs.ErrNotExist)
+			existed, exists = old.exists, !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)
 		case isDirty:
 			exists = dirty.exists
 			if !inTree {
@@ -222,6 +254,10 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		if wasDirty && existed == exists {
 			r.Unknown = exists && (old.Hash == "" || f.Hash == "")
 			same = r.Unknown || !exists || old.Hash == f.Hash && old.Kind == f.Kind
+		}
+		if r.Committed && r.Uncommitted {
+			// A commit has something else, whatever is in the checkout again.
+			same, r.Unknown = false, false
 		}
 		switch {
 		case same:
@@ -259,6 +295,13 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		return nil, "", err
 	}
 	list.NotListed = total - len(list.Changed) - len(list.Earlier)
+	for _, f := range hidden {
+		// A missing file with only assume-unchanged was deleted; with the other
+		// mark it most likely never was there.
+		if _, err := root.Lstat(f.name); err == nil || !f.sparse {
+			list.Hidden++
+		}
+	}
 	var listed []ChangedFile
 	for _, f := range slices.Concat(list.Changed, list.Earlier) {
 		listed = append(listed, ChangedFile{Path: f.Path, Raw: f.Raw, Kind: f.Kind})

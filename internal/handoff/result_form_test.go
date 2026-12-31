@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -43,6 +44,33 @@ func TestResultForm(t *testing.T) {
 
 	if _, err := mustState(t, s).ResultForm(v.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("not a task: %v", err)
+	}
+}
+
+// A form that was only filled in briefly fits, whatever the size of the design.
+func TestFormOfALargeDesign(t *testing.T) {
+	s, dir := designStore(t)
+	var conditions, commands []string
+	for i := range maxConditions {
+		conditions = append(conditions, fmt.Sprintf("%d %s", i, strings.Repeat("한", 300)))
+		commands = append(commands, fmt.Sprintf("run %d %s", i, strings.Repeat("x", 100)))
+	}
+	body := strings.Replace(designBody("g", []string{"a"}, conditions), "go test ./...", strings.Join(commands, "\n")+"\nlast \\", 1)
+	v := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: body})
+	if _, err := s.ApproveDesign(v.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	l := mustLink(t, s)
+	task, _, err := s.SendDesign(v.ID, l.ID, l.Server, l.Designer, l.Implementer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := readResult(filledForm(t, s, task.ID), task.ID, v, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Evidence) != maxConditions || len(f.Tests) < 100 || len(f.Tests)+len(f.NotReported) != maxConditions+1 || f.NotReported[len(f.NotReported)-1] != "last" {
+		t.Errorf("%d conditions, %d commands, %d not reported", len(f.Evidence), len(f.Tests), len(f.NotReported))
 	}
 }
 

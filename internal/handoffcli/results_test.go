@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
 )
@@ -227,4 +228,52 @@ func TestResultOutsideGit(t *testing.T) {
 	if !strings.Contains(b.String(), "does not have the commit of the start") {
 		t.Errorf("got %s", b.String())
 	}
+}
+
+// A result is given while the user asks for a cancel or pauses the link. Either it
+// is there from before that, or it is refused and nothing is left of it.
+func TestSubmitAgainstACancelAndAPause(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	seen := map[string]int{}
+	for i := range 6 {
+		id := s.started(strings.Replace(checkedDesign, "- A", "- A"+strings.Repeat("a", i+1), 1))
+		text := form(t, id)
+		against, refusal := "pause", 4
+		if i%2 == 1 {
+			against, refusal = "cancel", 6
+		}
+		submit := s.process("impl", text, "task", "submit", id)
+		// Submitting asks git first: without a delay the other one always wins.
+		time.Sleep(time.Duration(i/2) * 150 * time.Millisecond)
+		if against == "pause" {
+			var link linkReply
+			s.process("", "", "link", "pause", l.ID).data(&link)
+		} else {
+			st, err := projectStore(t).State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, _ := st.Task(id)
+			if _, err := projectStore(t).Append(handoff.Draft{Kind: "task.cancel.request", Link: l.ID, Task: id, State: handoff.StateCancelRequested,
+				From: handoff.Party{Role: handoff.RoleUser}, To: task.Assignee}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code, r := submit.end()
+		st, err := projectStore(t).State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Task(id)
+		results := len(st.Results(id))
+		if code != 0 && code != refusal || (code == 0) != (results == 1) || results > 1 || task.Damaged {
+			t.Errorf("%s: exit %d, %+v, %d results, %+v", against, code, r.Error, results, task)
+		}
+		seen[against+" "+map[bool]string{true: "after", false: "before"}[code == 0]]++
+		if against == "pause" {
+			must[linkReply](t, "link", "resume", l.ID)
+		}
+	}
+	t.Log(seen)
 }

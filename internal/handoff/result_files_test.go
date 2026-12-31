@@ -149,6 +149,79 @@ func TestFilesChangedSinceTheStart(t *testing.T) {
 	}
 }
 
+// A commit holds something else, although the checkout is as it was at the start.
+func TestEarlierFileThatACommitChanged(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	for _, name := range []string{"a", "x.key"} {
+		write(t, "1", dir, name)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	for _, name := range []string{"a", "x.key"} {
+		write(t, "2", dir, name)
+	}
+	top, start := startAt(t, dir)
+	for _, name := range []string{"a", "x.key"} {
+		write(t, "3", dir, name)
+	}
+	git(t, dir, "commit", "-q", "-a", "-m", "other content")
+	for _, name := range []string{"a", "x.key"} {
+		write(t, "2", dir, name)
+	}
+	f := filesSince(t, top, start, "**")
+	sameList(t, "changed", f.Changed, "modified a c u before", "modified x.key c u before")
+	sameList(t, "earlier", f.Earlier)
+}
+
+func TestFilesThatGitDoesNotLookAt(t *testing.T) {
+	dir := repo(t, t.TempDir(), "r")
+	for _, name := range []string{"assumed", "assumed gone", "skipped", "left out", "both", "seen"} {
+		write(t, "1", dir, name)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	top, start := startAt(t, dir)
+	git(t, dir, "update-index", "--assume-unchanged", "assumed", "assumed gone", "both")
+	git(t, dir, "update-index", "--skip-worktree", "skipped", "left out", "both")
+	for _, name := range []string{"assumed gone", "left out"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, "2", dir, "assumed")
+	if f := filesSince(t, top, start); f.Hidden != 4 || len(f.Changed) != 0 {
+		t.Errorf("got %+v", f)
+	}
+}
+
+func TestSubmoduleAndDirectoryReplacedByAFile(t *testing.T) {
+	base := t.TempDir()
+	lib := repo(t, base, "lib")
+	dir := repo(t, base, "r")
+	for _, name := range []string{"now", "later"} {
+		git(t, dir, "submodule", "--quiet", "add", lib, name)
+	}
+	git(t, dir, "commit", "-q", "-m", "sub")
+	write(t, "x", dir, "d", "f")
+	top, start := startAt(t, dir)
+	for _, name := range []string{"now", "later", "d"} {
+		if err := os.Rename(filepath.Join(dir, name), filepath.Join(base, "old "+name)); err != nil {
+			t.Fatal(err)
+		}
+		write(t, "file", dir, name)
+	}
+	git(t, dir, "rm", "-q", "--cached", "now")
+	git(t, dir, "add", "now")
+	git(t, dir, "commit", "-q", "-m", "a file", "--", "now")
+	f := filesSince(t, top, start, "**")
+	sameList(t, "changed", f.Changed, "modified now c", "modified later u", "added d u", "deleted d/f before")
+	for _, r := range f.Changed {
+		if r.State != ChangeDeleted && (r.Kind != "" || r.Hash != hashOf("file")) {
+			t.Errorf("got %+v", r)
+		}
+	}
+}
+
 func TestFilesSinceAStartWithoutACommit(t *testing.T) {
 	dir := mkdir(t, t.TempDir(), "fresh")
 	git(t, dir, "init", "-q")

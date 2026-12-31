@@ -245,11 +245,11 @@ func (f *ChangedFile) identify(ctx context.Context, root *os.Root, top string, l
 	if err != nil {
 		return nil // gone since, or unreadable: it is still listed, without a hash
 	}
+	if f.Kind == "submodule" && !info.IsDir() {
+		f.Kind = "" // a file took its place
+	}
 	switch {
 	case f.Kind == "submodule":
-		if !info.IsDir() {
-			return nil
-		}
 		sub := filepath.Join(top, f.Path)
 		// Without its own .git, git would answer for the outer repository.
 		if _, err := os.Lstat(filepath.Join(sub, ".git")); err != nil {
