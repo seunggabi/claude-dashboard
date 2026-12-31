@@ -156,6 +156,10 @@ func newServer(t *testing.T) *testServer {
 	// Registered first, so it runs after the server is killed.
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("HOME", dir)
+	// Nor may the git configuration of whoever runs the tests matter.
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("TMUX_TMPDIR", dir)
 	t.Setenv("SHELL", "/bin/sh")
 	// TMUX wins over TMUX_TMPDIR: left set, these tests would use a live server.

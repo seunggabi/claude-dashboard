@@ -71,6 +71,11 @@ func gitQuery(ctx context.Context, top string, args ...string) (string, bool, er
 // env of gitfilter.Off. GIT_* variables are dropped: inside a git hook they name
 // another repository.
 func gitRun(ctx context.Context, top string, env []string, args ...string) (string, bool, error) {
+	return gitRunInput(ctx, top, env, "", args...)
+}
+
+// gitRunInput is gitRun with input for the command.
+func gitRunInput(ctx context.Context, top string, env []string, input string, args ...string) (string, bool, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", top, "--no-pager",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
 	for _, kv := range os.Environ() {
@@ -80,6 +85,7 @@ func gitRun(ctx context.Context, top string, env []string, args ...string) (stri
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
 	cmd.Env = append(cmd.Env, env...)
+	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	var exit *exec.ExitError
