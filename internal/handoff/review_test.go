@@ -192,7 +192,7 @@ func TestResultForAnOutdatedDesign(t *testing.T) {
 
 	// What approved the newer version cannot be read.
 	corrupt(t, s, st.Records[len(st.Records)-1].ID)
-	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrDamaged) {
+	if _, err := s.ApproveResult(r.ID, l.Designer); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), "as a new design") {
 		t.Errorf("a damaged approval: %v", err)
 	}
 }

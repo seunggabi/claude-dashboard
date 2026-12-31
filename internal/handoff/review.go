@@ -206,7 +206,7 @@ func (s *State) Outdated(version string) (*DesignDiff, error) {
 	}
 	for _, bad := range s.Damaged {
 		if bad.Link == "" && bad.Task == "" && leadingSeq(bad.File) > v.seq {
-			return nil, fmt.Errorf("%w: the file %s in the log may be the approval of a newer version of the design; the user has to look at it", ErrDamaged, bad.File)
+			return nil, fmt.Errorf("%w: the file %s in the log may be the approval of a newer version of the design; the user has to restore that file, or the text can be saved, approved and sent as a new design", ErrDamaged, bad.File)
 		}
 	}
 	return nil, nil

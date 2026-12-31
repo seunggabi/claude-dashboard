@@ -157,6 +157,41 @@ func TestReviewIsRefused(t *testing.T) {
 	})
 }
 
+func TestReviewTwiceAndOfADamagedTask(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	id := s.started(checkedDesign)
+	first := s.submitted(id).ID
+	s.as("design", func() { mustSay(t, revision, "task", "revise", first) })
+	second := s.submitted(id).ID
+	s.as("design", func() {
+		if code, r := say(t, revision, "task", "revise", first); code != 6 || !strings.Contains(r.Error.Message, second) {
+			t.Errorf("an old result: exit %d, %+v", code, r.Error)
+		}
+		must[acceptReply](t, "task", "approve", second)
+		size := logSize(t)
+		must[acceptReply](t, "task", "approve", second)
+		if logSize(t) != size {
+			t.Error("the second approval wrote a record")
+		}
+	})
+
+	id = s.started(strings.Replace(checkedDesign, "- A", "- C", 1))
+	result := s.submitted(id).ID
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, _ := st.Task(id)
+	damage(t, task.Events[1].ID) // the start
+	s.as("design", func() {
+		if code, r := say(t, revision, "task", "revise", result); code != 7 {
+			t.Errorf("revise: exit %d, %+v", code, r.Error)
+		}
+		refuse(t, 7, id, "task", "approve", result)
+	})
+}
+
 func TestResultForAnOlderDesign(t *testing.T) {
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
