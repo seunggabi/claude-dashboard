@@ -9,14 +9,14 @@ if [ -z "${DEMO_HOME:-}" ] || [ "$HOME" != "$DEMO_HOME" ]; then
 fi
 
 # user ARGS...: a handoff command of the user. It prints the data of the answer.
-user() { claude-dashboard handoff --json "$@" | tee /dev/stderr | jq -e .data; }
+user() { agent9s handoff --json "$@" | tee /dev/stderr | jq -e .data; }
 
 # seat NAME ARGS...: the same in the session of codex or claude, with the text on stdin.
 seat() {
   local seat="$HOME/seat/$1"
   shift
   cat > "$seat/stdin"
-  { printf '%q ' claude-dashboard handoff --json "$@"; echo; } > "$seat/in"
+  { printf '%q ' agent9s handoff --json "$@"; echo; } > "$seat/in"
   tee /dev/stderr < "$seat/out" | jq -e .data
   [ "$(cat "$seat/status")" = 0 ]
 }

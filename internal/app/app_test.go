@@ -219,13 +219,13 @@ func TestPlanSession_conflictPrintsACommandWithAFreeName(t *testing.T) {
 		want string
 	}{
 		{NewOptions{Name: "k2", Agent: "codex"}, []string{"cd-k2", "claude"},
-			"claude-dashboard new --name=k2-codex --cli codex"},
+			"agent9s new --name=k2-codex --cli codex"},
 		{NewOptions{Name: "k2", Agent: "codex", Path: "it's here"}, []string{"cd-k2", "claude", "cd-k2-codex", "codex", "cd-k2-codex-2", "claude"},
-			`claude-dashboard new --name=k2-codex-3 --cli codex --path 'it'\''s here'`},
+			`agent9s new --name=k2-codex-3 --cli codex --path 'it'\''s here'`},
 		{NewOptions{DefaultName: "-tmp-x", Agent: "codex"}, []string{"cd--tmp-x-codex", "claude"},
-			"claude-dashboard new --name=-tmp-x-codex-2 --cli codex"},
+			"agent9s new --name=-tmp-x-codex-2 --cli codex"},
 		{NewOptions{Name: "k2", Agent: "claude", Path: "."}, []string{"cd-k2", "codex"},
-			"claude-dashboard new --name=k2-claude --cli claude --path ."},
+			"agent9s new --name=k2-claude --cli claude --path ."},
 	}
 	for _, tt := range tests {
 		_, err := planSession(tt.opts, "claude", running(tt.list...))

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var guideCommand = regexp.MustCompile("claude-dashboard ([^`\n]*)")
+var guideCommand = regexp.MustCompile("agent9s ([^`\n]*)")
 
 // wrongCommands returns the commands in a guide that this program does not have, and
 // the options that its commands do not take. n is how many handoff commands it names.
@@ -67,7 +67,7 @@ func TestGuidesNameRealCommands(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"handoff task nope x", "handoff nope", "handoff design show --nope", "handoff enable x", "nope"} {
-		if wrong, _ := wrongCommands(fmt.Sprintf("`claude-dashboard %s`", bad)); len(wrong) != 1 {
+		if wrong, _ := wrongCommands(fmt.Sprintf("`agent9s %s`", bad)); len(wrong) != 1 {
 			t.Errorf("%q is not noticed", bad)
 		}
 	}
@@ -77,7 +77,7 @@ func TestGuide(t *testing.T) {
 	newProject(t)
 	for role, want := range map[string]string{"designer": "design save", "implementer": "task accept"} {
 		text := plain(t, "guide", role)
-		if data := must[map[string]string](t, "guide", role); data["guide"] != text || data["role"] != role || !strings.Contains(text, "claude-dashboard handoff "+want) {
+		if data := must[map[string]string](t, "guide", role); data["guide"] != text || data["role"] != role || !strings.Contains(text, "agent9s handoff "+want) {
 			t.Errorf("%s: got %s", role, text)
 		}
 	}

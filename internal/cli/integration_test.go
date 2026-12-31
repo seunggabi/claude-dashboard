@@ -1,6 +1,7 @@
-package main
+package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -22,11 +23,8 @@ import (
 // symlinks with their names: an agent is recognised by its process name.
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
-	case "claude-dashboard":
-		if v := os.Getenv("CDT_VERSION"); v != "" {
-			version = v
-		}
-		main()
+	case "agent9s", "claude-dashboard":
+		Main(cmp.Or(os.Getenv("CDT_VERSION"), "dev"))
 	case "claude", "codex":
 		fakeAgent()
 	case "ps":
@@ -85,7 +83,7 @@ func TestAliasesInZsh(t *testing.T) {
 	}
 	// Prints its arguments, one per line.
 	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude-dashboard"), []byte(stub), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "agent9s"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "ZDOTDIR=" + home, "SHELL=" + zsh, "PATH=" + bin + ":" + os.Getenv("PATH")}
@@ -151,7 +149,7 @@ func newSandbox(t *testing.T) *sandbox {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"claude-dashboard", "claude", "codex"} {
+	for _, name := range []string{"agent9s", "claude-dashboard", "claude", "codex"} {
 		if err := os.Symlink(self, filepath.Join(s.bin, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +168,7 @@ func newSandbox(t *testing.T) *sandbox {
 	// Written out in full, so that TMUX is not passed on.
 	s.env = []string{
 		"HOME=" + s.home, "TMUX_TMPDIR=" + tmuxDir, "SHELL=/bin/sh", "TERM=xterm",
-		"PATH=" + s.bin + ":" + os.Getenv("PATH"), "CLAUDE_DASHBOARD_NO_SETUP=1",
+		"PATH=" + s.bin + ":" + os.Getenv("PATH"), "AGENT9S_NO_SETUP=1",
 		"CDT_PID=" + strconv.Itoa(os.Getpid()),
 	}
 	t.Cleanup(func() {
@@ -191,10 +189,10 @@ func (s *sandbox) tmux(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// run runs claude-dashboard in the work directory. Without a terminal a
+// run runs agent9s in the work directory. Without a terminal a
 // successful "new" still ends with an error, from the attach.
 func (s *sandbox) run(args ...string) string {
-	cmd := exec.Command(filepath.Join(s.bin, "claude-dashboard"), args...)
+	cmd := exec.Command(filepath.Join(s.bin, "agent9s"), args...)
 	cmd.Env, cmd.Dir = s.env, s.work
 	out, _ := cmd.CombinedOutput()
 	return string(out)
@@ -261,7 +259,7 @@ func TestNew_claudeAndCodexSideBySide(t *testing.T) {
 	}{
 		{[]string{"new", "--cli", "codex", "k2"}, "Attaching to existing session 'cd-k2'"},
 		{[]string{"new", "--cli", "codex", "k22"}, "Attaching to existing session 'cd-k22'"},
-		{[]string{"new", "--cli", "claude", "k2"}, "claude-dashboard new --name=k2-claude --cli claude"},
+		{[]string{"new", "--cli", "claude", "k2"}, "agent9s new --name=k2-claude --cli claude"},
 		{[]string{"new", "--cli", "codex", "k", "--dry-run"}, "Action:  create a new session"},
 		{[]string{"new", "--cli", "codex", "k2", "--dry-run"}, "Action:  attach to the existing session"},
 		{[]string{"new", "--cli", "claude", "k2", "--dry-run"}, "Action:  conflict"},
@@ -395,7 +393,7 @@ func TestNew_conflictCommandKeepsEveryOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, command, ok := strings.Cut(s.run(append([]string{"new"}, args...)...), "claude-dashboard new ")
+	_, command, ok := strings.Cut(s.run(append([]string{"new"}, args...)...), "agent9s new ")
 	if !ok {
 		t.Fatal("no command printed")
 	}
@@ -428,11 +426,11 @@ func TestNew_worksWithoutPsWhenNoSessionIsInTheWay(t *testing.T) {
 // on a terminal. A dry run does neither.
 func TestNew_dryRunSkipsTheStartupChores(t *testing.T) {
 	s := newSandbox(t)
-	s.env = append(s.env, "CDT_VERSION=v9.9.9", "CLAUDE_DASHBOARD_NO_SETUP=")
+	s.env = append(s.env, "CDT_VERSION=v9.9.9", "AGENT9S_NO_SETUP=")
 	cache := filepath.Join(s.home, ".cache")
 
 	// A tmux pane is the terminal the setup prompt needs.
-	if out, err := s.tmux("new-session", "-d", "-s", "terminal", "-c", s.work, "claude-dashboard new --dry-run; sleep 60"); err != nil {
+	if out, err := s.tmux("new-session", "-d", "-s", "terminal", "-c", s.work, "agent9s new --dry-run; sleep 60"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	var screen string

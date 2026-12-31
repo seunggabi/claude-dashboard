@@ -145,7 +145,7 @@ func runDesignSave(in invocation) (result, error) {
 		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
 		text: func(w io.Writer) {
 			writeVersionHead(w, v)
-			fmt.Fprintf(w, "Not sent and not approved. Look at it with: claude-dashboard handoff design show %s\n", v.ID)
+			fmt.Fprintf(w, "Not sent and not approved. Look at it with: agent9s handoff design show %s\n", v.ID)
 		},
 	}, nil
 }

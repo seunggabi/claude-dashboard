@@ -16,8 +16,8 @@ belongs to it first: a new worktree has only what is committed.
 ```sh
 cd ~/app
 git worktree add ../app-impl -b impl
-claude-dashboard new --cli codex --name design
-claude-dashboard new --cli claude --name impl --path ../app-impl
+agent9s new --cli codex --name design
+agent9s new --cli claude --name impl --path ../app-impl
 ```
 
 Leave each session with `Ctrl+B d`. Check that both lines are the same:
@@ -30,9 +30,9 @@ git -C ~/app-impl rev-parse HEAD
 ## 2. Link the sessions
 
 ```sh
-claude-dashboard handoff enable
-claude-dashboard handoff link create cd-design cd-impl
-claude-dashboard handoff sessions
+agent9s handoff enable
+agent9s handoff link create cd-design cd-impl
+agent9s handoff sessions
 ```
 
 ```text
@@ -61,11 +61,11 @@ git -C ~/app-impl merge --ff-only main
 ```
 
 If the difference does not matter, tell Claude to start on its own commit with
-`claude-dashboard handoff task accept gh5a47ewoqejmupg --head c7ad13ae66a909d22c12986ee574129fa5784651`.
+`agent9s handoff task accept gh5a47ewoqejmupg --head c7ad13ae66a909d22c12986ee574129fa5784651`.
 
 ## 4. Review the result
 
-Codex sees the result with `claude-dashboard handoff task show gh5a47ewoqejmupg`. It names
+Codex sees the result with `agent9s handoff task show gh5a47ewoqejmupg`. It names
 the directory, both commits and the changed files:
 
 ```text
@@ -97,7 +97,7 @@ Error: task gh5a47ewoqejmupg was not finished: refused: the result was given on 
 ```
 
 Codex then looks at the difference again. It asks for changes, or confirms that commit with
-`claude-dashboard handoff task approve gk5dxmdnorchqpnc --head 6c7e048b807db6e728f08d6acc4b150acc83e406`:
+`agent9s handoff task approve gk5dxmdnorchqpnc --head 6c7e048b807db6e728f08d6acc4b150acc83e406`:
 
 ```text
 Task gh5a47ewoqejmupg is done with result gk5dxmdnorchqpnc. Nothing was merged or committed.

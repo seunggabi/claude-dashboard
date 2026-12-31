@@ -36,7 +36,7 @@ type project struct {
 
 // Open returns the store of the project that contains dir. Worktrees of one
 // repository share a store. root is the handoff directory, normally
-// ~/.claude-dashboard/handoff. Nothing is created before Enable.
+// ~/.agent9s/handoff. Nothing is created before Enable.
 func Open(root, dir string) (*Store, error) {
 	path, err := projectPath(dir)
 	if err != nil {

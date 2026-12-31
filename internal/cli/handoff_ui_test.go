@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func (s *sandbox) view(width, height int) *viewer {
 	v := &viewer{sandbox: s, socket: filepath.Join(filepath.Dir(s.socket), "view-"+handoff.NewID()), width: width}
 	v.do("new-session", "-d", "-x", strconv.Itoa(width), "-y", strconv.Itoa(height), "-s", "view",
 		// tmux wakes up a program of its own that is stopped, but not one of a shell.
-		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "claude-dashboard")+"; exit")
+		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "agent9s")+"; exit")
 	s.t.Cleanup(func() {
 		v.signal(syscall.SIGCONT)
 		cmd := exec.Command("tmux", "-S", v.socket, "kill-server")
@@ -166,7 +166,7 @@ func TestDashboardShowsLinkedSessions(t *testing.T) {
 	}
 	server := ask("display-message", "-p", "#{pid}-#{start_time}")
 	user := handoff.Party{Role: handoff.RoleUser}
-	store, err := handoff.Open(filepath.Join(s.home, ".claude-dashboard", "handoff"), s.work)
+	store, err := handoff.Open(filepath.Join(s.home, ".agent9s", "handoff"), s.work)
 	must(err)
 	must(store.Enable())
 	link, _, err := store.CreateLink(user, handoff.LinkEnds{Server: server, Designer: designer, Implementer: implementer})
@@ -279,8 +279,8 @@ func TestStatusNotifiesAboutANewQuestion(t *testing.T) {
 	for _, name := range []string{"osascript", "notify-send"} {
 		must(os.WriteFile(filepath.Join(s.bin, name), []byte("#!/bin/sh\necho \"$*\" >> \"$HOME/notified\"\n"), 0o755))
 	}
-	must(os.MkdirAll(filepath.Join(s.home, ".claude-dashboard"), 0o700))
-	must(os.WriteFile(filepath.Join(s.home, ".claude-dashboard", "config.yaml"), []byte("notify: true\n"), 0o600))
+	must(os.MkdirAll(filepath.Join(s.home, ".agent9s"), 0o700))
+	must(os.WriteFile(filepath.Join(s.home, ".agent9s", "config.yaml"), []byte("notify: true\n"), 0o600))
 
 	ends := handoff.LinkEnds{Designer: handoff.Party{ID: handoff.NewID(), Name: "cd-d", Role: handoff.RoleDesigner},
 		Implementer: handoff.Party{ID: handoff.NewID(), Name: "cd-i", Role: handoff.RoleImplementer}}
@@ -293,7 +293,7 @@ func TestStatusNotifiesAboutANewQuestion(t *testing.T) {
 	var err error
 	ends.Server, err = s.tmux("display-message", "-p", "#{pid}-#{start_time}")
 	must(err)
-	store, err := handoff.Open(filepath.Join(s.home, ".claude-dashboard", "handoff"), s.work)
+	store, err := handoff.Open(filepath.Join(s.home, ".agent9s", "handoff"), s.work)
 	must(err)
 	must(store.Enable())
 	user := handoff.Party{Role: handoff.RoleUser}

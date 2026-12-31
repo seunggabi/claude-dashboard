@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -35,7 +35,7 @@ const soloGolden = "testdata/solo-v0.25.1.golden"
 //
 //	git worktree add /tmp/v0.25.1 v0.25.1
 //	(cd /tmp/v0.25.1 && go build -ldflags "-X main.version=v9.9.9" -o /tmp/cd-v0.25.1 ./cmd/claude-dashboard)
-//	CDT_BASELINE=/tmp/cd-v0.25.1 go test ./cmd/claude-dashboard -run TestSoloSessions
+//	CDT_BASELINE=/tmp/cd-v0.25.1 go test ./internal/cli -run TestSoloSessions
 func TestSoloSessionsAreAsBefore(t *testing.T) {
 	if old := os.Getenv("CDT_BASELINE"); old != "" {
 		if err := os.WriteFile(soloGolden, []byte(soloSessions(t, old, false)), 0o644); err != nil {
@@ -46,6 +46,9 @@ func TestSoloSessionsAreAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Two lines name the program: its version, and a command to run instead.
+	golden = bytes.ReplaceAll(golden, []byte("claude-dashboard v9.9.9"), []byte("agent9s v9.9.9"))
+	golden = bytes.ReplaceAll(golden, []byte("  claude-dashboard new "), []byte("  agent9s new "))
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +87,10 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 			t.Fatalf("disable: %s", out)
 		}
 	}
-	must(os.Remove(filepath.Join(s.bin, "claude-dashboard")))
-	must(os.Symlink(dashboard, filepath.Join(s.bin, "claude-dashboard")))
+	for _, command := range []string{"agent9s", "claude-dashboard"} {
+		must(os.Remove(filepath.Join(s.bin, command)))
+		must(os.Symlink(dashboard, filepath.Join(s.bin, command)))
+	}
 	must(os.MkdirAll(filepath.Join(s.home, ".claude-dashboard"), 0o700))
 	must(os.WriteFile(filepath.Join(s.home, ".claude-dashboard", "config.yaml"), []byte(oldConfig), 0o600))
 
@@ -176,7 +181,7 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 	clients := func() string { out, _ := s.tmux("list-clients", "-F", "#{session_name}"); return out }
 
 	terminal("new-session", "-d", "-x", "120", "-y", "30", "-c", s.work,
-		"unset TMUX TMUX_PANE; "+session.ShellQuote(filepath.Join(s.bin, "claude-dashboard"))+"; echo exit $?; read end")
+		"unset TMUX TMUX_PANE; "+session.ShellQuote(filepath.Join(s.bin, "agent9s"))+"; echo exit $?; read end")
 	// Nothing cleans up after a test that was killed. The agents end by themselves.
 	terminal("run-shell", "-b", "-d", "120", "-C", "kill-server")
 	shows("◎ waiting")
@@ -232,7 +237,7 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 		switch name {
 		case ".", "Library", "agents.log", "tmux.log":
 			return nil
-		case "bin", ".claude-dashboard/handoff": // the mailbox stays when handoff is turned off
+		case "bin", ".agent9s", ".claude-dashboard/handoff": // the mailbox stays when handoff is turned off
 			return fs.SkipDir
 		}
 		info, err := d.Info()

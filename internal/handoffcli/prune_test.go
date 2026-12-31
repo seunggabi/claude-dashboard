@@ -14,7 +14,7 @@ import (
 // newest returns the log file with the highest sequence.
 func newest(t *testing.T) string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", "*", "log", "*.json"))
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", "*", "log", "*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("%v, %v", files, err)
 	}

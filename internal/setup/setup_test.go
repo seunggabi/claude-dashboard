@@ -12,12 +12,13 @@ func withHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("PATH", "") // whatever is installed here
 	return dir
 }
 
 func backups(t *testing.T, home string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(home, ".tmux.conf.claude-dashboard-bak-*"))
+	matches, err := filepath.Glob(filepath.Join(home, ".tmux.conf.agent9s-bak-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,34 +27,34 @@ func backups(t *testing.T, home string) []string {
 
 func TestBuildTmuxConfigKeepsUserLines(t *testing.T) {
 	existing := "set -g prefix C-a\nbind r source-file ~/.tmux.conf\n"
-	got := buildTmuxConfig(existing)
+	got := buildTmuxConfig(existing, "agent9s")
 
 	if !strings.HasPrefix(got, "set -g prefix C-a\nbind r source-file ~/.tmux.conf\n") {
 		t.Fatalf("user lines were not preserved:\n%s", got)
 	}
-	if !strings.HasSuffix(got, tmuxConfigBlock) {
-		t.Fatalf("claude-dashboard block was not appended:\n%s", got)
+	if !strings.HasSuffix(got, tmuxConfigBlock("agent9s")) {
+		t.Fatalf("agent9s block was not appended:\n%s", got)
 	}
 }
 
 func TestBuildTmuxConfigIsIdempotent(t *testing.T) {
-	once := buildTmuxConfig("set -g prefix C-a\n")
-	twice := buildTmuxConfig(once)
+	once := buildTmuxConfig("set -g prefix C-a\n", "agent9s")
+	twice := buildTmuxConfig(once, "agent9s")
 	if once != twice {
 		t.Fatalf("applying twice changed the result:\nonce:\n%s\ntwice:\n%s", once, twice)
 	}
-	if n := strings.Count(twice, "# claude-dashboard: F12"); n != 1 {
+	if n := strings.Count(twice, "# agent9s: F12"); n != 1 {
 		t.Fatalf("expected one F12 block, got %d", n)
 	}
 }
 
 func TestBuildTmuxConfigReplacesOldBlock(t *testing.T) {
 	existing := "set -g prefix C-a\n\n" +
-		"# claude-dashboard: F12 key binding for mouse mode toggle\n" +
-		"bind-key -n F12 run-shell \"~/.local/bin/claude-dashboard-mouse-toggle\"\n"
-	got := buildTmuxConfig(existing)
+		"# agent9s: F12 key binding for mouse mode toggle\n" +
+		"bind-key -n F12 run-shell \"~/.local/bin/agent9s-mouse-toggle\"\n"
+	got := buildTmuxConfig(existing, "agent9s")
 
-	if strings.Count(got, "claude-dashboard-mouse-toggle") != 1 {
+	if strings.Count(got, "agent9s-mouse-toggle") != 1 {
 		t.Fatalf("old block was not replaced:\n%s", got)
 	}
 	if !strings.Contains(got, "set -g prefix C-a") {
@@ -84,7 +85,7 @@ func TestSetupTmuxConfigBacksUpExistingFile(t *testing.T) {
 		t.Fatalf("backup differs from original:\n%s", saved)
 	}
 	updated, _ := os.ReadFile(conf)
-	if !strings.Contains(string(updated), "claude-dashboard") {
+	if !strings.Contains(string(updated), "agent9s") {
 		t.Fatalf("tmux.conf was not updated:\n%s", updated)
 	}
 }
@@ -142,16 +143,16 @@ func TestDeclinedMarkerRoundTrip(t *testing.T) {
 	}
 }
 
-// A line written directly under an old claude-dashboard marker comment, with
+// A line written directly under an old agent9s marker comment, with
 // no blank line between them, is treated as part of that block and replaced.
 // This pins the behaviour: it is why setup always backs up ~/.tmux.conf first.
 func TestBuildTmuxConfigDropsLinesGluedToOldMarker(t *testing.T) {
-	existing := "# claude-dashboard: Enable mouse mode by default\n" +
+	existing := "# agent9s: Enable mouse mode by default\n" +
 		"set -g mouse on\n" +
 		"set -g default-terminal \"screen-256color\"\n" +
 		"\n" +
 		"set -g prefix C-a\n"
-	got := buildTmuxConfig(existing)
+	got := buildTmuxConfig(existing, "agent9s")
 
 	if strings.Contains(got, "screen-256color") {
 		t.Fatalf("expected the glued line to be replaced (backup covers it); behaviour changed:\n%s", got)
@@ -197,5 +198,101 @@ func TestPlanListsEveryChange(t *testing.T) {
 		if !strings.Contains(plan, want) {
 			t.Errorf("plan does not mention %q", want)
 		}
+	}
+}
+
+// v0271Block is what v0.27.1 appended to ~/.tmux.conf.
+const v0271Block = `
+# claude-dashboard: Increase scrollback buffer for full history capture
+set -g history-limit 50000
+
+# claude-dashboard: F12 key binding for mouse mode toggle
+bind-key -n F12 run-shell "~/.local/bin/claude-dashboard-mouse-toggle"
+
+# claude-dashboard: Ctrl+S key binding for saving pane history
+bind-key -n C-s run-shell "~/.local/bin/claude-dashboard-save-history"
+
+# claude-dashboard: Ctrl+B g opens the dashboard in a popup (tmux 3.2+)
+bind-key g display-popup -E -w 90% -h 80% claude-dashboard
+
+# claude-dashboard: Status bar with session counts, version check and mouse status
+set -g status-right-length 120
+set -g status-right "#(claude-dashboard status)#(~/.local/bin/claude-dashboard-status-bar) | [F12] #[fg=#{?mouse,green,red}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
+set -g status-interval 30
+
+# claude-dashboard: Enable mouse mode by default
+set -g mouse on
+
+# claude-dashboard: Terminal overrides for better mouse support
+set -g terminal-overrides 'xterm*:smcup@:rmcup@'
+`
+
+// Setup after the rename replaces the old block and keeps what the user wrote, also a
+// binding of their own that calls the old command.
+func TestBuildTmuxConfigReplacesTheBlockOfTheOldName(t *testing.T) {
+	mine := "set -g prefix C-a\nbind j display-popup -E claude-dashboard"
+	want := buildTmuxConfig(mine+"\n", "agent9s")
+	if got := buildTmuxConfig(mine+"\n"+v0271Block, "agent9s"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.HasPrefix(want, mine+"\n") || strings.Count(want, "claude-dashboard") != 1 {
+		t.Errorf("the new configuration is\n%s", want)
+	}
+	// Setup of the old version, which does not know the new block, and then of this one.
+	if got := buildTmuxConfig(want+v0271Block, "agent9s"); got != want {
+		t.Errorf("after both blocks:\n%s", got)
+	}
+}
+
+// Where only the old command is installed, tmux must not be told to run the new one.
+func TestSetupNamesACommandThatExists(t *testing.T) {
+	home := withHome(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	install := func(command string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, command), []byte("#!/bin/sh\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, command := range []string{"claude-dashboard", "agent9s"} { // the second one next to the first
+		install(command)
+		if _, err := SetupTmuxConfigWithBackup(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SetupClaudeHooks(); err != nil {
+			t.Fatal(err)
+		}
+		conf, _ := os.ReadFile(filepath.Join(home, ".tmux.conf"))
+		if !strings.Contains(string(conf), "80% "+command+"\n") || strings.Count(string(conf), "#("+command+" status)") != 1 || strings.Count(string(conf), " status)") != 1 {
+			t.Errorf("with %s:\n%s", command, conf)
+		}
+		data, _ := os.ReadFile(settingsFile(home))
+		if got := hookCommands(t, data, "Stop"); len(got) != 1 || got[0] != command+" hook idle" {
+			t.Errorf("with %s: Stop hooks %v", command, got)
+		}
+		if plan := Plan(); !strings.Contains(plan, command+" hook idle") || !strings.Contains(plan, "#("+command+" status)") {
+			t.Errorf("with %s: the plan differs from what setup does:\n%s", command, plan)
+		}
+	}
+}
+
+// A user who upgrades has the scripts of the old name and must not be asked again.
+func TestCheckSetupKnowsTheOldScripts(t *testing.T) {
+	home := withHome(t)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for i, script := range []string{"mouse-toggle", "status-bar", "save-history"} {
+		if CheckSetup() {
+			t.Errorf("done with %d scripts", i)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "claude-dashboard-"+script), nil, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !CheckSetup() {
+		t.Error("the setup of the old version does not count")
 	}
 }

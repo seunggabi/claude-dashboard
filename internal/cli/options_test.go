@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -45,9 +45,9 @@ func TestCheckArgs(t *testing.T) {
 // Help and a refusal come before anything that has an effect: no session, no setup,
 // no hook state and nothing under HOME.
 func TestOptionsHaveNoEffect(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "claude-dashboard")
+	bin := filepath.Join(t.TempDir(), "agent9s")
 	// A release version would write the version cache.
-	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v9.9.9", "-o", bin, "../../cmd/agent9s").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
 	fake, home := t.TempDir(), t.TempDir()
@@ -95,9 +95,9 @@ func TestOptionsHaveNoEffect(t *testing.T) {
 func TestHelpIsComplete(t *testing.T) {
 	help := newSandbox(t).run("--help")
 	for _, want := range []string{
-		"claude-dashboard setup", "claude-dashboard new", "claude-dashboard attach", "claude-dashboard status",
-		"claude-dashboard hook", "claude-dashboard handoff COMMAND", "claude-dashboard handoff --help",
-		"claude-dashboard mcp ",
+		"agent9s setup", "agent9s new", "agent9s attach", "agent9s status",
+		"agent9s hook", "agent9s handoff COMMAND", "agent9s handoff --help",
+		"agent9s mcp ",
 		"docs/handoff-start.md", "handoff sessions have more keys: ?",
 	} {
 		if !strings.Contains(help, want) {

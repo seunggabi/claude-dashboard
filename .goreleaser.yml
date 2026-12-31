@@ -1,12 +1,17 @@
 version: 2
 
+# The archives and the formula keep the old name until the repository and the formula are
+# renamed (#237). Without this line the name would follow the repository.
+project_name: claude-dashboard
+
 before:
   hooks:
     - go mod tidy
 
 builds:
-  - main: ./cmd/claude-dashboard
-    binary: claude-dashboard
+  - id: agent9s
+    main: ./cmd/agent9s
+    binary: agent9s
     env:
       - CGO_ENABLED=0
     goos:
@@ -16,6 +21,26 @@ builds:
       - amd64
       - arm64
     # Against wrong code from the Go compiler (golang/go#84367), see the Makefile.
+    gcflags:
+      - all=-d=mergelocals=0
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    hooks:
+      post:
+        - .github/mergelocals/check.sh "{{ .Path }}"
+  # The name up to v0.27.1. Hooks, key bindings, status bars and MCP registrations that
+  # exist call it, and older copies of install.sh look for it in the archive.
+  - id: claude-dashboard
+    main: ./cmd/claude-dashboard
+    binary: claude-dashboard
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
     gcflags:
       - all=-d=mergelocals=0
     ldflags:
@@ -46,7 +71,7 @@ brews:
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
     homepage: "https://github.com/seunggabi/claude-dashboard"
-    description: "k9s-style TUI for managing Claude Code sessions"
+    description: "k9s-style TUI for managing Claude Code and Codex sessions"
     license: "MIT"
     # Go 1.27 needs macOS 13. At the top level depends_on would refuse Linux too.
     custom_block: |
@@ -54,17 +79,19 @@ brews:
         depends_on macos: :ventura
       end
     install: |
-      bin.install "claude-dashboard"
+      bin.install "agent9s", "claude-dashboard"
     caveats: |
-      claude-dashboard does not change your tmux configuration on install.
+      claude-dashboard is called agent9s now. The old command keeps working.
+
+      agent9s does not change your tmux configuration on install.
       The first time you run it in a terminal it shows what it would change
       and asks before doing anything.
 
       To set up tmux integration yourself (backs up ~/.tmux.conf first):
-        claude-dashboard setup
+        agent9s setup
 
       To preview the changes without applying them:
-        claude-dashboard setup --dry-run
+        agent9s setup --dry-run
 
-      To start using claude-dashboard:
-        claude-dashboard
+      To start using agent9s:
+        agent9s

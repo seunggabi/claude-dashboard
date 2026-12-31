@@ -24,7 +24,7 @@ Sleep 500ms
 Show
 
 # Dashboard: claude and codex sessions, one of them waiting for an answer
-Type "claude-dashboard" Sleep 500ms Enter
+Type "agent9s" Sleep 500ms Enter
 Sleep 4s
 Screenshot demo/shots/1-dashboard.png
 

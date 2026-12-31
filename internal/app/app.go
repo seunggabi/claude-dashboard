@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 	"github.com/seunggabi/claude-dashboard/internal/config"
 	"github.com/seunggabi/claude-dashboard/internal/conversation"
 	"github.com/seunggabi/claude-dashboard/internal/monitor"
@@ -694,7 +695,7 @@ func (m Model) View() string {
 	var b strings.Builder
 
 	// Title bar
-	title := styles.Title.Render(" claude-dashboard ")
+	title := styles.Title.Render(" agent9s ")
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
 	b.WriteString(title + " " + ver + m.listNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
@@ -1159,7 +1160,7 @@ func Run() error {
 	}
 }
 
-// insideTmux reports whether claude-dashboard runs inside a tmux client.
+// insideTmux reports whether agent9s runs inside a tmux client.
 func insideTmux() bool {
 	return os.Getenv("TMUX") != ""
 }
@@ -1254,7 +1255,7 @@ func StatusSummary() string {
 }
 
 // statusTTL is how long one status run serves the others. Every attached tmux
-// client runs `claude-dashboard status` in the same tick; under the lock the
+// client runs `agent9s status` in the same tick; under the lock the
 // first computes and the rest reuse its output instead of each scanning ps.
 const statusTTL = 5 * time.Second
 
@@ -1289,13 +1290,14 @@ func computeStatusSummary() string {
 }
 
 // cacheDir is the per-user cache dir, never a shared temp dir another user
-// could pre-link; "" when it cannot be made.
+// could pre-link; "" when it cannot be made. It keeps the old name: a dashboard of an
+// older version that still runs shares the lock and what was already notified.
 func cacheDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	dir = filepath.Join(dir, "claude-dashboard")
+	dir = filepath.Join(dir, brand.Old)
 	if os.MkdirAll(dir, 0o700) != nil {
 		return ""
 	}
@@ -1303,7 +1305,7 @@ func cacheDir() string {
 }
 
 // statusInterval is the tmux status-interval for n sessions. Every attached
-// client re-runs `claude-dashboard status` each interval and each run scans all
+// client re-runs `agent9s status` each interval and each run scans all
 // processes, so the interval grows with the sessions to keep that load flat.
 func statusInterval(n int) int {
 	return min(5+2*n, 60)
@@ -1484,7 +1486,7 @@ func freeCommand(opts NewOptions, plan SessionPlan, paths map[string]string) str
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
 
-	command := "claude-dashboard new --name=" + name + " --cli " + plan.Agent
+	command := "agent9s new --name=" + name + " --cli " + plan.Agent
 	if opts.Path != "" {
 		command += " --path " + session.ShellQuote(opts.Path)
 	}

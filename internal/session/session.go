@@ -81,6 +81,6 @@ func (s *Session) DisplayName() string {
 	return strings.TrimPrefix(s.Name, SessionPrefix)
 }
 
-// SessionPrefix is the prefix for claude-dashboard managed sessions.
+// SessionPrefix is the prefix for agent9s managed sessions.
 // main overrides it with session_prefix from the config file.
 var SessionPrefix = "cd-"

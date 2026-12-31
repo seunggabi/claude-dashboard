@@ -375,7 +375,7 @@ func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[stri
 }
 
 // detectStatus determines session status. When Claude Code hooks report a
-// state (see "claude-dashboard hook"), that state wins. Otherwise it guesses
+// state (see "agent9s hook"), that state wins. Otherwise it guesses
 // from the activity timestamp and pane content: recent output is active, a
 // visible question is waiting, anything else is idle. With an error it is not known.
 func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string) (Status, error) {
@@ -422,7 +422,7 @@ const staleActive = 30 * time.Second
 const staleWaiting = 5 * time.Second
 
 // statusFromHook maps the "STATE:UNIXTIME" value written by
-// "claude-dashboard hook" to a Status. ok is false when there is no usable
+// "agent9s hook" to a Status. ok is false when there is no usable
 // state.
 func statusFromHook(value string, lastActivity time.Time) (Status, bool) {
 	state, at, _ := strings.Cut(value, ":")

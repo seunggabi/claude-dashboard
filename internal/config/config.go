@@ -3,10 +3,10 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 	"github.com/seunggabi/claude-dashboard/internal/tmux"
 	"gopkg.in/yaml.v3"
 )
@@ -48,18 +48,13 @@ func DefaultConfig() *Config {
 	}
 }
 
-// ConfigDir returns the config directory path.
-func ConfigDir() string {
+// ConfigPath returns the config file path, see brand.DataPath.
+func ConfigPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not determine home directory: %v\n", err)
 	}
-	return filepath.Join(home, ".claude-dashboard")
-}
-
-// ConfigPath returns the config file path.
-func ConfigPath() string {
-	return filepath.Join(ConfigDir(), "config.yaml")
+	return brand.DataPath(home, "config.yaml")
 }
 
 // Load reads configuration from file, falling back to defaults.

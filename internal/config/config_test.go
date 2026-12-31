@@ -40,42 +40,18 @@ func TestDefaultConfig_logHistoryIsOneThousand(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Load — uses a temp directory to avoid touching real ~/.claude-dashboard
+// Load — with HOME in a temp directory
 // ---------------------------------------------------------------------------
 
-// overrideConfigPath points the config path to a temp dir for the duration of
-// a test by patching os.UserHomeDir via the XDG_HOME-equivalent trick: we
-// write a config.yaml to a known temp location and call a helper Load variant.
-// Since Load() calls os.ReadFile(ConfigPath()), and ConfigPath() calls
-// os.UserHomeDir(), we test Load() by writing a real config file.
-
-func writeTempConfig(t *testing.T, content string) (restoreFn func()) {
+func writeTempConfig(t *testing.T, content string) {
 	t.Helper()
-	tmpHome := t.TempDir()
-	// ConfigPath() = ~/.claude-dashboard/config.yaml
-	// We need to make ConfigDir() point to tmpHome/.claude-dashboard
-	// ConfigDir() uses os.UserHomeDir() which we can't easily mock without
-	// changing the source. Instead, we write the file to the real path and
-	// restore it afterwards — but only if no real config exists.
-	realPath := ConfigPath()
-	realDir := ConfigDir()
-
-	// If a real config file exists, skip manipulation.
-	if _, err := os.Stat(realPath); err == nil {
-		t.Skip("real config file exists; skipping to avoid overwriting it")
+	t.Setenv("HOME", t.TempDir())
+	path := ConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
 	}
-
-	// Create the temp config directory structure to mirror real one.
-	_ = tmpHome // unused but kept to clarify intent
-
-	if err := os.MkdirAll(realDir, 0755); err != nil {
-		t.Fatalf("failed to create config dir: %v", err)
-	}
-	if err := os.WriteFile(realPath, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write config file: %v", err)
-	}
-	return func() {
-		_ = os.Remove(realPath)
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -96,8 +72,7 @@ func TestLoad_returnsDefaultsWhenFileAbsent(t *testing.T) {
 }
 
 func TestLoad_overridesRefreshInterval(t *testing.T) {
-	restore := writeTempConfig(t, "refresh_interval: 5s\n")
-	defer restore()
+	writeTempConfig(t, "refresh_interval: 5s\n")
 
 	cfg := Load()
 	if cfg.RefreshInterval != 5*time.Second {
@@ -106,8 +81,7 @@ func TestLoad_overridesRefreshInterval(t *testing.T) {
 }
 
 func TestLoad_overridesSessionPrefix(t *testing.T) {
-	restore := writeTempConfig(t, "session_prefix: myprefix-\n")
-	defer restore()
+	writeTempConfig(t, "session_prefix: myprefix-\n")
 
 	cfg := Load()
 	if cfg.SessionPrefix != "myprefix-" {
@@ -116,8 +90,7 @@ func TestLoad_overridesSessionPrefix(t *testing.T) {
 }
 
 func TestLoad_overridesDefaultDir(t *testing.T) {
-	restore := writeTempConfig(t, "default_dir: /tmp/mydir\n")
-	defer restore()
+	writeTempConfig(t, "default_dir: /tmp/mydir\n")
 
 	cfg := Load()
 	if cfg.DefaultDir != "/tmp/mydir" {
@@ -126,8 +99,7 @@ func TestLoad_overridesDefaultDir(t *testing.T) {
 }
 
 func TestLoad_overridesLogHistory(t *testing.T) {
-	restore := writeTempConfig(t, "log_history: 500\n")
-	defer restore()
+	writeTempConfig(t, "log_history: 500\n")
 
 	cfg := Load()
 	if cfg.LogHistory != 500 {
@@ -136,8 +108,7 @@ func TestLoad_overridesLogHistory(t *testing.T) {
 }
 
 func TestLoad_invalidYAMLFallsBackToDefaults(t *testing.T) {
-	restore := writeTempConfig(t, ":::not valid yaml:::")
-	defer restore()
+	writeTempConfig(t, ":::not valid yaml:::")
 
 	cfg := Load()
 	def := DefaultConfig()
@@ -147,8 +118,7 @@ func TestLoad_invalidYAMLFallsBackToDefaults(t *testing.T) {
 }
 
 func TestLoad_invalidDurationStringIsIgnored(t *testing.T) {
-	restore := writeTempConfig(t, "refresh_interval: notaduration\n")
-	defer restore()
+	writeTempConfig(t, "refresh_interval: notaduration\n")
 
 	cfg := Load()
 	def := DefaultConfig()
@@ -158,14 +128,12 @@ func TestLoad_invalidDurationStringIsIgnored(t *testing.T) {
 }
 
 func TestLoad_cliAcceptsKnownAgentsOnly(t *testing.T) {
-	restore := writeTempConfig(t, "cli: codex\n")
+	writeTempConfig(t, "cli: codex\n")
 	if got := Load().Agent; got != "codex" {
 		t.Errorf("cli: codex gave %q", got)
 	}
-	restore()
 
-	restore = writeTempConfig(t, "cli: Codexx\n")
-	defer restore()
+	writeTempConfig(t, "cli: Codexx\n")
 	if got := Load().Agent; got != "claude" {
 		t.Errorf("unknown cli should keep the default, got %q", got)
 	}
@@ -175,16 +143,14 @@ func TestLoad_notifyIsOffUnlessSet(t *testing.T) {
 	if DefaultConfig().Notify {
 		t.Error("notify should default to off")
 	}
-	restore := writeTempConfig(t, "notify: true\n")
-	defer restore()
+	writeTempConfig(t, "notify: true\n")
 	if !Load().Notify {
 		t.Error("notify: true was not loaded")
 	}
 }
 
 func TestLoad_zeroLogHistoryKeepsDefault(t *testing.T) {
-	restore := writeTempConfig(t, "log_history: 0\n")
-	defer restore()
+	writeTempConfig(t, "log_history: 0\n")
 
 	cfg := Load()
 	if cfg.LogHistory != DefaultConfig().LogHistory {
@@ -193,15 +159,8 @@ func TestLoad_zeroLogHistoryKeepsDefault(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// ConfigDir / ConfigPath
+// ConfigPath
 // ---------------------------------------------------------------------------
-
-func TestConfigDir_endsWithClaudeDashboard(t *testing.T) {
-	dir := ConfigDir()
-	if filepath.Base(dir) != ".claude-dashboard" {
-		t.Errorf("expected last component to be '.claude-dashboard', got %q", filepath.Base(dir))
-	}
-}
 
 func TestConfigPath_endsWithConfigYAML(t *testing.T) {
 	path := ConfigPath()
@@ -219,10 +178,9 @@ func TestLoad_handoffNotificationsAreTurnedOffSeparately(t *testing.T) {
 		{"notify_questions: false\n", false, true},
 		{"notify_reviews: false\n", true, false},
 	} {
-		restore := writeTempConfig(t, tt.yaml)
+		writeTempConfig(t, tt.yaml)
 		if c := Load(); c.NotifyQuestions != tt.questions || c.NotifyReviews != tt.reviews {
 			t.Errorf("%q: questions %v, reviews %v", tt.yaml, c.NotifyQuestions, c.NotifyReviews)
 		}
-		restore()
 	}
 }

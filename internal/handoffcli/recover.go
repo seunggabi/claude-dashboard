@@ -175,7 +175,7 @@ func (s scene) checkStated(st *handoff.State, t handoff.Task) error {
 
 // writeRecovery shows what keeps a task from going on, and what can be done.
 func writeRecovery(w io.Writer, t handoff.Task, sessions map[handoff.Role]sighting) {
-	const cmd = "claude-dashboard handoff task "
+	const cmd = "agent9s handoff task "
 	implementer := sessions[handoff.RoleImplementer]
 	switch implementer.presence {
 	case sessionEnded:

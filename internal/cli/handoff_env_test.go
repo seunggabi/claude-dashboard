@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -111,7 +111,7 @@ func (s *sandbox) pair(options ...string) *pair {
 	s.waitForAgents("codex []", "claude []")
 
 	p := &pair{sandbox: s, user: func(c command) (reply, error) {
-		cmd := exec.Command(filepath.Join(s.bin, "claude-dashboard"), c.Args...)
+		cmd := exec.Command(filepath.Join(s.bin, "agent9s"), c.Args...)
 		cmd.Env, cmd.Dir = s.env, s.work
 		return c.run(cmd)
 	}, designer: s.seat("cd-design"), implementer: s.seat("cd-impl")}
@@ -122,7 +122,7 @@ func (s *sandbox) pair(options ...string) *pair {
 	return p
 }
 
-// seat runs a claude-dashboard command as the user or as one of the sessions.
+// seat runs an agent9s command as the user or as one of the sessions.
 type seat func(command) (reply, error)
 
 type command struct {
@@ -145,7 +145,7 @@ func (c command) run(cmd *exec.Cmd) (reply, error) {
 	return reply{out.String(), errOut.String(), cmd.ProcessState.ExitCode()}, err
 }
 
-// handoff runs "claude-dashboard handoff". A code of -1 says that it did not run.
+// handoff runs "agent9s handoff". A code of -1 says that it did not run.
 func (s seat) handoff(stdin string, args ...string) reply {
 	r, err := s(command{stdin, append([]string{"handoff"}, args...)})
 	if err != nil {
@@ -215,7 +215,7 @@ func serveCommands(socket string) {
 			if json.NewDecoder(conn).Decode(&c) != nil {
 				return
 			}
-			if r, err := c.run(exec.Command("claude-dashboard", c.Args...)); err == nil {
+			if r, err := c.run(exec.Command("agent9s", c.Args...)); err == nil {
 				_ = json.NewEncoder(conn).Encode(r)
 			}
 		}()
@@ -247,7 +247,7 @@ func TestPair(t *testing.T) {
 
 	// Only the fakes are there, whoever else runs an agent on this computer.
 	entries, err := os.ReadDir(p.bin)
-	if err != nil || len(entries) != 6 {
+	if err != nil || len(entries) != 7 {
 		t.Errorf("programs: %v, %v", entries, err)
 	}
 	cmd := exec.Command(filepath.Join(p.bin, "ps"), "-eo", "pid,ppid,tty,%cpu,%mem,args")

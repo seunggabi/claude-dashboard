@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/brand"
 )
 
-// hookMarker identifies a hook command that already calls claude-dashboard.
-const hookMarker = "claude-dashboard hook"
+// hookCall finds a hook command that already calls this program, by either name.
+var hookCall = regexp.MustCompile(`(claude-dashboard|agent9s) hook`)
 
 // claudeHook is one Claude Code hook event and the command setup registers for it.
 type claudeHook struct {
@@ -25,13 +28,45 @@ type claudeHook struct {
 // across Homebrew upgrades and reinstalls, where an absolute path would not.
 // The list matches the recipe in the README's "Exact status with Claude Code
 // hooks" section.
-var claudeHooks = []claudeHook{
-	{"UserPromptSubmit", "", "claude-dashboard hook active"},
-	{"PostToolUse", "*", "claude-dashboard hook active"},
-	{"PermissionRequest", "*", "claude-dashboard hook waiting"},
-	{"Notification", "elicitation_dialog", "claude-dashboard hook waiting"},
-	{"Stop", "", "claude-dashboard hook idle"},
-	{"SessionEnd", "", "claude-dashboard hook idle"},
+func claudeHooks(command string) []claudeHook {
+	return []claudeHook{
+		{"UserPromptSubmit", "", command + " hook active"},
+		{"PostToolUse", "*", command + " hook active"},
+		{"PermissionRequest", "*", command + " hook waiting"},
+		{"Notification", "elicitation_dialog", command + " hook waiting"},
+		{"Stop", "", command + " hook idle"},
+		{"SessionEnd", "", command + " hook idle"},
+	}
+}
+
+// renameHooks returns the matcher groups of an event with the bare commands that setup
+// wrote under another name changed to command, and whether there were any. Everything
+// else stays as it is, byte for byte: another hook of the group, and a command that the
+// user wrote with a path or arguments. A group of its own that is there a second time
+// then, since setup of an older version ran again, is left out.
+func renameHooks(groups []json.RawMessage, command string) ([]json.RawMessage, bool) {
+	changed := false
+	var kept []json.RawMessage
+	seen := map[string]bool{}
+	for _, g := range groups {
+		text := string(g)
+		for _, state := range []string{"active", "waiting", "idle"} {
+			for _, other := range []string{brand.Old, brand.Command} {
+				text = strings.ReplaceAll(text, `"`+other+" hook "+state+`"`, `"`+command+" hook "+state+`"`)
+			}
+		}
+		changed = changed || text != string(g)
+		var plain bytes.Buffer
+		if json.Compact(&plain, []byte(text)) == nil && hookCall.MatchString(text) {
+			if seen[plain.String()] {
+				changed = true
+				continue
+			}
+			seen[plain.String()] = true
+		}
+		kept = append(kept, json.RawMessage(text))
+	}
+	return kept, changed
 }
 
 // claudeSettingsPath returns ~/.claude/settings.json.
@@ -44,7 +79,7 @@ func claudeSettingsPath() (string, error) {
 }
 
 // hasDashboardHook reports whether any hook in an event's matcher groups
-// already runs claude-dashboard hook.
+// already runs the hook command.
 func hasDashboardHook(groups []json.RawMessage) bool {
 	for _, g := range groups {
 		var group struct {
@@ -56,7 +91,7 @@ func hasDashboardHook(groups []json.RawMessage) bool {
 			continue
 		}
 		for _, h := range group.Hooks {
-			if strings.Contains(h.Command, hookMarker) {
+			if hookCall.MatchString(h.Command) {
 				return true
 			}
 		}
@@ -77,11 +112,12 @@ func marshalNoEscape(v any, prefix string) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// buildClaudeSettings returns existing with the claude-dashboard hooks added
-// to every event that does not already run one, and whether anything changed.
+// buildClaudeSettings returns existing with the hooks added to every event that does
+// not already run one, those under another name renamed to command, and whether
+// anything changed.
 // Every other key and hook is kept. It is pure so it can be tested without
 // touching the real home directory.
-func buildClaudeSettings(existing []byte) ([]byte, bool, error) {
+func buildClaudeSettings(existing []byte, command string) ([]byte, bool, error) {
 	settings := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(existing)) > 0 {
 		if err := json.Unmarshal(existing, &settings); err != nil {
@@ -100,28 +136,32 @@ func buildClaudeSettings(existing []byte) ([]byte, bool, error) {
 	}
 
 	changed := false
-	for _, h := range claudeHooks {
+	for _, h := range claudeHooks(command) {
 		var groups []json.RawMessage
 		if raw, ok := hooks[h.event]; ok && string(bytes.TrimSpace(raw)) != "null" {
 			if err := json.Unmarshal(raw, &groups); err != nil {
 				return nil, false, fmt.Errorf("hooks.%s is not a JSON array: %w", h.event, err)
 			}
 		}
-		if hasDashboardHook(groups) {
+		groups, renamed := renameHooks(groups, command)
+		present := hasDashboardHook(groups)
+		if present && !renamed {
 			continue
 		}
-		type command struct {
+		type hook struct {
 			Type    string `json:"type"`
 			Command string `json:"command"`
 		}
-		group, err := json.Marshal(struct {
-			Matcher string    `json:"matcher,omitempty"`
-			Hooks   []command `json:"hooks"`
-		}{h.matcher, []command{{"command", h.command}}})
-		if err != nil {
-			return nil, false, err
+		if !present {
+			group, err := json.Marshal(struct {
+				Matcher string `json:"matcher,omitempty"`
+				Hooks   []hook `json:"hooks"`
+			}{h.matcher, []hook{{"command", h.command}}})
+			if err != nil {
+				return nil, false, err
+			}
+			groups = append(groups, group)
 		}
-		groups = append(groups, group)
 		encoded, err := marshalNoEscape(groups, "")
 		if err != nil {
 			return nil, false, err
@@ -147,7 +187,7 @@ func buildClaudeSettings(existing []byte) ([]byte, bool, error) {
 	return append(out, '\n'), true, nil
 }
 
-// SetupClaudeHooks registers the claude-dashboard hooks in
+// SetupClaudeHooks registers the hooks in
 // ~/.claude/settings.json and returns the path of the backup it made of the
 // previous file. The backup path is empty when there was no file to back up
 // or nothing needed to change. An unreadable or malformed settings file is
@@ -164,7 +204,7 @@ func SetupClaudeHooks() (string, error) {
 	}
 	existed := readErr == nil
 
-	newData, changed, err := buildClaudeSettings(data)
+	newData, changed, err := buildClaudeSettings(data, brand.Installed())
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", settingsPath, err)
 	}
@@ -178,7 +218,7 @@ func SetupClaudeHooks() (string, error) {
 		if info, err := os.Stat(settingsPath); err == nil {
 			mode = info.Mode().Perm()
 		}
-		backupPath = settingsPath + ".claude-dashboard-bak-" + time.Now().Format("20060102-150405")
+		backupPath = settingsPath + ".agent9s-bak-" + time.Now().Format("20060102-150405")
 		if err := os.WriteFile(backupPath, data, mode); err != nil {
 			return "", fmt.Errorf("failed to back up Claude settings: %w", err)
 		}

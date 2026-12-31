@@ -42,7 +42,7 @@ func TestRowsOfADocEndWithTheirText(t *testing.T) {
 }
 
 func TestCommandsAreBrokenBetweenWordsOnly(t *testing.T) {
-	command := "claude-dashboard handoff task approve 3gqg3lpwfl2hqfiw --head 51179c2d66ee671002e1c62f532ce73f07ed07b3"
+	command := "agent9s handoff task approve 3gqg3lpwfl2hqfiw --head 51179c2d66ee671002e1c62f532ce73f07ed07b3"
 	for _, width := range []int{20, 39, 40, 41, 56, 80, 120} {
 		var d Doc
 		d.addCommand("", command)
@@ -58,7 +58,7 @@ func TestCommandsAreBrokenBetweenWordsOnly(t *testing.T) {
 		for i := range rows {
 			rows[i] = strings.TrimRight(rows[i], " ")
 		}
-		script := "claude-dashboard() { echo claude-dashboard \"$@\"; }\n" + strings.Join(rows, "\n")
+		script := "agent9s() { echo agent9s \"$@\"; }\n" + strings.Join(rows, "\n")
 		out, err := exec.Command("bash", "-c", script).CombinedOutput()
 		if err != nil || strings.TrimSpace(string(out)) != command {
 			t.Errorf("at %d the shell gets %q, %v from\n%s", width, out, err, text)

@@ -162,7 +162,7 @@ func TestWaitEnds(t *testing.T) {
 	// Also while another process holds the mailbox.
 	wait = s.start("impl", args...)
 	time.Sleep(time.Second)
-	lock, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "lock"), os.O_RDWR, 0)
+	lock, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", projectStore(t).ProjectID(), "lock"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +213,11 @@ func TestWaitDoesNotReturnAStuckTask(t *testing.T) {
 	must[linkReply](t, "link", "create", "design", "impl")
 	stuck := s.newTask(designText).ID
 	const junk = "000000000099-junk.json.bak"
-	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log")
+	log := filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", projectStore(t).ProjectID(), "log")
 	if err := os.WriteFile(filepath.Join(log, junk), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cancel := "claude-dashboard handoff task cancel " + stuck
+	cancel := "agent9s handoff task cancel " + stuck
 	s.as("impl", func() {
 		from := time.Now()
 		for _, want := range []string{stuck, junk, cancel} {
@@ -363,7 +363,7 @@ func TestAcceptATask(t *testing.T) {
 		t.Errorf("exit codes: %v", codes)
 	}
 	s.as("impl", func() {
-		refuse(t, 6, "this session has task "+task.ID+" already, which is accepted: see \"claude-dashboard handoff task show", "task", "accept", task.ID)
+		refuse(t, 6, "this session has task "+task.ID+" already, which is accepted: see \"agent9s handoff task show", "task", "accept", task.ID)
 		refuse(t, 3, "", "task", "wait", "--timeout", "0s")
 	})
 	if n := unread(t, l.Designer.Instance); n != 1 {
@@ -446,7 +446,7 @@ func TestFilesChangedBeforeTheStart(t *testing.T) {
 	if !strings.Contains(text, "changed before the start: 2") || !strings.Contains(text, `untracked  draft\x1b[1m\x0a.go`) {
 		t.Errorf("got %s", text)
 	}
-	for path, content := range tree(t, filepath.Join(os.Getenv("HOME"), ".claude-dashboard")) {
+	for path, content := range tree(t, filepath.Join(os.Getenv("HOME"), ".agent9s")) {
 		if strings.Contains(content, private) {
 			t.Errorf("the content of a file is in %s", path)
 		}
@@ -1042,7 +1042,7 @@ func TestNoAnswerOverALinkThatDoesNotDeliver(t *testing.T) {
 // damage overwrites the record with this ID.
 func damage(t *testing.T, id string) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", "*", "log", strings.Repeat("[0-9]", 12)+"-"+id+"-*"))
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", "*", "log", strings.Repeat("[0-9]", 12)+"-"+id+"-*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("%v, %v", files, err)
 	}

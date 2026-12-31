@@ -97,7 +97,7 @@ func TestReviewShowsWhatNeedsALookBeforeAnApproval(t *testing.T) {
 
 	m := o.open(100, 34)
 	contains(t, screen(m), "Result: 결제 화면", "It waits for the designer",
-		"claude-dashboard handoff task approve "+first.ID, "claude-dashboard handoff task revise "+first.ID, "Look at this first",
+		"agent9s handoff task approve "+first.ID, "agent9s handoff task revise "+first.ID, "Look at this first",
 		"! 1 command failed, as reported", "! 2 commands were not run or not reported", "! 1 test run is older than the last change of a file",
 		"! 1 done condition has no evidence", "! 1 file is outside the paths of the design", "! 1 file is hidden")
 	contains(t, all(m), "! go test: exit 1", "OLDER THAN THE LAST CHANGE OF A FILE (two fail)", "! go vet: not run", "! make lint: not reported",
@@ -258,7 +258,7 @@ func TestReviewAgreesWithTheApproval(t *testing.T) {
 			check(o.t, err)
 			_, err = o.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false)
 			check(o.t, err)
-		}, refused, []string{"An approval is refused now", "! A newer version of the design was approved since", "claude-dashboard handoff design diff "}},
+		}, refused, []string{"An approval is refused now", "! A newer version of the design was approved since", "agent9s handoff design diff "}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := repository(t)
@@ -283,7 +283,7 @@ func TestReviewAgreesWithTheApproval(t *testing.T) {
 
 			command, head := "", ""
 			for _, line := range strings.Split(text, "\n") {
-				if line = strings.TrimSpace(line); strings.HasPrefix(line, "claude-dashboard handoff task approve ") {
+				if line = strings.TrimSpace(line); strings.HasPrefix(line, "agent9s handoff task approve ") {
 					command = line
 					_, head, _ = strings.Cut(line, " --head ")
 				}

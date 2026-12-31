@@ -81,7 +81,7 @@ func runPrunePreview(in invocation) (result, error) {
 			if plan.Unread > 0 {
 				fmt.Fprintf(w, "%d of them, of tasks that are over, were never marked as read.\n", plan.Unread)
 			}
-			fmt.Fprintf(w, "Remove exactly these with: claude-dashboard handoff prune run %s\n", name)
+			fmt.Fprintf(w, "Remove exactly these with: agent9s handoff prune run %s\n", name)
 		},
 	}, nil
 }

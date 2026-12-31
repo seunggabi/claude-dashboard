@@ -88,13 +88,13 @@ func runInboxShow(in invocation) (result, error) {
 				}
 			}
 			if r.Task != "" {
-				fmt.Fprintf(w, "See its task with: claude-dashboard handoff task show %s\n", r.Task)
+				fmt.Fprintf(w, "See its task with: agent9s handoff task show %s\n", r.Task)
 			}
 			switch {
 			case read:
 				fmt.Fprintln(w, "It is marked as read.")
 			case !who.user:
-				fmt.Fprintf(w, "Mark it as read with: claude-dashboard handoff inbox ack %s\n", id)
+				fmt.Fprintf(w, "Mark it as read with: agent9s handoff inbox ack %s\n", id)
 			}
 		},
 	}, nil

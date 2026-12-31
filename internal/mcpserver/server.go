@@ -52,7 +52,7 @@ func endWith(ctx context.Context) mcp.Middleware {
 }
 
 func newServer(version string, r *reader) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "claude-dashboard", Version: version},
+	s := mcp.NewServer(&mcp.Implementation{Name: "agent9s", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
 	no := false
 	readOnly := func(title string) *mcp.ToolAnnotations {

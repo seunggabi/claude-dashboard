@@ -245,7 +245,7 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 		data: map[string]any{"tasks": found},
 		text: func(w io.Writer) {
 			for _, t := range found {
-				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: claude-dashboard handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
+				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: agent9s handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
 			}
 		},
 	}, nil
@@ -308,7 +308,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 			writeQuoted(w, title, r.Text)
 		}
 		writeNeedsStart(w, t)
-		fmt.Fprintf(w, "All about the task: claude-dashboard handoff task show %s\n", id)
+		fmt.Fprintf(w, "All about the task: agent9s handoff task show %s\n", id)
 	})
 	if err != nil {
 		return result{}, err
@@ -320,7 +320,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 // writeNeedsStart tells a new implementer how to take over after a change request.
 func writeNeedsStart(w io.Writer, t handoff.Task) {
 	if t.State == handoff.StateChangesRequested && t.NeedsStart() {
-		fmt.Fprintf(w, "Its new implementer has not started yet. It does that in its own checkout with: claude-dashboard handoff task accept %s\n", t.ID)
+		fmt.Fprintf(w, "Its new implementer has not started yet. It does that in its own checkout with: agent9s handoff task accept %s\n", t.ID)
 	}
 }
 
@@ -563,7 +563,7 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 		err = Refused("nothing can be sent about task %s: session %s has ended", id, peer.Name)
 	}
 	if err != nil && role == handoff.RoleDesigner && t.State == handoff.StateSubmitted {
-		err = Refused("%v; the user can give the task to another one: claude-dashboard handoff task assign %s implementer <link>", err, id)
+		err = Refused("%v; the user can give the task to another one: agent9s handoff task assign %s implementer <link>", err, id)
 	}
 	return
 }
@@ -633,7 +633,7 @@ func runTaskAsk(in invocation) (result, error) {
 	sent := res.text
 	res.text = func(w io.Writer) {
 		sent(w)
-		fmt.Fprintf(w, "The question is %s. Wait for the answer with: claude-dashboard handoff task wait %s\n", question, in.args[0])
+		fmt.Fprintf(w, "The question is %s. Wait for the answer with: agent9s handoff task wait %s\n", question, in.args[0])
 	}
 	return res, nil
 }

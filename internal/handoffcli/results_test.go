@@ -115,7 +115,7 @@ func TestSubmitAResult(t *testing.T) {
 	if r := sent.Result; sent.Task.State != handoff.StateSubmitted || r.Body != text || r.Files == nil || r.Files.Outside != 2 || len(r.Files.Changed) != 3 {
 		t.Errorf("got %+v", sent)
 	}
-	for path, content := range tree(t, filepath.Join(os.Getenv("HOME"), ".claude-dashboard")) {
+	for path, content := range tree(t, filepath.Join(os.Getenv("HOME"), ".agent9s")) {
 		if strings.Contains(content, private) {
 			t.Errorf("the content of a file is in %s", path)
 		}

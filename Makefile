@@ -1,4 +1,6 @@
-BINARY_NAME=claude-dashboard
+BINARY_NAME=agent9s
+# The name up to v0.27.1. Hooks and key bindings that exist call it.
+OLD_NAME=claude-dashboard
 VERSION?=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS=-ldflags "-s -w -X main.version=$(VERSION)"
 
@@ -12,10 +14,11 @@ export GOFLAGS += -gcflags=all=-d=mergelocals=0
 .PHONY: build install clean test vet run fmt lint tidy demo
 
 build:
-	go build $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/claude-dashboard
+	go build $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
+	go build $(LDFLAGS) -o bin/$(OLD_NAME) ./cmd/$(OLD_NAME)
 
 install:
-	go install $(LDFLAGS) ./cmd/claude-dashboard
+	go install $(LDFLAGS) ./cmd/$(BINARY_NAME) ./cmd/$(OLD_NAME)
 
 clean:
 	rm -rf bin/

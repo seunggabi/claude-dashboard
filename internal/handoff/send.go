@@ -87,7 +87,7 @@ func (s *Store) SendDesign(version, link, server string, from, to Party) (t Task
 			t = old
 			return errNoChange
 		case sent && old.State == StateSent:
-			return fmt.Errorf("%w: this version was sent as task %s over link %s; to send it again, the user first takes that back, outside tmux: claude-dashboard handoff task cancel %s", ErrConflict, old.ID, old.Link, old.ID)
+			return fmt.Errorf("%w: this version was sent as task %s over link %s; to send it again, the user first takes that back, outside tmux: agent9s handoff task cancel %s", ErrConflict, old.ID, old.Link, old.ID)
 		case sent:
 			return fmt.Errorf("%w: this version was sent as task %s over link %s, which is %s", ErrConflict, old.ID, old.Link, old.State)
 		}
