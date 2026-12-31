@@ -72,7 +72,10 @@ part of the code follows. It is off by default; see "Opt-in".
 - **Write:** take the lock, check the request key and the state transition,
   write to `tmp/`, fsync, rename into `log/`, fsync the directory. Success is
   reported only after that. Any error removes the temp file and is returned, so
-  the same request can be retried after a full disk.
+  the same request can be retried after a full disk. When only the last sync fails,
+  a record without a request key is taken back for the same reason; one with a key
+  stays and is found by the retry. A command whose output cannot be written fails as
+  well, with exit code 1: its record is stored then.
 - **Read:** take the shared lock. Listing a directory while files are added may
   show a new file and miss an older one, and a cursor would pass that one for
   ever. Under the lock no sequence is assigned but not yet in the log. Waiting
@@ -553,7 +556,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `\u200b` or `\U000e0041`. The joiner in an emoji sequence is no exception: the
   sequence is shown as its parts with `\u200d` between them. JSON output keeps the
   exact text, with the same characters escaped.
-- An error message names the task ID and the failed step, never body text.
+- An error message names the task ID and the failed step, never body text. There is
+  no log beside it.
 
 ## Opt-in
 

@@ -58,7 +58,13 @@ func emit(stdout, stderr io.Writer, asJSON bool, res result, err error) int {
 	} else if failure != nil {
 		fmt.Fprintf(stderr, "Error: %s\n", Visible(failure.Message))
 	} else if res.text != nil {
-		res.text(stdout)
+		// In one piece, so that a full disk is seen here as well.
+		var text bytes.Buffer
+		res.text(&text)
+		if _, err := stdout.Write(text.Bytes()); err != nil {
+			fmt.Fprintf(stderr, "Error: cannot write output: %s\n", Visible(err.Error()))
+			return exitFailure
+		}
 	}
 
 	if failure != nil {

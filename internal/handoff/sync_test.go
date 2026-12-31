@@ -204,3 +204,27 @@ func TestFailedSyncIsReportedAndRepeated(t *testing.T) {
 		})
 	}
 }
+
+// When the last sync fails the record is in its place already. The request is
+// repeated: with a key it finds that record, without one it must not store a second.
+func TestRepeatedAfterTheLastSyncFailed(t *testing.T) {
+	for _, key := range []string{"", "k"} {
+		s := newStore(t)
+		d := message("x")
+		d.Key = key
+		s.sync = func(f *os.File) error {
+			if syncName(s, f) == "log" {
+				return syscall.EIO
+			}
+			return f.Sync()
+		}
+		if _, err := s.Append(d, nil); !errors.Is(err, syscall.EIO) {
+			t.Errorf("key %q: %v", key, err)
+		}
+		s.sync = (*os.File).Sync
+		mustAppend(t, s, d)
+		if n := len(mustState(t, s).Records); n != 1 {
+			t.Errorf("key %q: %d records", key, n)
+		}
+	}
+}
