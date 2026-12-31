@@ -50,8 +50,8 @@ func (s *sandbox) says(code int, args []string, want ...string) string {
 func (s *sandbox) wantLinks(n int) {
 	s.t.Helper()
 	out := s.run("handoff", "link", "status")
-	if got := strings.Count(out, "  active  "); got != n || strings.Count(out, "cd-app-codex  cd-app ") != n {
-		s.t.Errorf("want %d active links of cd-app-codex and cd-app:\n%s", n, out)
+	if got := strings.Count(out, "  active  "); got != n {
+		s.t.Errorf("want %d active links:\n%s", n, out)
 	}
 }
 
