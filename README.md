@@ -206,6 +206,18 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 - **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 
+### Handoff between Codex and Claude (off by default)
+
+Codex writes a design, you approve it, Claude does the work, and Codex reviews the result. The two sessions pass their messages through local files. Nothing is typed into a session, and nothing is merged or committed for you.
+
+What you do yourself (the commands of steps 1 and 3 in a terminal outside tmux):
+
+1. Start both sessions, turn handoff on in the repository with `claude-dashboard handoff enable`, and link them with `claude-dashboard handoff link create <codex session> <claude session>`.
+2. Tell each agent to run `claude-dashboard handoff guide designer` or `claude-dashboard handoff guide implementer` and to follow it.
+3. Read the design and approve it. At the end, look at the changes and merge or commit them.
+
+`claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary. Guides: [start in one directory](docs/handoff-start.md), [separate worktrees](docs/handoff-worktrees.md).
+
 ### Create Session
 
 **TUI**: Press `n` to create interactively. **CLI**:
