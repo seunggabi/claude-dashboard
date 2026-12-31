@@ -391,6 +391,10 @@ func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
 		if t.State != StateBlocked || d.State != StateAccepted {
 			return conflict("have its blocker resolved")
 		}
+	case KindTaskSubmit:
+		if d.State != StateSubmitted {
+			return refused("a result makes it submitted")
+		}
 	case KindTaskQuestion:
 		switch {
 		case d.From.Role != RoleImplementer:

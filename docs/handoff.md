@@ -378,6 +378,48 @@ task, whose ID both sides use.
   what has to be done; both are needed. Either session can say with `task.resolve`
   that it was done, and how; the task is then `accepted` again. Until then the
   blocker is shown as not resolved, also after an interruption.
+- **Result:** the implementer gives the result of an `accepted` task to the designer
+  with a record of kind `task.submit`, over an active link. The task is then
+  `submitted`. The body is a filled in form with four `##` sections, at most 64 KiB; it
+  is read like a design, and everything that is missing or wrong is reported at once.
+  What it says is stored in `data` next to the text.
+  - "Task" names the task and the design version. Another one is refused.
+  - "Summary" says what was changed.
+  - "Tests" has one list item for each command, the command in backticks and then
+    `: exit 0, 2026-01-31T10:00:00Z` or `: not run`, with an optional note after a
+    comma, or "None". A time in the future is refused. A command of the design that is
+    not there is shown as not reported. The commands of a design are the lines of the
+    code blocks in its section, and the list items that are only a text in backticks.
+  - "Evidence" has a list item for each done condition, such as `c1: ...`. A condition
+    without one, or with "None", is accepted and shown as without evidence. Where the
+    text names a reported command in backticks, its exit code is shown with it.
+  - This program runs no command and never says that a test passed: exit codes, times
+    and evidence are shown as reported by the implementer.
+- **Files of a result:** the checkout is compared with the start. The command has to
+  run in the checkout in which the task was started. After an interruption the first
+  start in that checkout counts, since what was done before belongs to the task.
+  - Both commits since the start and what is not committed count, also when the
+    commit was amended or another branch is checked out. What others committed and
+    was merged meanwhile is listed too.
+  - A file is `added`, `modified`, `deleted` or `conflict` compared with the start. It
+    is marked as committed, not committed, or both. A file that a commit changed is
+    listed even if the checkout has the old content again. One that was only removed
+    from the index is still there, so it is `modified`.
+  - Files that were changed before the start and have the same hash now are listed
+    apart, with their state at the start. Where there is no hash, as for a secret name,
+    the list says that it cannot be told whether the file changed since. The file mode
+    is not compared for them.
+  - A file that the paths of the design do not allow is marked and counted. Nothing is
+    ever reverted.
+  - Names, hashes, submodules, filters and the limits are those of "Files changed
+    before the start". Files outside the design come first, so they are the last to be
+    left out when there is no room.
+  - Outside git, or when the repository does not have the commit of the start any more,
+    the result says that the changed files are not known.
+- **Submitted once:** decided under the lock. While a result waits for the review,
+  another one is a conflict, also from the same session. The list of reviews comes from
+  the state of the tasks, so a task is in it once, with its latest result, until the
+  designer has answered or the task is over.
 - **Waiting for an answer:** the implementer can wait for one task. The wait ends
   when the task is neither `waiting_answer` nor `blocked` any more, also when it is
   over, and is refused (exit code 4) when the link of the task is closed, because
@@ -462,13 +504,16 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task answer <question>`, answer on stdin | no | no | designer of the task |
   | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
   | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
+  | `task template <task>` | yes | yes | yes |
+  | `task submit <task>`, filled in form on stdin | no | of the task | no |
+  | `task reviews` | those of all sessions | an empty list | those it is the designer of |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
   and attachments, how it was started, how far it is, all questions with their
-  answers, all blockers, and the reason of a rejection. A newer version is only
-  named: it is not part of the task.
+  answers, all blockers, the last result, and the reason of a rejection. A newer
+  version is only named: it is not part of the task.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:
   zero width, bidirectional, tags) and the separators U+2028 and U+2029, as `\x1b`,

@@ -24,6 +24,9 @@ var commands = map[string]command{
 	"task answer":    {args: "<question>", summary: "Answer a question, with the text on stdin", run: runTaskAnswer},
 	"task block":     {args: "<task>", summary: "Stop: the failed step (first line of stdin) and what is needed", run: runTaskBlock},
 	"task resolve":   {args: "<task>", summary: "Go on after a blocker, with what was done on stdin", run: runTaskResolve},
+	"task template":  {args: "<task>", summary: "Print the form for the result of a task", run: runTaskTemplate},
+	"task submit":    {args: "<task>", summary: "Give the result on stdin to the designer for review", run: runTaskSubmit},
+	"task reviews":   {summary: "List the results that wait for your review; outside tmux those of all sessions", run: runTaskReviews},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},

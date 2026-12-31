@@ -401,6 +401,8 @@ func runTaskShow(in invocation) (result, error) {
 	if start, ok := st.TaskStart(id); ok {
 		data["start"] = start
 	}
+	results := st.Results(id)
+	data["results"] = list(results)
 	return result{
 		data: data,
 		text: func(w io.Writer) {
@@ -434,6 +436,7 @@ func runTaskShow(in invocation) (result, error) {
 					writeQuoted(w, "Resolved by the "+string(b.Resolved.By), b.Resolved.Text)
 				}
 			}
+			writeResults(w, results, p.Version)
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
