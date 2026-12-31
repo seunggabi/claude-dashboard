@@ -16,6 +16,8 @@ const (
 	// defaultWait ends before the two minutes after which an agent's shell tool
 	// commonly kills a command.
 	defaultWait = 90 * time.Second
+	// maxWait is far from where adding to a time overflows.
+	maxWait = 24 * time.Hour
 	// waitStep is the time between two looks at the log.
 	waitStep = 500 * time.Millisecond
 )
@@ -65,8 +67,8 @@ func timeoutOption(args []string) (rest []string, timeout time.Duration, err err
 	if err != nil || !set {
 		return rest, defaultWait, err
 	}
-	if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 {
-		return nil, 0, Invalid("--timeout needs a time such as 90s or 10m, not %q", value)
+	if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 || timeout > maxWait {
+		return nil, 0, Invalid("--timeout needs a time such as 90s or 10m, at most 24h, not %q", value)
 	}
 	return rest, timeout, nil
 }
@@ -404,6 +406,7 @@ func runTaskShow(in invocation) (result, error) {
 		"version":         p.Version,
 		"newest":          p.Newest,
 		"condition_count": len(p.Version.Conditions),
+		"pruned":          t.Pruned,
 	}
 	if start, ok := st.TaskStart(id); ok {
 		data["start"] = start
@@ -414,6 +417,9 @@ func runTaskShow(in invocation) (result, error) {
 			fmt.Fprintf(w, "Task %s is %s, from %s to %s over link %s\n", t.ID, t.State, cell(t.Designer.Name), cell(t.Assignee.Name), t.Link)
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
+			}
+			if t.Pruned {
+				fmt.Fprintln(w, prunedNote)
 			}
 			if why := st.Rejection(id); why != "" {
 				writeQuoted(w, "Reason", why)

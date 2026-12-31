@@ -15,9 +15,9 @@ type threadReply struct {
 
 func TestThreadOfAQuestion(t *testing.T) {
 	s, repo := newProject(t)
-	must[linkReply](t, "link", "create", "design", "impl")
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("other", "claude", repo)
-	must[linkReply](t, "link", "create", "design", "other")
+	others := must[linkReply](t, "link", "create", "design", "other").Link
 	task := s.started(designText)
 	first, second := s.ask(task, "Which port?\x1b[1m"), s.ask(task, "And TLS?")
 	s.as("design", func() {
@@ -41,6 +41,30 @@ func TestThreadOfAQuestion(t *testing.T) {
 		})
 	}
 	s.as("other", func() { refuse(t, 4, "no part", "thread", first) })
+
+	// A task that was taken back, whose last record names no record it replies to.
+	back := s.newTask(strings.Replace(designText, "- B", "- D", 1)).ID
+	must[taskReply](t, "task", "cancel", back)
+	if got := must[threadReply](t, "thread", back).Records; len(got) != 2 || got[1].Kind != handoff.KindTaskCancel {
+		t.Errorf("got %+v", got)
+	}
+
+	// Whoever has the task now can read what was asked before.
+	store := projectStore(t)
+	user := handoff.Party{Role: handoff.RoleUser}
+	for _, d := range []handoff.Draft{
+		{Kind: "task.interrupt", Link: l.ID, Task: task, State: handoff.StateInterrupted, From: user},
+		{Kind: handoff.KindAssign, Link: others.ID, Task: task, From: user, To: handoff.Party{ID: others.Implementer.Instance, Name: "other", Role: handoff.RoleImplementer}},
+	} {
+		if _, err := store.Append(d, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.as("other", func() {
+		if got := must[threadReply](t, "thread", first).Records; len(got) != 2 {
+			t.Errorf("got %+v", got)
+		}
+	})
 	if text := plain(t, "thread", first); !strings.Contains(text, "| Which port?\\x1b[1m\n") || !strings.Contains(text, "| 8080\n") {
 		t.Errorf("got %s", text)
 	}

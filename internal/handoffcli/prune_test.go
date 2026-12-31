@@ -24,6 +24,7 @@ func newest(t *testing.T) string {
 type previewReply struct {
 	Plan    string       `json:"plan"`
 	Records []recordInfo `json:"records"`
+	Unread  int          `json:"unread"`
 }
 
 type pruneReply struct {
@@ -101,4 +102,42 @@ func TestPruneWhatWasShown(t *testing.T) {
 	if n := logSize(t); n != size {
 		t.Errorf("%d records are left of %d", n, size)
 	}
+}
+
+// What is left of a task that is done says that the rest was removed, and its
+// version stays used.
+func TestPruneATaskThatIsDone(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.newTask(designText)
+	s.as("impl", func() { must[acceptReply](t, "task", "accept", task.ID) })
+	impl := handoff.Party{ID: l.Implementer.Instance, Name: "impl", Role: handoff.RoleImplementer}
+	design := handoff.Party{ID: l.Designer.Instance, Name: "design", Role: handoff.RoleDesigner}
+	for _, d := range []handoff.Draft{
+		{Kind: "task.submit", Link: l.ID, Task: task.ID, State: handoff.StateSubmitted, From: impl, To: design},
+		{Kind: "task.approve", Link: l.ID, Task: task.ID, State: handoff.StateDone, From: design, To: impl},
+	} {
+		if _, err := projectStore(t).Append(d, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(5 * time.Millisecond)
+	if text := plain(t, "prune", "preview", "--older", "0d"); !strings.Contains(text, "2 of them, of tasks that are over, were never marked as read") {
+		t.Errorf("got %s", text)
+	}
+	plan := must[previewReply](t, "prune", "preview", "--older", "0d")
+	if len(plan.Records) != 2 || plan.Unread != 2 {
+		t.Fatalf("got %+v", plan)
+	}
+	must[pruneReply](t, "prune", "run", plan.Plan)
+	for _, args := range [][]string{{"task", "history", task.ID}, {"task", "show", task.ID}, {"thread", task.ID}} {
+		if text := plain(t, args...); !strings.Contains(text, "were removed by") {
+			t.Errorf("%v: %s", args, text)
+		}
+	}
+	s.as("design", func() {
+		if again := must[taskReply](t, "design", "send", task.Version); again.Created || again.Task.ID != task.ID || again.Task.State != handoff.StateDone {
+			t.Errorf("sent again: %+v", again)
+		}
+	})
 }

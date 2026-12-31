@@ -69,7 +69,7 @@ func runPrunePreview(in invocation) (result, error) {
 	}
 	records, name := infos(plan.Records), planName(plan)
 	return result{
-		data: map[string]any{"plan": name, "before": plan.Before, "records": records},
+		data: map[string]any{"plan": name, "before": plan.Before, "records": records, "unread": plan.Unread},
 		text: func(w io.Writer) {
 			before := plan.Before.Local().Format(time.DateTime)
 			if len(records) == 0 {
@@ -78,6 +78,9 @@ func runPrunePreview(in invocation) (result, error) {
 			}
 			writeRecords(w, records)
 			fmt.Fprintf(w, "%d records from before %s can be removed. Nothing was removed yet.\n", len(records), before)
+			if plan.Unread > 0 {
+				fmt.Fprintf(w, "%d of them, of tasks that are over, were never marked as read.\n", plan.Unread)
+			}
 			fmt.Fprintf(w, "Remove exactly these with: claude-dashboard handoff prune run %s\n", name)
 		},
 	}, nil
