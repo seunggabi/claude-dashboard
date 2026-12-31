@@ -84,8 +84,11 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 		t.Errorf("pane PIDs of a missing session = %v", got)
 	}
 	children := map[string][]ProcEntry{pid: {{PID: "999999999", Args: "claude"}}}
-	if c.HasClaudeProcess(ctx, target("cd-k2"), children) || !c.HasClaudeProcess(ctx, target("cd-k22"), children) {
-		t.Error("claude process found through the wrong name")
+	if got, err := c.HasClaudeProcess(ctx, target("cd-k2"), children); got || err == nil {
+		t.Errorf("claude process of a missing session: %v, %v", got, err)
+	}
+	if got, err := c.HasClaudeProcess(ctx, target("cd-k22"), children); !got || err != nil {
+		t.Errorf("no claude process: %v, %v", got, err)
 	}
 	if err := c.KillSession(ctx, "cd-k2"); err == nil {
 		t.Error("killing a missing session succeeded")

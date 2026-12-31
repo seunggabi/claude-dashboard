@@ -234,15 +234,16 @@ func orderPanePIDs(out string) []string {
 
 // HasClaudeProcess checks if the session at target (a session ID or what Target
 // returns) has a claude process in its active window's process trees.
-// procChildren maps each PID to its children ProcEntry values.
-func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) bool {
+// procChildren maps each PID to its children ProcEntry values. With an error it is
+// not known.
+func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) (bool, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}")
 	cmd.WaitDelay = pipeDelay
 	out, err := cmd.Output()
 	if err != nil {
-		return false
+		return false, fmt.Errorf("list-panes: %w", err)
 	}
 
 	// Check pane current command first (fast path), then the process tree of
@@ -254,10 +255,10 @@ func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildr
 			firstPID = pid
 		}
 		if strings.Contains(strings.ToLower(command), "claude") {
-			return true
+			return true, nil
 		}
 	}
-	return hasClaudeDescendant(firstPID, procChildren)
+	return hasClaudeDescendant(firstPID, procChildren), nil
 }
 
 // BuildProcChildren converts a flat pid->ppid map into a children lookup.

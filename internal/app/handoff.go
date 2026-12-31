@@ -77,7 +77,8 @@ func newHandoffLoader(client *tmux.Client) *handoffLoader {
 }
 
 // liveInstances asks tmux for its server and the instance IDs. It gives no
-// session an ID.
+// session an ID. It is only asked when there are sessions, so without an answer it
+// fails with tmux.ErrNoServer: none of them may be taken for ended then.
 func liveInstances(ctx context.Context, client *tmux.Client) (ui.HandoffLive, error) {
 	live := ui.HandoffLive{Sessions: map[string]string{}}
 	var err error
@@ -87,6 +88,9 @@ func liveInstances(ctx context.Context, client *tmux.Client) (ui.HandoffLive, er
 	out, err := client.ListSessions(ctx, "#{@cd_instance}|#{session_name}")
 	if err != nil {
 		return live, err
+	}
+	if live.Server == "" || out == "" {
+		return live, tmux.ErrNoServer
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if id, name, ok := strings.Cut(line, "|"); ok && handoff.ValidID(id) {
