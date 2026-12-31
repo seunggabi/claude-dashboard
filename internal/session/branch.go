@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -108,10 +109,38 @@ func GitChanges(dir string) (string, error) {
 		}
 		fmt.Fprintf(&b, "$ git %s\n%s\n", strings.Join(args[:2], " "), text)
 	}
-	if len(drivers) > 0 {
+	if drivers = usedFilters(ctx, base, off, drivers); len(drivers) > 0 {
 		fmt.Fprintf(&b, "note: git filters are not run here (%s); files they convert can show as changed.\n", printable(strings.Join(drivers, ", ")))
 	}
 	return b.String(), nil
+}
+
+// usedFilters returns those of the filter drivers that the attributes of a changed
+// file name. The drivers alone say little: git-lfs sets one for all repositories of
+// a user. When git cannot tell, it returns all of them.
+func usedFilters(ctx context.Context, base, env, drivers []string) []string {
+	if len(drivers) == 0 {
+		return nil
+	}
+	// A filter only matters where the file differs from the index.
+	names, truncated, err := gitOutput(ctx, env, append(base, "ls-files", "--modified", "-z", ":/")...)
+	if err == nil && !truncated && names == "" {
+		return nil
+	}
+	var out string
+	if err == nil && !truncated {
+		out, truncated, err = gitInput(ctx, names, env, append(base, "check-attr", "-z", "--stdin", "filter")...)
+	}
+	if err != nil || truncated {
+		return drivers
+	}
+	// Each file has three fields: its name, "filter" and the value.
+	fields := strings.Split(out, "\x00")
+	used := map[string]bool{}
+	for i := 2; i < len(fields); i += 3 {
+		used[fields[i]] = true
+	}
+	return slices.DeleteFunc(drivers, func(d string) bool { return !used[d] })
 }
 
 // maxGitOutput caps what one git call may put in the viewer.
@@ -120,11 +149,17 @@ const maxGitOutput = 2 << 20
 // gitOutput runs git and returns its output, stdout and stderr together. Past
 // maxGitOutput the output is cut, git is stopped and truncated is true.
 func gitOutput(ctx context.Context, env []string, args ...string) (out string, truncated bool, err error) {
+	return gitInput(ctx, "", env, args...)
+}
+
+// gitInput is gitOutput with input for the command.
+func gitInput(ctx context.Context, input string, env []string, args ...string) (out string, truncated bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	// No lock files, and no fetch of missing objects from a remote the repository names.
 	cmd.Env = append(append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"), env...)
+	cmd.Stdin = strings.NewReader(input)
 	// A child of git that outlives it would keep the pipe open.
 	cmd.WaitDelay = time.Second
 	w := &capWriter{stop: cancel}
