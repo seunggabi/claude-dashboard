@@ -46,6 +46,8 @@ func runTaskCancel(in invocation) (result, error) {
 				err = now.checkStated(st, t)
 			case seen.presence == sessionRunning:
 				err = Refused("session %s is still there: it has to stop and confirm the cancel of task %s", t.Assignee.Name, id)
+			case seen.silent:
+				err = Refused("cannot tell whether session %s has ended (%s): task %s stays as it is", t.Assignee.Name, seen.reason(), id)
 			case seen.presence == sessionUnknown:
 				err = Refused("cannot tell whether session %s has ended (%s): task %s stays as it is. If you know that it has ended, say so with %s", t.Assignee.Name, seen.reason(), id, implementerEnded)
 			}

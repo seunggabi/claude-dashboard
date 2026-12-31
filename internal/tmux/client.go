@@ -62,7 +62,7 @@ func NewClient() (*Client, error) {
 // that is not running has no sessions; any other failure is an error.
 func (c *Client) ListSessions(ctx context.Context, format string, more ...string) (string, error) {
 	// Only stdout is the list: tmux may warn on stderr and still succeed.
-	out, err := c.answered(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
+	out, err := c.query(ctx, append([]string{"list-sessions", "-F", format}, more...)...)
 	if errors.Is(err, ErrNoServer) {
 		return "", nil
 	}
@@ -74,22 +74,22 @@ func (c *Client) ListSessions(ctx context.Context, format string, more ...string
 // macOS does when too many clients wait.
 var ErrNoServer = errors.New("no tmux server answered")
 
-// answered is query with ErrNoServer for a server that did not answer.
-func (c *Client) answered(ctx context.Context, args ...string) (string, error) {
-	out, err := c.query(ctx, args...)
-	if err != nil && noServer(err) {
-		return "", fmt.Errorf("%w: %v", ErrNoServer, err)
-	}
-	return out, err
-}
+// ErrNoSocket is the ErrNoServer of a server that was never started here, or whose
+// socket was removed, as a reboot does. A server that ended by itself leaves its socket,
+// which looks like a busy one.
+var ErrNoSocket = fmt.Errorf("%w: it has no socket", ErrNoServer)
+
+// ErrHangs is returned when tmux did not end in time. It is no ErrNoServer: something is
+// there, so nothing may take it for an empty server.
+var ErrHangs = errors.New("tmux did not answer in time")
 
 // noServer reports whether a query failed only because no server is running.
 func noServer(err error) bool {
 	msg := err.Error() // holds what tmux wrote to stderr
-	return strings.Contains(msg, "no server running") ||
-		strings.Contains(msg, "No such file or directory") || // no socket yet
-		strings.Contains(msg, "no current client")
+	return strings.Contains(msg, "no server running") || noSocket(err) || strings.Contains(msg, "no current client")
 }
+
+func noSocket(err error) bool { return strings.Contains(err.Error(), "No such file or directory") }
 
 // serverArgs are the arguments every query starts with.
 func (c *Client) serverArgs() []string {
@@ -111,7 +111,7 @@ func (c *Client) RawSessions(ctx context.Context) ([]RawSession, error) {
 func (c *Client) answeredSessions(ctx context.Context) ([]RawSession, error) {
 	// One invocation: the server runs both commands with nothing in between,
 	// so it cannot restart and give an ID to another session in the middle.
-	output, err := c.answered(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)
+	output, err := c.query(ctx, "list-sessions", "-F", NameFormat, ";", "list-sessions", "-F", SessionFormat)
 	if err != nil {
 		return nil, err
 	}

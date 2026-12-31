@@ -669,10 +669,10 @@ func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 
 	s.tmux("kill-server")
 	stopped := must[linkReply](t, "link", "status", old.ID).Link
-	if stopped.State != handoff.LinkSuspended || !stopped.Designer.Gone || !stopped.Implementer.Gone {
+	if stopped.State != handoff.LinkSuspended || stopped.Designer.Gone || !stopped.Designer.Unknown || !stopped.Implementer.Unknown {
 		t.Errorf("without a server: %+v", stopped)
 	}
-	refuse(t, 5, `no session "design"`, "link", "confirm", old.ID)
+	refuse(t, 1, "tmux does not answer", "link", "confirm", old.ID) // no server at all
 
 	s.session("design", "codex", repo)
 	refuse(t, 5, `no session "impl"`, "link", "confirm", old.ID)

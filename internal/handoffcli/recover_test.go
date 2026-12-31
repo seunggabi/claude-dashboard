@@ -86,6 +86,9 @@ func TestServerRuns(t *testing.T) {
 		if got := serverRuns(on, "7-2"); got != want {
 			t.Errorf("%q: %v", on, got)
 		}
+		if got := serverRuns(on, ""); got != want && on != "7-1" { // whoever has pid 7 may be it
+			t.Errorf("%q, and no server answers: %v", on, got)
+		}
 	}
 }
 
@@ -304,7 +307,7 @@ func TestCopiedIDWithoutARecordedSession(t *testing.T) {
 	silent := func(what, want string) {
 		t.Helper()
 		err := genuine(context.Background(), st, caller)
-		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "take it away") || asError(err).Exit != exitFailure {
+		if err == nil || !strings.Contains(asError(err).Message, want) || strings.Contains(err.Error(), "take it away") || asError(err).Exit != exitFailure {
 			t.Errorf("%s: %v, want exit %d with %q", what, err, exitFailure, want)
 		}
 	}

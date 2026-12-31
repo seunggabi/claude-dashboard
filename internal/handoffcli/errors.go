@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/claude-dashboard/internal/tmux"
 )
 
 // Exit codes, as fixed in docs/handoff.md.
@@ -72,6 +73,8 @@ func Storage(format string, args ...any) *Error {
 func asError(err error) *Error {
 	var e *Error
 	switch {
+	case errors.Is(err, tmux.ErrNoServer), errors.Is(err, tmux.ErrHangs):
+		err = errNoAnswer
 	case errors.As(err, &e):
 		return &Error{Exit: e.Exit, Code: e.Code, Message: err.Error()}
 	case errors.Is(err, context.Canceled):
