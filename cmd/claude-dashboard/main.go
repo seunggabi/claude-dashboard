@@ -24,6 +24,20 @@ import (
 var version = "dev"
 
 func main() {
+	// Before anything that has an effect.
+	help, err := checkArgs(os.Args[1:])
+	if help {
+		printHelp()
+		os.Exit(0)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v (see claude-dashboard --help)\n", err)
+		if os.Args[1] == "hook" {
+			os.Exit(1) // Claude Code takes 2 from a hook as an order to stop
+		}
+		os.Exit(2)
+	}
+
 	// Claude Code hooks call this on every tool use: do nothing else first.
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		if len(os.Args) > 2 {
@@ -84,11 +98,15 @@ func main() {
 			fmt.Print(app.StatusSummary())
 			os.Exit(0)
 		case "attach":
-			if len(os.Args) < 3 {
+			args := os.Args[2:]
+			if len(args) > 0 && args[0] == "--" {
+				args = args[1:]
+			}
+			if len(args) == 0 {
 				fmt.Fprintln(os.Stderr, "Usage: claude-dashboard attach <session-name>")
 				os.Exit(1)
 			}
-			if err := app.ExecAttach(os.Args[2]); err != nil {
+			if err := app.ExecAttach(args[0]); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
@@ -136,6 +154,40 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// checkArgs reports whether the arguments ask for help, and refuses options that
+// their command does not have. After "--" nothing is an option. "new" gives the
+// options it does not know to the agent, and "handoff" checks its own.
+func checkArgs(args []string) (help bool, err error) {
+	if len(args) == 0 || args[0] == "handoff" {
+		return false, nil
+	}
+	command, unknown := args[0], ""
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		switch a := args[i]; {
+		case a == "--help" || a == "-h":
+			return true, nil
+		case command == "new" && a == "--args":
+			i++ // its value is for the agent
+		case command == "new" || !strings.HasPrefix(a, "-"):
+		case i == 0 && (a == "--version" || a == "-v"):
+		case command == "setup" && a == "--dry-run":
+		case unknown == "":
+			unknown = a
+		}
+	}
+	if unknown != "" {
+		return false, fmt.Errorf("unknown option %q", unknown)
+	}
+	if command == "setup" {
+		for _, a := range args[1:] {
+			if a != "--dry-run" {
+				return false, fmt.Errorf("setup takes no argument %q", a)
+			}
+		}
+	}
+	return false, nil
 }
 
 // runHook records a Claude Code hook state on the tmux session running this
@@ -214,6 +266,9 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 		switch args[i] {
 		case "--path":
 			if i+1 < len(args) {
+				if strings.HasPrefix(args[i+1], "-") {
+					return opts, fmt.Errorf("--path needs a directory, not %q (write ./%s for a directory with that name)", args[i+1], args[i+1])
+				}
 				opts.Path = args[i+1]
 				i++
 			}
@@ -341,7 +396,7 @@ Usage:
   claude-dashboard status                              Print waiting/active counts for the tmux status bar
   claude-dashboard hook STATE                          Record active/waiting/idle from a Claude Code hook
   claude-dashboard --version                           Show version
-  claude-dashboard --help                              Show this help
+  claude-dashboard --help                              Show this help (also -h, and after any command)
 
 New Session Options:
   --name <name>        Session name, in any position (same as NAME)
@@ -351,6 +406,10 @@ New Session Options:
   --dry-run            Print the name, path, CLI, command and whether it would create or attach; change nothing
   -- <words>           Pass every word after -- to the agent unchanged
   NAME goes first or right after --path/--cli, before any agent option.
+  Other options go to the agent; its own help: new -- --help
+
+Names that start with a dash:
+  new --name=-x        attach -- -x        new --path ./-dir
 
 Keybindings:
   enter   Attach to session
