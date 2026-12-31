@@ -13,6 +13,9 @@ import (
 
 // "cd-p " and "cd-p" are different sessions, as are "dir " and "dir".
 func TestListingKeepsSpaces(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	for _, name := range []string{"cd-p ", " cd-p", "  "} {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t)
@@ -39,6 +42,9 @@ func TestListingKeepsSpaces(t *testing.T) {
 // A restarted server numbers its sessions from the start again, so names and
 // paths taken from two servers must never be put together.
 func TestListingAcrossARestart(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	realTmux, err := exec.LookPath("tmux")
 	if err != nil {
 		realTmux = "tmux"

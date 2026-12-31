@@ -19,6 +19,9 @@ type historyReply struct {
 }
 
 func TestHistoryAfterARestart(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.started(designText)

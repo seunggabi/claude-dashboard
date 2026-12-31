@@ -10,6 +10,9 @@ import (
 )
 
 func TestReassignRefusesTheOldImplementer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	first := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("next", "claude", repo)
@@ -76,6 +79,9 @@ func TestReassignRefusesTheOldImplementer(t *testing.T) {
 // The old implementer reports while the user takes the task away: what comes after
 // the assignment is not stored.
 func TestReassignWhileTheOldImplementerWrites(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	s.session("next", "claude", repo)
@@ -108,6 +114,9 @@ func TestReassignWhileTheOldImplementerWrites(t *testing.T) {
 }
 
 func TestDesignerReconnects(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	waiting, blocked := s.started(designText), s.started(other("C"))
@@ -147,6 +156,9 @@ func TestDesignerReconnects(t *testing.T) {
 
 // An accepted task on a closed link goes on over a new one.
 func TestTaskOfAClosedLinkGoesOn(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	going, cancelled := s.started(designText), s.started(other("C"))
@@ -168,6 +180,9 @@ func TestTaskOfAClosedLinkGoesOn(t *testing.T) {
 
 // Work that was handed in goes to a new implementer only when the old one is gone.
 func TestSubmittedTaskGetsANewImplementer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	s.session("next", "claude", repo)

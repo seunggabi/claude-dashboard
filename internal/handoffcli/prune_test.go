@@ -32,6 +32,9 @@ type pruneReply struct {
 }
 
 func TestPruneWhatWasShown(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	design := func(condition string) string { return strings.Replace(designText, "- B", "- "+condition, 1) }
@@ -107,6 +110,9 @@ func TestPruneWhatWasShown(t *testing.T) {
 // What is left of a task that is done says that the rest was removed, and its
 // version stays used.
 func TestPruneATaskThatIsDone(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.newTask(designText)

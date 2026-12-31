@@ -14,6 +14,9 @@ type threadReply struct {
 }
 
 func TestThreadOfAQuestion(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("other", "claude", repo)

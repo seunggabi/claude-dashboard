@@ -178,6 +178,9 @@ func tree(t *testing.T, dir string) map[string]string {
 }
 
 func TestNothingWorksBeforeEnable(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	repo := newRepo(t, "repo")
 	t.Chdir(repo)
@@ -226,6 +229,9 @@ func TestNothingWorksBeforeEnable(t *testing.T) {
 }
 
 func TestDisableKeepsLinks(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	must[any](t, "disable")
@@ -237,6 +243,9 @@ func TestDisableKeepsLinks(t *testing.T) {
 }
 
 func TestLinkCreateTwice(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	first := must[linkReply](t, "link", "create", "design", "impl")
 	if !first.Created || first.Link.State != handoff.LinkActive || first.Link.Designer.Gone || first.Link.Implementer.Gone {
@@ -261,6 +270,9 @@ func TestLinkCreateTwice(t *testing.T) {
 }
 
 func TestLinkRoles(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	s.session("both", "codex", repo)
 	s.tmux("new-window", "-d", "-t", "=both:", s.agent("claude"))
@@ -297,6 +309,9 @@ func TestLinkRoles(t *testing.T) {
 }
 
 func TestLinkNeedsOneRepository(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	worktree := filepath.Join(filepath.Dir(repo), "worktree")
 	gitRun(t, repo, "worktree", "add", "-q", worktree)
@@ -320,6 +335,9 @@ func TestLinkNeedsOneRepository(t *testing.T) {
 }
 
 func TestStatusIsTheSameFromBothSides(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	made := must[linkReply](t, "link", "create", "design", "impl").Link
 	seen := map[string]linkInfo{}
@@ -361,6 +379,9 @@ func TestStatusIsTheSameFromBothSides(t *testing.T) {
 }
 
 func TestClosedLinkRefusesDeliveries(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	me := l.Designer.Instance
@@ -391,6 +412,9 @@ func TestClosedLinkRefusesDeliveries(t *testing.T) {
 }
 
 func TestPauseAndResume(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	s.session("impl2", "claude", repo)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
@@ -422,6 +446,9 @@ func TestPauseAndResume(t *testing.T) {
 
 // Closing and linking again must not end the user's pause.
 func TestSessionCannotCloseAPausedLink(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	must[linkReply](t, "link", "pause", l.ID)
@@ -449,6 +476,9 @@ func TestSessionCannotCloseAPausedLink(t *testing.T) {
 }
 
 func TestSeveralImplementers(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	s.session("impl2", "claude", repo)
 	one := must[linkReply](t, "link", "create", "design", "impl").Link
@@ -505,6 +535,9 @@ func TestSeveralImplementers(t *testing.T) {
 }
 
 func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	old := must[linkReply](t, "link", "create", "design", "impl").Link
 	store := projectStore(t)
@@ -574,6 +607,9 @@ func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 }
 
 func TestSessionsCannotEnable(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	repo := newRepo(t, "repo")
 	t.Chdir(repo)
@@ -589,6 +625,9 @@ func TestSessionsCannotEnable(t *testing.T) {
 
 // With real processes: who can turn handoff off, and who cannot.
 func TestOnlyTheUserIsTheUser(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	self, err := os.Executable()
 	if err != nil {
@@ -636,6 +675,9 @@ func TestOnlyTheUserIsTheUser(t *testing.T) {
 }
 
 func TestHalfATmuxEnvironmentIsNobody(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	env := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
 	for name, value := range map[string]string{"TMUX": env, "TMUX_PANE": "%0"} {
@@ -648,6 +690,9 @@ func TestHalfATmuxEnvironmentIsNobody(t *testing.T) {
 // On the same server a confirmation goes by the ID of a session, not by a name
 // that another session has taken since.
 func TestConfirmOnTheSameServer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log")
@@ -677,6 +722,9 @@ func TestConfirmOnTheSameServer(t *testing.T) {
 }
 
 func TestSessionWithoutADirectoryIsNotLinked(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	store := projectStore(t)
 	now, err := look(t.Context())
@@ -697,6 +745,9 @@ func TestSessionWithoutADirectoryIsNotLinked(t *testing.T) {
 }
 
 func TestOneBadInstanceIDStopsNobodyElse(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("bad", "claude", repo)
@@ -710,6 +761,9 @@ func TestOneBadInstanceIDStopsNobodyElse(t *testing.T) {
 
 // A mailbox that cannot be used is a storage failure that names the file.
 func TestUnusableMailbox(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	store := projectStore(t)
 	log := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", store.ProjectID(), "log")
@@ -726,6 +780,9 @@ func TestUnusableMailbox(t *testing.T) {
 }
 
 func TestEnableNamesTheProject(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newServer(t)
 	repo := newRepo(t, "repo")
 	t.Chdir(repo)

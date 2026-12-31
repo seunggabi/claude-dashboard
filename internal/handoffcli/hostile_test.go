@@ -18,6 +18,9 @@ const hostile = "\x1b[2J\x1b]52;c;RVZJTA==\x07\x1b]0;x\x1b\\\u009b31m\u202e\r $(
 
 // Every command is given or shows such text, in text and in JSON.
 func TestHostileTextInEveryCommand(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	real, err := exec.LookPath("tmux")
 	if err != nil {

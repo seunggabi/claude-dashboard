@@ -11,6 +11,9 @@ import (
 )
 
 func TestNewCommandsRefuseBadInput(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newProject(t)
 	id := handoff.NewID()
 	for _, args := range [][]string{
@@ -40,6 +43,9 @@ func TestNewCommandsRefuseBadInput(t *testing.T) {
 }
 
 func TestDamagedRecordsAreNamed(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	first := message(t, l.ID, handoff.RoleDesigner, "", "one")

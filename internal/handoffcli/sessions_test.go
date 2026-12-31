@@ -36,6 +36,9 @@ func listSessions(t *testing.T) []sessionInfo {
 }
 
 func TestSessionsWithoutServer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	newServer(t)
 	if got := listSessions(t); len(got) != 0 {
 		t.Fatalf("got %+v", got)
@@ -43,6 +46,9 @@ func TestSessionsWithoutServer(t *testing.T) {
 }
 
 func TestSessions(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	// Paths must survive a locale that is not UTF-8.
 	t.Setenv("LANG", "C")

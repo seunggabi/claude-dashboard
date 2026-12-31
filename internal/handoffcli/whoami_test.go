@@ -25,6 +25,9 @@ func whoami(t *testing.T) callerInfo {
 }
 
 func TestWhoami(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	s.tmux("new-session", "-d", "-s", "k2", s.agent("codex"))
 	s.tmux("new-window", "-d", "-t", "=k2:", "sleep 600")
@@ -84,6 +87,9 @@ func TestWhoami(t *testing.T) {
 // A pane ID and $TMUX outlive their server, and a new server numbers its panes
 // from the start again.
 func TestWhoamiStaleServer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	s.tmux("new-session", "-d", "-s", "old", s.agent("claude"))
 	env := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
@@ -113,6 +119,9 @@ func TestWhoamiStaleServer(t *testing.T) {
 // The pane is looked up on the server of $TMUX, not on the default one. tmux by
 // itself cuts the socket path in $TMUX at the first ",".
 func TestWhoamiAsksTheServerInTMUX(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s := newServer(t)
 	s.tmux("new-session", "-d", "-s", "default", s.agent("claude"))
 	other := filepath.Join(os.Getenv("HOME"), "a,b")

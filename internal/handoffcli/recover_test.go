@@ -26,6 +26,9 @@ func showsImplementer(t *testing.T, task string, want presence) {
 }
 
 func TestImplementerIsGone(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.started(designText)

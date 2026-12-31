@@ -13,6 +13,9 @@ import (
 
 // Without an answer from the right tmux server a session is not taken for gone.
 func TestGoneIsNotGuessed(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.started(designText)
@@ -57,6 +60,9 @@ func TestGoneIsNotGuessed(t *testing.T) {
 }
 
 func TestCancelAfterTheStart(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.started(designText)
@@ -120,6 +126,9 @@ func TestCancelAfterTheStart(t *testing.T) {
 }
 
 func TestCancelWithoutTheImplementer(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task, stopped := s.started(designText), s.started(other("C"))
@@ -149,6 +158,9 @@ func TestCancelWithoutTheImplementer(t *testing.T) {
 
 // Git that fails must not keep a task from its end.
 func TestStopWithoutGit(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.started(designText)

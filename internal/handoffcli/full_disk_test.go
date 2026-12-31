@@ -37,6 +37,9 @@ func fullDisk(t *testing.T, f func()) {
 // Every command that stores something fails on a full disk, names its step and
 // task but no text, leaves the mailbox as it was, and works when it is repeated.
 func TestEveryCommandOnAFullDisk(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	mailbox := filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff")
 	const secret = "secret step\nsecret rest"

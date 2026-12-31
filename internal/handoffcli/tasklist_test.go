@@ -43,6 +43,9 @@ func backdate(t *testing.T, id string, by time.Duration) {
 }
 
 func TestLateTasksAreOnlyShown(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	if text := plain(t, "task", "list"); text != "No open tasks.\n" {

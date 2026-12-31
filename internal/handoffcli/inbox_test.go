@@ -58,6 +58,9 @@ func message(t *testing.T, link string, role handoff.Role, replyTo, body string)
 }
 
 func TestInboxOfEachCaller(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, repo := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	s.session("other", "claude", repo)
@@ -136,6 +139,9 @@ func TestInboxOfEachCaller(t *testing.T) {
 }
 
 func TestInboxPagesWhileRecordsArrive(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	const n = 24
@@ -184,6 +190,9 @@ func TestInboxPagesWhileRecordsArrive(t *testing.T) {
 }
 
 func TestInboxWaitEnds(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	refuse(t, 4, "only a session", "inbox", "wait")
@@ -226,6 +235,9 @@ func TestInboxWaitEnds(t *testing.T) {
 
 // A record that arrives at any moment around the start of a wait ends it.
 func TestInboxWaitMissesNothing(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	after := uint64(0)
@@ -247,6 +259,9 @@ func TestInboxWaitMissesNothing(t *testing.T) {
 
 // The designer learns about a question by waiting, reads it and answers it.
 func TestDesignerWaitsForAQuestion(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	must[linkReply](t, "link", "create", "design", "impl")
 	task := s.started(designText)
@@ -283,6 +298,9 @@ func TestDesignerWaitsForAQuestion(t *testing.T) {
 // A damaged file cannot be marked as read, so it must not end a wait. Neither may a
 // locked mailbox hold it.
 func TestInboxWaitWithDamageAndALock(t *testing.T) {
+	if alone(t) {
+		return
+	}
 	s, _ := newProject(t)
 	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	task := s.started(designText)
