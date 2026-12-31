@@ -107,7 +107,7 @@ func treeChanges(ctx context.Context, top, base, head string) (map[string]treeCh
 		if len(info) != 5 || i+1 == len(parts) {
 			return nil, errors.New("git diff-tree: unexpected output")
 		}
-		changes[parts[i+1]] = treeChange{before: info[4] != "A", after: info[4] != "D", submodule: info[1] == "160000" || info[0] == "160000" && info[4] == "D"}
+		changes[parts[i+1]] = treeChange{before: info[4] != "A", after: info[4] != "D", submodule: info[0] == "160000" || info[1] == "160000"}
 	}
 	return changes, nil
 }

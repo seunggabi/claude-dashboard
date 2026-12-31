@@ -53,7 +53,7 @@ func TestFormOfALargeDesign(t *testing.T) {
 	var conditions, commands []string
 	for i := range maxConditions {
 		conditions = append(conditions, fmt.Sprintf("%d %s", i, strings.Repeat("한", 300)))
-		commands = append(commands, fmt.Sprintf("run %d %s", i, strings.Repeat("x", 100)))
+		commands = append(commands, fmt.Sprintf("run %d %s", i, strings.Repeat("x", 250)))
 	}
 	body := strings.Replace(designBody("g", []string{"a"}, conditions), "go test ./...", strings.Join(commands, "\n")+"\nlast \\", 1)
 	v := mustSave(t, s, DesignInput{From: designer, Dir: dir, Body: body})
@@ -69,7 +69,7 @@ func TestFormOfALargeDesign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Evidence) != maxConditions || len(f.Tests) < 100 || len(f.Tests)+len(f.NotReported) != maxConditions+1 || f.NotReported[len(f.NotReported)-1] != "last" {
+	if len(f.Evidence) != maxConditions || len(f.Tests) < 30 || len(f.Tests)+len(f.NotReported) != maxConditions+1 || f.NotReported[len(f.NotReported)-1] != "last" {
 		t.Errorf("%d conditions, %d commands, %d not reported", len(f.Evidence), len(f.Tests), len(f.NotReported))
 	}
 }

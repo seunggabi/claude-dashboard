@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -197,6 +198,54 @@ func TestApproveWhatWasSubmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := mustState(t, s).Approved(task.ID); got == nil || *got != (ResultApproval{r.ID, r.Version, head, true, "no_hash"}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// A list that has no room for all files still notices a change of the others.
+func TestApproveWithFilesThatAreNotListed(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	last := ""
+	for i := range 1500 {
+		last = fmt.Sprintf("%04d%s", i, strings.Repeat("x", 200))
+		write(t, "1", in.Dir, last)
+	}
+	give := func() Result {
+		t.Helper()
+		r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Files.NotListed == 0 {
+			t.Fatal("all files are listed")
+		}
+		return r
+	}
+	r := give()
+	write(t, "2", in.Dir, last)
+	if _, err := approve(s, r.ID, l.Designer, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "so: \"a file that is not listed\";") {
+		t.Errorf("got %v", err)
+	}
+	write(t, "1", in.Dir, last)
+	if _, err := approve(s, r.ID, l.Designer, ""); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestApproveWithHiddenFiles(t *testing.T) {
+	s, l, in, task := startedTask(t)
+	write(t, "1", in.Dir, "hidden")
+	git(t, in.Dir, "add", "hidden")
+	git(t, in.Dir, "commit", "-q", "-m", "x")
+	git(t, in.Dir, "update-index", "--skip-worktree", "hidden")
+	r, _, err := submit(s, l, l.Implementer, task.ID, in.Dir, filledForm(t, s, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(s, r.ID, l.Designer, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustState(t, s).Approved(task.ID); got == nil || got.Unknown != "hidden_files" {
 		t.Errorf("got %+v", got)
 	}
 }

@@ -194,6 +194,23 @@ func TestFilesThatGitDoesNotLookAt(t *testing.T) {
 	}
 }
 
+func TestFiltersOfAResult(t *testing.T) {
+	userFilter(t)
+	dir := repo(t, t.TempDir(), "r")
+	write(t, "*.bin filter=lfs\n", dir, ".gitattributes")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "attributes")
+	top, start := startAt(t, dir)
+	write(t, "1", dir, "a.txt")
+	if f := filesSince(t, top, start); f.Filters {
+		t.Error("no file uses a filter")
+	}
+	write(t, "1", dir, "a.bin")
+	if f := filesSince(t, top, start); !f.Filters {
+		t.Error("a file uses a filter")
+	}
+}
+
 func TestSubmoduleAndDirectoryReplacedByAFile(t *testing.T) {
 	base := t.TempDir()
 	lib := repo(t, base, "lib")

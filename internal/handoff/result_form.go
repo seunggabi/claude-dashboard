@@ -170,9 +170,6 @@ func designCommands(section string) []string {
 		add(part + text)
 		part = ""
 	}
-	if part != "" {
-		add(part)
-	}
 	for _, it := range listItems(lines) {
 		if c, rest, err := it.quoted(); err == nil && rest == "" {
 			add(c)

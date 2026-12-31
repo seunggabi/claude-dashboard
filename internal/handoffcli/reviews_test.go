@@ -203,6 +203,7 @@ func TestResultForAnOlderDesign(t *testing.T) {
 	must[versionReply](t, "design", "approve", newer.ID)
 	s.as("design", func() {
 		refuse(t, 4, "new conditions c3", "task", "approve", r.ID)
+		refuse(t, 4, "task cancel "+id, "task", "approve", r.ID)
 		text := plain(t, "task", "show", id)
 		if !strings.Contains(text, "but "+newer.ID+" was approved since. Changes in the design:\nDone conditions:\n  + c3  C\n") {
 			t.Errorf("got %s", text)

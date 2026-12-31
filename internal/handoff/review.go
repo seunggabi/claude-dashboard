@@ -246,14 +246,15 @@ func (s *Store) asSubmitted(ctx context.Context, st *State, in ApproveInput) (Re
 		switch {
 		case f.Unknown:
 			out.Unknown = "no_hash"
-		case same: // one of the lists had less room
+		case same || f.Before == nil && result.Files.NotListed > 0 || f.After == nil && now.NotListed > 0:
+			// There may have been no room for it in one of the lists.
 		case !out.Confirmed || f.After != nil && (f.After.Uncommitted || !f.After.Committed):
 			loose = append(loose, f.Path)
 		default:
 			committed = append(committed, f.Path)
 		}
 	}
-	if len(loose)+len(committed) == 0 && !same {
+	if !same && (len(loose)+len(committed) == 0 || result.Files.NotListed+now.NotListed > 0) {
 		loose = append(loose, "a file that is not listed")
 	}
 	if len(loose) > 0 {
