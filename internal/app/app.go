@@ -51,6 +51,12 @@ type Model struct {
 	sessions []session.Session
 	cfg      *config.Config
 
+	// Only one query for the sessions runs at a time. stopRefresh ends it and is nil
+	// while none runs, refreshSeq counts them, and listedAt is when the list was read.
+	stopRefresh context.CancelFunc
+	refreshSeq  int
+	listedAt    time.Time
+
 	// UI state
 	view         View
 	cursor       int
@@ -87,7 +93,11 @@ type Model struct {
 type SessionsMsg struct {
 	Sessions []session.Session
 	Err      error
+	Seq      int // query it is the result of
 }
+
+// refreshMsg asks for a query unless one is running.
+type refreshMsg struct{}
 
 // KillMsg signals session was killed.
 type KillMsg struct {
@@ -138,7 +148,7 @@ func New() (Model, error) {
 // Init implements tea.Model.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
-		m.refreshSessions,
+		func() tea.Msg { return refreshMsg{} },
 		monitor.TickCmd(m.cfg.RefreshInterval),
 	)
 }
@@ -155,7 +165,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case monitor.TickMsg:
-		cmds := []tea.Cmd{m.refreshSessions, monitor.TickCmd(m.cfg.RefreshInterval)}
+		cmds := []tea.Cmd{m.startRefresh(false), monitor.TickCmd(m.cfg.RefreshInterval)}
 		if m.view == ViewOverview {
 			cmds = append(cmds, m.startSummaries())
 		}
@@ -166,12 +176,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingSummaries = false
 		return m, nil
 
+	case refreshMsg:
+		cmd := m.startRefresh(false)
+		return m, cmd
+
 	case SessionsMsg:
-		if msg.Err != nil {
-			m.err = msg.Err
-		} else {
-			m.sessions = msg.Sessions
+		if msg.Seq < m.refreshSeq {
+			return m, nil // a newer query was started since
 		}
+		m.stopRefresh = nil
+		switch {
+		case msg.Err == nil:
+			if m.listedAt.IsZero() {
+				m.err = nil // of queries that failed before the first list
+			}
+			m.sessions, m.listedAt = msg.Sessions, time.Now()
+		case m.listedAt.IsZero():
+			m.sessions, m.err = msg.Sessions, msg.Err
+		} // else the last good list stays, and View says when it is old
 		m.clampCursor()
 		return m, nil
 
@@ -179,7 +201,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.err = msg.Err
 		}
-		return m, m.refreshSessions
+		cmd := m.startRefresh(true)
+		return m, cmd
 
 	case CreateMsg:
 		if msg.Err != nil {
@@ -187,7 +210,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.view = ViewDashboard
-		return m, m.refreshSessions
+		cmd := m.startRefresh(true)
+		return m, cmd
 
 	case LogsMsg:
 		// A slow load must not land in a log view opened after it.
@@ -339,7 +363,8 @@ func (m Model) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterText.SetValue(m.filterQuery)
 		return m, m.filterText.Focus()
 	case "r":
-		return m, m.refreshSessions
+		cmd := m.startRefresh(false)
+		return m, cmd
 	case "?":
 		m.view = ViewHelp
 	case "o":
@@ -359,8 +384,8 @@ func (m Model) handleOverviewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "k", "down", "j", "enter", "q":
 		return m.handleDashboardKey(msg)
 	case "r":
-		cmd := m.startSummaries()
-		return m, tea.Batch(m.refreshSessions, cmd)
+		refresh, summaries := m.startRefresh(false), m.startSummaries()
+		return m, tea.Batch(refresh, summaries)
 	}
 	return m, nil
 }
@@ -486,7 +511,7 @@ func (m Model) View() string {
 	// Title bar
 	title := styles.Title.Render(" claude-dashboard ")
 	ver := lipgloss.NewStyle().Foreground(styles.ColorMuted).Render(Version)
-	b.WriteString(title + " " + ver + "\n")
+	b.WriteString(title + " " + ver + m.oldNotice(lipgloss.Width(title+" "+ver)) + "\n")
 
 	// Error
 	if m.err != nil {
@@ -645,9 +670,41 @@ func (m Model) visibleSessionRows() int {
 
 // Commands
 
-func (m Model) refreshSessions() tea.Msg {
-	sessions, err := m.manager.List(context.Background())
-	return SessionsMsg{Sessions: sessions, Err: err}
+// refreshTimeout ends a query that hangs. The next tick starts another one.
+var refreshTimeout = 20 * time.Second
+
+// startRefresh starts a query for the sessions unless one is running. After a
+// change (now) that one is given up instead: it may not have seen the change.
+func (m *Model) startRefresh(now bool) tea.Cmd {
+	if m.stopRefresh != nil {
+		if !now {
+			return nil
+		}
+		m.stopRefresh()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	m.stopRefresh = cancel
+	m.refreshSeq++
+	manager, seq := m.manager, m.refreshSeq
+	return func() tea.Msg {
+		defer cancel()
+		sessions, err := manager.List(ctx)
+		return SessionsMsg{Sessions: sessions, Err: err, Seq: seq}
+	}
+}
+
+// oldNotice says how old the list is when the queries take long or fail. used is
+// how much of the title line is taken.
+func (m Model) oldNotice(used int) string {
+	age := time.Since(m.listedAt)
+	if m.listedAt.IsZero() || age < max(10*time.Second, 3*m.cfg.RefreshInterval) {
+		return ""
+	}
+	text := fmt.Sprintf("  list is %s old", age.Truncate(time.Second))
+	if used+len(text) > m.width {
+		return ""
+	}
+	return styles.Waiting.Render(text)
 }
 
 func (m Model) killSessions(names []string) tea.Cmd {
@@ -773,6 +830,9 @@ func Run() error {
 		}
 
 		model := result.(Model)
+		if model.stopRefresh != nil {
+			model.stopRefresh()
+		}
 		if model.attachTarget == "" {
 			return nil // Normal quit
 		}
@@ -910,7 +970,10 @@ func computeStatusSummary() string {
 	if err != nil {
 		return ""
 	}
-	sessions, err := session.NewManager(client).List(context.Background())
+	// The other status lines wait for this one, see StatusSummary.
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	defer cancel()
+	sessions, err := session.NewManager(client).List(ctx)
 	if err != nil {
 		return ""
 	}

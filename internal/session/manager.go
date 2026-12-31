@@ -106,7 +106,7 @@ func (m *Manager) SessionAgent(ctx context.Context, name string) (string, error)
 	if err != nil || len(panePIDs) == 0 {
 		return "", fmt.Errorf("cannot read the panes of session %s", name)
 	}
-	procTable := monitor.GetProcessTable()
+	procTable := monitor.GetProcessTable(ctx)
 	if len(procTable) == 0 {
 		return "", fmt.Errorf("cannot tell which CLI session %s runs: ps failed", name)
 	}

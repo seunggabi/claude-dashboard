@@ -1,7 +1,9 @@
 package session
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"os/exec"
 	"path"
 	"slices"
@@ -38,15 +40,19 @@ func NewDetector(client *tmux.Client) *Detector {
 }
 
 // Detect finds all Claude sessions: tmux sessions first, then Claude processes
-// running in plain terminals.
+// running in plain terminals. With an error the list may lack sessions.
 func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 	// One process table per refresh, shared by every step below.
-	procTable := monitor.GetProcessTable()
+	procTable, err := monitor.ReadProcessTable(ctx)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil, err
+	}
 
 	var sessions []Session
 
 	// A tmux failure (e.g. no server running) still leaves terminal sessions to report.
-	if raws, err := d.client.RawSessions(ctx); err == nil && len(raws) > 0 {
+	raws, listErr := d.client.RawSessions(ctx)
+	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
 
 		for _, raw := range raws {
@@ -88,7 +94,7 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 			panePIDs[s.PID] = true
 		}
 	}
-	sessions = append(sessions, terminalSessions(procTable, panePIDs)...)
+	sessions = append(sessions, terminalSessions(ctx, procTable, panePIDs)...)
 
 	for i := range sessions {
 		sessions[i].Branch = gitBranch(sessions[i].Path)
@@ -99,12 +105,13 @@ func (d *Detector) Detect(ctx context.Context) ([]Session, error) {
 		}
 	}
 
-	return sessions, nil
+	// Calls that were cut short above left something out.
+	return sessions, cmp.Or(ctx.Err(), listErr)
 }
 
 // terminalSessions finds Claude processes running outside the tmux sessions
 // identified by panePIDs.
-func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Session {
+func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs map[string]bool) []Session {
 	var sessions []Session
 	for _, p := range table {
 		agent := agentOf(p.Args)
@@ -129,7 +136,7 @@ func terminalSessions(table monitor.ProcessTable, panePIDs map[string]bool) []Se
 		}
 
 		// Get working directory via lsof
-		cwd := getProcessCWD(p.PID)
+		cwd := getProcessCWD(ctx, p.PID)
 		project := ""
 		if cwd != "" {
 			project = path.Base(cwd)
@@ -171,7 +178,7 @@ func hasAncestorIn(pid string, table monitor.ProcessTable, set map[string]bool) 
 
 // getProcessCWD gets the current working directory of a process.
 // Results are cached with a 10-second TTL to avoid repeated lsof calls.
-func getProcessCWD(pid string) string {
+func getProcessCWD(ctx context.Context, pid string) string {
 	cwdCacheMu.Lock()
 	if entry, ok := cwdCache[pid]; ok && time.Now().Before(entry.expires) {
 		cwdCacheMu.Unlock()
@@ -179,8 +186,12 @@ func getProcessCWD(pid string) string {
 	}
 	cwdCacheMu.Unlock()
 
-	cmd := exec.Command("lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")
+	cmd := exec.CommandContext(ctx, "lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "" // not known, so not cached
+	}
 	result := ""
 	if err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
