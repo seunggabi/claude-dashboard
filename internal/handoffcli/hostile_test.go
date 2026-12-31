@@ -186,7 +186,7 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	for _, verb := range []string{"pause", "resume", "confirm", "close"} {
 		do("", "", "link", verb, l.ID)
 	}
-	for _, args := range [][]string{{"sessions"}, {"whoami"}, {"disable"}, {"enable"}} {
+	for _, args := range [][]string{{"sessions"}, {"whoami"}, {"guide", "designer"}, {"disable"}, {"enable"}} {
 		do("", "", args...)
 	}
 	// The same text in the place of an argument.
@@ -205,7 +205,7 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	// These show no text of a record. Every other command has to have shown some, or
 	// this proves nothing about it.
 	quiet := []string{
-		"enable", "disable", "whoami", "sessions", "inbox ack", "inbox list", "inbox wait", "design template", "design send",
+		"enable", "disable", "whoami", "sessions", "guide", "inbox ack", "inbox list", "inbox wait", "design template", "design send",
 		"task reviews", "task revise", "task answer", "task ask", "task assign", "task block", "task history",
 		"task interrupt", "task list", "task progress", "task reject", "task resolve", "prune preview",
 		"prune run", "link create", "link status", "link confirm", "link pause", "link resume", "link close",
