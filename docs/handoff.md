@@ -139,6 +139,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   readable in every state.
 - **Gone:** a session whose instance ID is not on the running tmux server has
   ended. Its link stays as it is, but nothing can be sent to that session.
+  For the recovery of a task that is stricter: a session has ended only when tmux
+  answered and does not have its ID, on the server on which the session was linked,
+  or when that server no longer runs. When no server answers, when the caller is on
+  another server, or when a session has an unusable ID, it is *unknown*, and nothing
+  that needs a session to be gone is done.
 
 ### Links in the log
 
@@ -410,10 +415,31 @@ a session, so without an instance ID. One table in code holds this, checked unde
     then accepts it. An implementer cannot take over a task by itself.
   - A designer that reconnects as a new session can be assigned until the task is
     over. The state and the open questions stay as they are.
+  - `task assign <task> <role> <link>` names the link; the session is its end with
+    that role. The link must be open and made on, or confirmed for, the running
+    server. Its other end must be the other session of the task, unless that one has
+    ended: then it is assigned next, with a second command. After a restart the user
+    confirms the link and then assigns both. The new session gets the assignment in
+    its inbox, but not the unread records of the old one: `task show` has them.
+  - Given to its own implementer, an interrupted task waits for that one again. This
+    is also the way out for a task on a closed link: interrupt it, make a new link,
+    assign it. A designer is moved to the new link without an interruption.
+- **An implementer that is gone:** `task show` says so and calls the work interrupted.
+  Reading writes nothing, so the state changes only with a record of kind
+  `task.interrupt`, from the user or the designer. Everything that was reported stays.
+  The record needs no reason, and the implementer can also stop like this.
+- **Cancel after the start:** the designer (over an active link) or the user asks with
+  a record of kind `task.cancel.request`. It goes to the implementer, who sees it in
+  the inbox. The session is not ended and no file is touched. The implementer
+  confirms with `task stop`, a record of kind `task.cancel` with a text that says what
+  is left. The commit and the files that differ from it are added, as for a start; if
+  git cannot tell them, that is recorded instead. A task that is
+  interrupted is cancelled at once, since nobody works on it.
 - **Cancel without the implementer:** when the implementer is gone, the user may
   close a requested cancel. The record then comes from the user, which says that
   there is no report from the implementer: what is left is shown as not known.
-  There is no way back to `accepted`.
+  There is no way back to `accepted`. The command looks for the session first and is
+  refused when it is there or unknown.
 - A reply must stay on the link of the record it answers. A reply to a record of a
   task must name the same task, so the rules above apply to it. Only read marks
   name no task.
@@ -442,7 +468,6 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `design approve <version>` | yes | with `--told-by-user` | no |
   | `design preview <version> [<target>]` | yes | yes | no |
   | `design send <version> [<target>]` | no | yes | no |
-  | `task cancel <task>` | yes | its designer | no |
 
   A preview stores nothing and works before the approval; to give up, do not send.
   For the user the target is any open link of the project. `save`, `show`,
@@ -462,6 +487,11 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task answer <question>`, answer on stdin | no | no | designer of the task |
   | `task block <task>`, failed step and what is needed on stdin | no | of the task | no |
   | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
+  | `task interrupt <task>` | yes | of the task | designer of the task |
+  | `task cancel <task>` | yes | no | designer of the task |
+  | `task cancel <task> --without-implementer` | yes | no | no |
+  | `task stop <task>`, what is left on stdin | no | of the task | no |
+  | `task assign <task> <role> <link>` | yes | no | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
