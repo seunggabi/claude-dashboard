@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+// viewer is a terminal of its own size with the dashboard in it. It is a second
+// tmux server, so that the dashboard is not in its own list.
+type viewer struct {
+	*sandbox
+	socket string
+	width  int
+}
+
+func (s *sandbox) view(width, height int) *viewer {
+	s.t.Helper()
+	v := &viewer{sandbox: s, socket: filepath.Join(filepath.Dir(s.socket), "view"), width: width}
+	v.do("new-session", "-d", "-x", strconv.Itoa(width), "-y", strconv.Itoa(height), "-s", "view",
+		"env -u TMUX -u TMUX_PANE "+filepath.Join(s.bin, "claude-dashboard"))
+	s.t.Cleanup(func() {
+		cmd := exec.Command("tmux", "-S", v.socket, "kill-server")
+		cmd.Env = s.env
+		_ = cmd.Run()
+		_ = os.Remove(v.socket)
+	})
+	return v
+}
+
+func (v *viewer) do(args ...string) string {
+	v.t.Helper()
+	cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-S", v.socket}, args...)...)
+	cmd.Env = v.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		v.t.Fatalf("tmux %v: %v: %s", args, err, out)
+	}
+	return string(out)
+}
+
+// wait returns the screen once it shows every text. With UI_SHOTS set to a
+// directory the screen is also saved there under the name.
+func (v *viewer) wait(name string, want ...string) string {
+	v.t.Helper()
+	var got string
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		got = v.do("capture-pane", "-p", "-t", "view")
+		missing := false
+		for _, w := range want {
+			missing = missing || !strings.Contains(got, w)
+		}
+		if missing {
+			continue
+		}
+		if dir := os.Getenv("UI_SHOTS"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, name+"-"+strconv.Itoa(v.width)+".txt"), []byte(got), 0o644); err != nil {
+				v.t.Error(err)
+			}
+		}
+		return got
+	}
+	v.t.Fatalf("%s: want %q, the screen is\n%s", name, want, got)
+	return ""
+}
+
+// keys presses keys one after the other. Letters that arrive together count as
+// pasted text.
+func (v *viewer) keys(keys ...string) {
+	for _, k := range keys {
+		v.do("send-keys", "-t", "view", k)
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// The dashboard in a real terminal, with a mailbox that the handoff package wrote.
+func TestDashboardShowsLinkedSessions(t *testing.T) {
+	s := newSandbox(t)
+	for _, session := range [][2]string{{"cd-alone", "claude"}, {"cd-설계", "codex"}, {"cd-구현-with-a-very-long-name-for-a-list", "claude"}} {
+		cmd := exec.Command("tmux", "-u", "-f", "/dev/null", "-S", s.socket, "new-session", "-d", "-s", session[0], "-c", s.work, filepath.Join(s.bin, session[1]))
+		cmd.Env = s.env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(args ...string) string {
+		t.Helper()
+		out, err := s.tmux(args...)
+		must(err)
+		return out
+	}
+	alone := s.view(80, 24)
+	if got := alone.wait("0-without-link", "cd-alone", "cd-설계"); strings.Contains(got, "ROLE") {
+		t.Errorf("a role without a link:\n%s", got)
+	}
+
+	// Handoff is turned on and the sessions are linked, as the commands do it.
+	designer := handoff.Party{ID: handoff.NewID(), Name: "cd-설계", Role: handoff.RoleDesigner}
+	implementer := handoff.Party{ID: handoff.NewID(), Name: "cd-구현-with-a-very-long-name-for-a-list", Role: handoff.RoleImplementer}
+	for _, p := range []handoff.Party{designer, implementer} {
+		ask("set-option", "-t", "="+p.Name+":", "@cd_instance", p.ID)
+	}
+	server := ask("display-message", "-p", "#{pid}-#{start_time}")
+	user := handoff.Party{Role: handoff.RoleUser}
+	store, err := handoff.Open(filepath.Join(s.home, ".claude-dashboard", "handoff"), s.work)
+	must(err)
+	must(store.Enable())
+	link, _, err := store.CreateLink(user, handoff.LinkEnds{Server: server, Designer: designer, Implementer: implementer})
+	must(err)
+	text := "# 결제 화면 🙂\n## Goal\n" + strings.Repeat("긴 한글 문장이 화면 너비에 맞게 여러 줄로 이어집니다. ", 12) +
+		"\n\n```go\nfunc main() {\n    fmt.Println(\"안녕\")\n}\n```\n" + strings.Repeat("- 목록의 한 줄\n", 30) +
+		"\x1b]52;c;ZXZpbA==\x07\x1b[2J\n## Out of scope\nNone\n## Files to change\n- `a.go`\n## Done conditions\n- A\n## Verification commands\ngo test\n"
+	version, err := store.SaveDesign(handoff.DesignInput{From: designer, Dir: s.work, Body: text})
+	must(err)
+	_, err = store.ApproveDesign(version.ID, user, false)
+	must(err)
+	task, _, err := store.SendDesign(version.ID, link.ID, server, designer, implementer)
+	must(err)
+	_, err = store.AcceptTask(context.Background(), handoff.AcceptInput{Task: task.ID, Server: server, By: implementer, Dir: s.work})
+	must(err)
+	first, _, err := store.AskQuestion(task.ID, server, implementer, "금액은 어떤 통화인가요?")
+	must(err)
+	_, _, err = store.AskQuestion(task.ID, server, implementer, "오류는 어디에 보여 주나요?")
+	must(err)
+	_, err = store.AnswerQuestion(first, server, designer, "원화입니다.")
+	must(err)
+
+	alone.wait("1-list", "ROLE", "design", "impl", "question", "...")
+	alone.do("kill-server")
+	for _, width := range []int{80, 120} {
+		v := s.view(width, 24)
+		v.wait("1-list", "ROLE", "TASK", "design", "impl", "question", "f:tasks")
+		// Agents in other terminals of this computer are in the list as well.
+		v.keys("/", "c", "d", "-", "Enter", "f")
+		if got := v.wait("2-filter", "waiting for an answer", "cd-설계"); strings.Contains(got, "cd-alone") {
+			t.Errorf("not filtered:\n%s", got)
+		}
+		v.keys("f", "f")
+		v.wait("1-list", "cd-alone")
+		// The order of the list is that of tmux; go to the designer.
+		v.keys("k", "k", "k")
+		for i, line := range strings.Split(v.wait("1-list", "cd-alone"), "\n")[2:5] {
+			if strings.Contains(line, "design ") {
+				for range i {
+					v.keys("j")
+				}
+			}
+		}
+		v.keys("?")
+		v.wait("3-help", "Handoff: the selected session is a designer", "Read the design of the task")
+		v.keys("Escape")
+		v.wait("1-list", "f:tasks")
+		v.keys("d")
+		v.wait("4-detail", "Session Detail: cd-설계", "결제 화면", "v:design")
+		v.keys("p")
+		v.wait("5-partner", "Session Detail: cd-구현", "b:return")
+		v.keys("b")
+		v.wait("4-detail", "Session Detail: cd-설계")
+		v.keys("a")
+		v.wait("6-questions", "1 open, 1 answered", "오류는 어디에", "원화입니다.")
+		v.keys("Escape")
+		v.wait("4-detail", "Session Detail: cd-설계")
+		v.keys("v")
+		v.wait("7-design", "Design: 결제 화면", "긴 한글")
+		v.keys("j", "j", "j", "j", "j", "j", "j", "j")
+		top := func(screen string) string { return strings.TrimSpace(strings.Split(screen, "\n")[3]) }
+		time.Sleep(300 * time.Millisecond)
+		before := top(v.wait("8-design-scrolled", "View: design"))
+		v.do("resize-window", "-t", "view", "-x", strconv.Itoa(200-width), "-y", "30")
+		v.wait("9-design-resized", "View: design")
+		v.do("resize-window", "-t", "view", "-x", strconv.Itoa(width), "-y", "24")
+		time.Sleep(300 * time.Millisecond)
+		if after := top(v.wait("8-design-scrolled", "View: design")); after != before || before == "" {
+			t.Errorf("the top was %q and is %q", before, after)
+		}
+		v.keys("End")
+		v.wait("10-design-end", "Verification commands", `\x1b]52;c;`)
+		v.do("kill-server")
+	}
+
+	// It read all this without a trace.
+	st, err := store.State()
+	must(err)
+	if n := len(st.Records); n != 8 {
+		t.Errorf("%d records in the log, want 8", n)
+	}
+}
