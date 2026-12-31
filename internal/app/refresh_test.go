@@ -83,9 +83,19 @@ func TestSlowQueriesDoNotPileUp(t *testing.T) {
 
 func TestHangingQueryEnds(t *testing.T) {
 	real := refreshTimeout
-	refreshTimeout = 300 * time.Millisecond
+	refreshTimeout = 2 * time.Second
 	defer func() { refreshTimeout = real }()
-	m, log := slowModel(t, `[ -e "$PS_LOG" ] || { touch "$PS_LOG"; exec sleep 60; }`)
+	m, log := slowModel(t, "")
+	// The first tmux is a wrapper whose child outlives it and holds the pipe.
+	script := filepath.Join(filepath.Dir(log), "tmux")
+	text, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = []byte(strings.Replace(string(text), "\n", "\n[ -e \"$PS_LOG\" ] || { touch \"$PS_LOG\"; sleep 30; }\n", 1))
+	if err := os.WriteFile(script, text, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	m.sessions, m.listedAt = managed("cd-old"), time.Now().Add(-time.Minute)
 
 	started := time.Now()
@@ -97,7 +107,7 @@ func TestHangingQueryEnds(t *testing.T) {
 		t.Fatalf("the query took %v", took)
 	}
 	if _, err := os.Stat(log); err != nil {
-		t.Fatal("ps did not run")
+		t.Fatal("tmux did not run")
 	}
 	if got := tm.(Model); got.sessions[0].Name != "cd-old" || got.err != nil || !strings.Contains(got.View(), "list is 1m") {
 		t.Errorf("after it: %+v, %v\n%s", got.sessions, got.err, got.View())
@@ -111,6 +121,37 @@ func TestHangingQueryEnds(t *testing.T) {
 	tm, _ = tm.Update(query())
 	if got := tm.(Model); got.sessions[0].Name != "cd-a" || strings.Contains(got.View(), "list is") {
 		t.Errorf("after the next one: %+v\n%s", got.sessions, got.View())
+	}
+}
+
+// Without ps the list has what tmux knows, and does not pretend to know more.
+func TestPsThatHangsFromTheStart(t *testing.T) {
+	real := refreshTimeout
+	refreshTimeout = 4 * time.Second
+	defer func() { refreshTimeout = real }()
+	m, log := slowModel(t, `[ -e "$PS_LOG" ] || exec sleep 30`)
+	look := func() string {
+		query := m.startRefresh(false)
+		tm, _ := m.Update(query())
+		m = tm.(Model)
+		if len(m.sessions) != 1 || m.sessions[0].Name != "cd-a" || m.err != nil {
+			t.Fatalf("sessions %+v, error %v", m.sessions, m.err)
+		}
+		return m.View()
+	}
+	if got := look(); !strings.Contains(got, "no process data (ps failed): sessions may be missing") || strings.Contains(got, "0.0%") || strings.Contains(got, "claude  ") {
+		t.Errorf("without ps:\n%s", got)
+	}
+	m.width = 45
+	if got := m.View(); !strings.Contains(got, "no process data") || strings.Contains(got, "missing") {
+		t.Errorf("narrow:\n%s", got)
+	}
+	m.width = 120
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := look(); strings.Contains(got, "no process") || !strings.Contains(got, "0.0%") {
+		t.Errorf("with ps again:\n%s", got)
 	}
 }
 

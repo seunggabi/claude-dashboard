@@ -41,6 +41,7 @@ func (c *Client) query(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.tmuxPath, append(c.serverArgs(), args...)...)
+	cmd.WaitDelay = pipeDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

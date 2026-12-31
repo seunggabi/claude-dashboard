@@ -32,6 +32,7 @@ type Session struct {
 	Branch    string // git branch checked out in Path, "" outside a repository
 	Agent     string // CLI the session runs: one of tmux.AgentNames
 	Managed   bool   // true = tmux session (can attach/detach), false = terminal process (read-only)
+	NoProcess bool   // ps did not answer: Agent may be "", CPU and Memory are not known
 }
 
 // Uptime returns the human-readable uptime string.
