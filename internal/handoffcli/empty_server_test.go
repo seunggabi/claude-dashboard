@@ -1,6 +1,7 @@
 package handoffcli
 
 import (
+	"os/exec"
 	"testing"
 
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
@@ -50,4 +51,29 @@ func TestAssignWithoutAnAnswer(t *testing.T) {
 	if n := logSize(t); n != size {
 		t.Errorf("%d records", n-size)
 	}
+}
+
+// tmux says "no server running" also when a busy server refuses a connection. One
+// such answer among others does not end a living session.
+func TestOneRefusedConnection(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(designText)
+	must[recoverReply](t, "task", "cancel", task)
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range []string{"session_path", "session_group"} {
+		t.Run(list, func(t *testing.T) {
+			shadow(t, "tmux", `case "$*" in *list-sessions*'`+list+`'*) echo "no server running on x" >&2; exit 1 ;; esac`+"\nexec '"+real+`' "$@"`+"\n")
+			showsImplementer(t, task, sessionUnknown)
+			refuse(t, 1, "tmux does not answer", "task", "cancel", task, "--without-implementer")
+			refuse(t, 1, "tmux does not answer", "link", "status")
+		})
+	}
+	showsImplementer(t, task, sessionRunning)
 }

@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,4 +176,31 @@ func TestWarningsDoNotHideSessions(t *testing.T) {
 	if err != nil || len(raws) != 1 || raws[0].Name != "a" {
 		t.Errorf("sessions = %+v, %v", raws, err)
 	}
+}
+
+// For the dashboard no server has no sessions. AnsweredSessions and Groups tell it
+// from a server that has none.
+func TestNoServerIsNotAnEmptyOne(t *testing.T) {
+	run := newServer(t)
+	c, ctx := testClient(t), context.Background()
+	check := func(what string, want error) {
+		t.Helper()
+		if refs, err := c.Sessions(ctx); len(refs) != 0 || err != nil {
+			t.Errorf("%s: Sessions = %v, %v", what, refs, err)
+		}
+		if raws, err := c.RawSessions(ctx); len(raws) != 0 || err != nil {
+			t.Errorf("%s: RawSessions = %v, %v", what, raws, err)
+		}
+		if refs, err := c.AnsweredSessions(ctx); len(refs) != 0 || !errors.Is(err, want) {
+			t.Errorf("%s: AnsweredSessions = %v, %v", what, refs, err)
+		}
+		if groups, err := c.Groups(ctx); len(groups) != 0 || !errors.Is(err, want) {
+			t.Errorf("%s: Groups = %v, %v", what, groups, err)
+		}
+	}
+	check("no server", ErrNoServer)
+	run("new-session", "-d", "-s", "a", "sleep 600")
+	run("set-option", "-g", "exit-empty", "off")
+	run("kill-session", "-t", "=a")
+	check("empty server", nil)
 }
