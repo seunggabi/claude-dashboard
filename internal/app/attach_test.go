@@ -61,9 +61,15 @@ func TestExactAttach(t *testing.T) {
 	clients := func() string { return run("list-clients", "-F", "#{session_name}") }
 	// attachFrom runs ExecAttach(name) in a terminal outside the server under test.
 	attachFrom := func(window, name string) {
-		run("-L", "term", "new-session", "-d", "-s", window, "-e", attachHelperEnv+"="+name,
-			"env -u TMUX -u TMUX_PANE '"+os.Args[0]+"' -test.run='^TestAttachHelper$'")
+		t.Helper()
+		if out := run("-L", "term", "new-session", "-d", "-s", window, "-e", attachHelperEnv+"="+name,
+			"env -u TMUX -u TMUX_PANE '"+os.Args[0]+"' -test.run='^TestAttachHelper$'"); out != "" {
+			t.Fatalf("no terminal for %s: %s", window, out)
+		}
 	}
+	// A server ends with its last session, and a command that comes in that moment
+	// fails with "server exited unexpectedly". This session keeps the terminals there.
+	run("-L", "term", "new-session", "-d", "-s", "keep", "sleep 600")
 	result := func() string {
 		b, _ := os.ReadFile(dir + "/result")
 		return string(b)
@@ -98,6 +104,7 @@ func TestExactAttach(t *testing.T) {
 	}
 	run("kill-session", "-t", "=cd-k2:")
 	wait("the client to leave", func() bool { return clients() == "" })
+	wait("its terminal to close, and no other", func() bool { return run("-L", "term", "list-sessions", "-F", "#{session_name}") == "keep" })
 	attachFrom("colon", "cd-k22")
 	wait("a client on cd-k22", func() bool { return clients() == "cd-k22" })
 	// A missing session is named, whether tmux can be asked for it directly or
