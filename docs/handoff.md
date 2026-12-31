@@ -135,6 +135,12 @@ one write. The ID of a link or task is the ID of the record that started it.
   `$TMUX`. Outside tmux the caller is "external": it may read, and act only
   where a command allows the user to. A `$TMUX` from an earlier server, or a
   pane that cannot be resolved, is an error, not "external".
+- **No answer is not "none".** tmux says that no server runs also when a busy one
+  refuses a connection. In a session, and where a session has to be found, that is an
+  error to try again. For the user outside tmux it may be true, so the reading
+  commands go on, say that no server answered, and take no session for ended, unless
+  the server it was on runs no more (see **Gone** below). No message advises a
+  change after a call that failed.
 - **CLIs:** a session is listed once, with every agent CLI running in any of its
   panes. Grouped sessions count as the oldest of them.
 - A link joins one codex designer and one claude implementer of the same
@@ -156,9 +162,11 @@ one write. The ID of a link or task is the ID of the record that started it.
   ended. Its link stays as it is, but nothing can be sent to that session.
   For the recovery of a task that is stricter: a session has ended only when tmux
   answered and does not have its ID, on the server on which the session was linked,
-  or when that server no longer runs. When no server answers, when the caller is on
-  another server, or when a session has an unusable ID, it is *unknown*, and nothing
-  that needs a session to be gone is done.
+  or when that server no longer runs: no process has its PID. So a task can be closed
+  from a plain terminal after `tmux kill-server`, when no server runs at all. When no
+  server answers and that PID is in use, when the caller is on another server, or when
+  a session has an unusable ID, it is *unknown*, and nothing that needs a session to
+  be gone is done.
 
 ### Links in the log
 
@@ -615,7 +623,11 @@ a session, so without an instance ID. One table in code holds this, checked unde
   which sessions it could be.
 - **The user knows more:** for an implementer that is unknown, the user can state that
   it has ended with `--implementer-ended`, to close a requested cancel or to assign
-  the task to a link with another implementer. It is refused when tmux can tell.
+  the task to a link with another implementer. It is refused when tmux can tell, and
+  when a server may be there that does not answer. A server that ended leaves its
+  socket, which looks the same as a busy one: then ask again, and start tmux if it is
+  not running. Without a socket, as after a reboot, no server is busy, and the word
+  of the user is taken. An assignment always needs a server, for the new session.
   The record has `user_says_implementer_ended` in its data, and the task and its
   history show it as the word of the user. What is left of the work is not known.
   Late records of the old session are refused as after any assignment or end. An

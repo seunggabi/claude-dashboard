@@ -16,7 +16,8 @@ import (
 // scene is what tmux looks like now, gathered before the store takes its lock.
 type scene struct {
 	client   *tmux.Client
-	server   string // "" when no server is running
+	server   string // "" when no server answered
+	noSocket bool   // no server answered since there is no socket, so none is busy
 	st       *handoff.State
 	sessions []liveSession
 }
@@ -31,7 +32,7 @@ type liveSession struct {
 
 // errNoAnswer is for a caller that is in tmux, or needs it: no server there says
 // nothing about any session.
-var errNoAnswer = errors.New("tmux does not answer: try again")
+var errNoAnswer = errors.New("tmux does not answer: try again, and start tmux if it is not running")
 
 var errForeign = errors.New("it carries the instance ID of another session")
 
@@ -64,15 +65,14 @@ func look(ctx context.Context) (scene, error) {
 		if os.Getenv("TMUX") != "" {
 			return scene{}, errNoAnswer
 		}
+		_, err = client.ServerPID(ctx)
+		now.noSocket = errors.Is(err, tmux.ErrNoSocket)
 		return now, nil
 	}
 	refs, err := client.AnsweredSessions(ctx)
 	groups := map[string]string{}
 	if err == nil {
 		groups, err = client.Groups(ctx)
-	}
-	if errors.Is(err, tmux.ErrNoServer) {
-		return scene{}, errNoAnswer
 	}
 	if err != nil {
 		return scene{}, err
@@ -121,8 +121,12 @@ func (s scene) linked(p handoff.Party) (liveSession, bool) {
 	return s.sessions[i], true
 }
 
-// gone reports whether the session has ended, as far as this server knows.
+// gone reports whether the session has ended, as far as this server knows. Without an
+// answer of a server nothing is known.
 func (s scene) gone(p handoff.Party) bool {
+	if s.server == "" {
+		return false
+	}
 	_, carries := s.live(p)
 	_, there := s.linked(p)
 	return !carries && !there
@@ -147,6 +151,9 @@ func (s scene) findName(name string) (liveSession, error) {
 }
 
 func (s scene) only(arg string, match func(liveSession) bool) (liveSession, error) {
+	if s.server == "" {
+		return liveSession{}, errNoAnswer
+	}
 	var found []liveSession
 	for _, l := range s.sessions {
 		if arg != "" && match(l) {
@@ -256,6 +263,9 @@ func (s scene) bind(ctx context.Context, designer, implementer liveSession) (han
 		return ends, fmt.Errorf("session %s: %w", implementer.Name, err)
 	}
 	server, err := s.client.ServerID(ctx)
+	if err == nil && server == "" {
+		err = errNoAnswer
+	}
 	if err == nil && server != s.server {
 		err = Conflict("the tmux server was restarted meanwhile: try again")
 	}

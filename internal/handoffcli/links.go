@@ -16,6 +16,8 @@ type endInfo struct {
 	Role     handoff.Role `json:"role"`
 	Instance string       `json:"instance"`
 	Gone     bool         `json:"gone"`
+	// Unknown is set when no tmux server answered: it may be there or gone.
+	Unknown bool `json:"unknown"`
 }
 
 // taskInfo is a task of the link that is not over. Unassigned names the roles
@@ -44,7 +46,7 @@ type linkInfo struct {
 // describe shows a link to the session with this instance ID, "" for the user.
 func describe(l handoff.Link, st *handoff.State, now scene, me string) linkInfo {
 	end := func(p handoff.Party) endInfo {
-		return endInfo{Name: now.name(p), Role: p.Role, Instance: p.ID, Gone: now.gone(p)}
+		return endInfo{Name: now.name(p), Role: p.Role, Instance: p.ID, Gone: now.gone(p), Unknown: now.server == ""}
 	}
 	info := linkInfo{ID: l.ID, State: l.State(now.server), Reason: l.Reason(now.server), LinkedAt: l.Time,
 		Designer: end(l.Designer), Implementer: end(l.Implementer), PausedBy: l.PausedBy}
@@ -72,6 +74,9 @@ func writeLinks(w io.Writer, links []linkInfo) {
 	name := func(e endInfo) string {
 		if e.Gone {
 			return cell(e.Name) + " (gone)"
+		}
+		if e.Unknown {
+			return cell(e.Name) + " (unknown)"
 		}
 		return cell(e.Name)
 	}
@@ -253,12 +258,15 @@ func runLinkStatus(in invocation) (result, error) {
 		}
 	}
 	return result{
-		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged},
+		data: map[string]any{"links": list, "closed_not_shown": closed, "damaged": damaged, "tmux_answered": now.server != ""},
 		text: func(w io.Writer) {
 			if len(list) > 0 {
 				writeLinks(w, list)
 			} else {
 				fmt.Fprintln(w, "No open links.")
+			}
+			if now.server == "" && len(list) > 0 {
+				fmt.Fprintln(w, "No tmux server answered, so it is not known which sessions are there.")
 			}
 			if closed > 0 {
 				fmt.Fprintf(w, "%d closed not shown: use --all.\n", closed)

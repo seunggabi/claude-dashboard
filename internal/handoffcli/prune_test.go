@@ -142,3 +142,30 @@ func TestPruneATaskThatIsDone(t *testing.T) {
 		}
 	})
 }
+
+// The results of a pruned task are gone, but the approval still names the one it was for.
+func TestPrunedTaskNamesTheApprovedResult(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	task := s.started(checkedDesign)
+	approved := s.submitted(task).ID
+	s.as("design", func() { must[recoverReply](t, "task", "approve", approved) })
+	must[struct{}](t, "prune", "run", must[previewReply](t, "prune", "preview", "--older", "0d").Plan)
+
+	got := must[struct {
+		Results  []handoff.Result
+		Approved *handoff.ResultApproval
+	}](t, "task", "show", task)
+	if len(got.Results) != 0 || got.Approved == nil || got.Approved.Result != approved {
+		t.Errorf("got %+v", got)
+	}
+	if text := plain(t, "task", "show", task); !strings.Contains(text, prunedNote) || !strings.Contains(text, "approved result "+approved) {
+		t.Errorf("got %s", text)
+	}
+	if text := plain(t, "task", "history", task); !strings.Contains(text, prunedNote) {
+		t.Errorf("got %s", text)
+	}
+}
