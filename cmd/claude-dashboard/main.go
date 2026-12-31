@@ -169,7 +169,9 @@ func checkArgs(args []string) (help bool, err error) {
 		case a == "--help" || a == "-h":
 			return true, nil
 		case command == "new" && a == "--args":
-			i++ // its value is for the agent
+			if i+1 < len(args) && args[i+1] != "--" {
+				i++ // its value is for the agent
+			}
 		case command == "new" || !strings.HasPrefix(a, "-"):
 		case i == 0 && (a == "--version" || a == "-v"):
 		case command == "setup" && a == "--dry-run":
@@ -179,6 +181,9 @@ func checkArgs(args []string) (help bool, err error) {
 	}
 	if unknown != "" {
 		return false, fmt.Errorf("unknown option %q", unknown)
+	}
+	if command == "hook" && (len(args) < 2 || !slices.Contains([]string{"active", "waiting", "idle"}, args[1])) {
+		return false, errors.New("hook needs a state: active, waiting or idle")
 	}
 	if command == "setup" {
 		for _, a := range args[1:] {
@@ -261,6 +266,13 @@ func parseNewArgs(args []string) (opts app.NewOptions, err error) {
 		}
 		if v, ok := strings.CutPrefix(args[i], "--name="); ok {
 			flagName, nameFlag = v, true
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--path="); ok {
+			if v == "" {
+				return opts, errors.New("--path= needs a directory")
+			}
+			opts.Path = v
 			continue
 		}
 		switch args[i] {
