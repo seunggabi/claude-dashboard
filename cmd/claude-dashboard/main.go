@@ -421,11 +421,12 @@ Keybindings:
   r       Refresh
   ?       Help
   q       Quit
-  Linked handoff sessions have more keys: ? lists those that work for the selected one.
+  Linked handoff sessions have more keys: ? shows those of the selected one.
 
 Handoff (Codex designs and reviews, Claude does the work):
   All commands:  claude-dashboard handoff --help
-  How to start:  https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md
+  How to start:
+  https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md
 
 Requirements:
   - tmux must be installed

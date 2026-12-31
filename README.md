@@ -21,7 +21,7 @@
 
 > **Using ChatGPT's Codex CLI?** `codex` sessions are listed, created and attached too, with a few limits. See [Codex CLI sessions](#codex-cli-sessions).
 
-> **Using both?** With the handoff, Codex writes a design, you approve it, Claude does the work and Codex reviews the result. It is off by default. See [Handoff between Codex and Claude](#handoff-between-codex-and-claude-off-by-default).
+> **Using both?** With the handoff, Codex writes a design, you approve it, Claude does the work and Codex reviews the result. It is off by default and tested with stand-ins only. See [Handoff between Codex and Claude](#handoff-between-codex-and-claude-off-by-default).
 
 ## Quick Start
 
@@ -72,7 +72,7 @@ On the first run in a terminal, claude-dashboard offers to set up its tmux integ
 Setup:
 
 - installs three helper scripts to `~/.local/bin/`
-- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, `Ctrl+B g` dashboard popup, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback. It replaces your own `status-right` and bindings of these keys
+- backs up your existing `~/.tmux.conf` to `~/.tmux.conf.claude-dashboard-bak-<timestamp>`, then appends a `claude-dashboard` block: `F12` mouse toggle, `Ctrl+S` history save, `Ctrl+B g` dashboard popup, a status bar with waiting/active session counts and version info, mouse mode on, and a 50,000-line scrollback. It replaces your own `status-right`, `terminal-overrides` and bindings of these keys, and your values of `history-limit`, `mouse`, `status-interval` and `status-right-length`
 - backs up your existing `~/.claude/settings.json` to `~/.claude/settings.json.claude-dashboard-bak-<timestamp>`, then adds the Claude Code hooks shown in [Exact status with Claude Code hooks](#exact-status-with-claude-code-hooks), which report each session's exact state. Your other settings and hooks are kept, and an event that already runs `claude-dashboard hook` is left alone
 
 To preview the changes without applying them, run `claude-dashboard setup --dry-run`. To never be offered setup (for example on a shared machine), set `CLAUDE_DASHBOARD_NO_SETUP=1`. When there is no terminal (pipes, scripts, Claude Code hooks), setup is never offered.
@@ -244,7 +244,7 @@ Codex writes a design, you approve it, Claude does the work, and Codex reviews t
 
 It has been tested with stand-in programs named `codex` and `claude`, not yet with the real ones.
 
-To try it, run this in a terminal **outside tmux**. In a session, turning handoff on and linking are refused.
+To try it, run this in a terminal **outside tmux**. Only you can turn handoff on, and not from inside a session.
 
 ```bash
 cd ~/app                                               # your repository
