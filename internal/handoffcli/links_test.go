@@ -504,6 +504,43 @@ func TestSeveralImplementers(t *testing.T) {
 	}
 }
 
+// damageRecord makes the record with this sequence unreadable.
+func damageRecord(t *testing.T, seq int) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log", fmt.Sprintf("%012d-*", seq)))
+	if err != nil || len(names) != 1 {
+		t.Fatalf("record %d: %v, %v", seq, names, err)
+	}
+	if err := os.WriteFile(names[0], []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDamageDoesNotEndAPause(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	must[linkReply](t, "link", "pause", l.ID)
+	damageRecord(t, 2)
+	must[linkReply](t, "link", "confirm", l.ID)
+	must[linkReply](t, "link", "pause", l.ID)
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() {
+			refuse(t, 4, "only the user can close it now", "link", "close", l.ID)
+			if got := must[linkReply](t, "link", "create", "design", "impl"); got.Created || got.Link.State != handoff.LinkPaused {
+				t.Errorf("as %s: %+v", session, got)
+			}
+		})
+	}
+
+	damageRecord(t, 1)
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() { refuse(t, 4, "only the user can link", "link", "create", "design", "impl") })
+	}
+	if got := must[linkReply](t, "link", "create", "design", "impl"); !got.Created || got.Link.State != handoff.LinkActive {
+		t.Errorf("linked by the user: %+v", got)
+	}
+}
+
 func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 	s, repo := newProject(t)
 	old := must[linkReply](t, "link", "create", "design", "impl").Link

@@ -525,3 +525,139 @@ func TestConfirmSeesEveryOtherLink(t *testing.T) {
 		t.Errorf("confirm of the only one: %+v, %v", got, err)
 	}
 }
+
+// Without the confirmation the log no longer knows the session that closed.
+func TestCloseCountsWhenTheConfirmationIsDamaged(t *testing.T) {
+	s := newStore(t)
+	first := mustLink(t, s)
+	now := testEnds()
+	now.Server, now.Designer.ID, now.Implementer.ID = "200-1700000001", NewID(), NewID()
+	if _, err := s.ConfirmLink(first.ID, user, now); err != nil {
+		t.Fatal(err)
+	}
+	records := mustState(t, s).Records
+	if _, err := s.CloseLink(first.ID, now.Server, now.Designer); err != nil {
+		t.Fatal(err)
+	}
+	second, made, err := s.CreateLink(now.Designer, now)
+	if err != nil || !made {
+		t.Fatalf("made %v, %v", made, err)
+	}
+	corrupt(t, s, records[1].ID)
+	if got := linkNow(t, s, first.ID); got.State(now.Server) != LinkClosed {
+		t.Errorf("the closed link is %s", got.State(now.Server))
+	}
+	if got, made, err := s.CreateLink(now.Implementer, now); err != nil || made || got.ID != second.ID {
+		t.Errorf("create returned %s, made %v, %v; want %s", got.ID, made, err, second.ID)
+	}
+
+	// Only the log is trusted that far: no other session can close a link now.
+	corrupt(t, s, mustAppend(t, s, Draft{Kind: KindMessage, Link: second.ID, From: now.Designer, To: now.Implementer, Body: "x"}).ID)
+	if _, err := s.ConfirmLink(second.ID, user, now); err != nil {
+		t.Fatal(err)
+	}
+	stranger := Party{ID: NewID(), Role: RoleDesigner}
+	if _, err := s.CloseLink(second.ID, now.Server, stranger); !errors.Is(err, ErrRefused) || linkNow(t, s, second.ID).Closed {
+		t.Errorf("close by another session: %v", err)
+	}
+	mustAppend(t, s, Draft{Kind: KindLinkClose, Link: second.ID, From: Party{ID: now.Designer.ID, Role: RoleUser}})
+	if linkNow(t, s, second.ID).Closed {
+		t.Error("closed by a session that claims to be the user")
+	}
+}
+
+// A pause after the damage was confirmed holds like any other.
+func TestPauseAfterDamageHolds(t *testing.T) {
+	s := newStore(t)
+	l := mustLink(t, s)
+	damagedPause(t, s, l)
+	if _, err := s.ConfirmLink(l.ID, user, testEnds()); err != nil {
+		t.Fatal(err)
+	}
+	pausedBy(user)(t, s, l)
+	for _, by := range []Party{designer, implementer} {
+		if _, err := s.CloseLink(l.ID, testServerID, by); !errors.Is(err, ErrRefused) {
+			t.Errorf("close by the %s: %v", by.Role, err)
+		}
+		if got, made, err := s.CreateLink(by, testEnds()); err != nil || made || got.ID != l.ID || got.State(testServerID) != LinkPaused {
+			t.Errorf("create by the %s: %+v, made %v, %v", by.Role, got, made, err)
+		}
+	}
+}
+
+// Damage to the first record of a paused link does not end the pause.
+func TestPauseOutlivesTheFirstRecord(t *testing.T) {
+	lost := func(t *testing.T, change func(*testing.T, *Store, Link)) *Store {
+		s := newStore(t)
+		l := mustLink(t, s)
+		change(t, s, l)
+		if err := os.Truncate(s.path("log", mustState(t, s).Records[0].logName()), 20); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ok := func(t *testing.T, s *Store, by Party, ends LinkEnds) Link {
+		t.Helper()
+		l, made, err := s.CreateLink(by, ends)
+		if err != nil || !made {
+			t.Fatalf("create by the %s: made %v, %v", by.Role, made, err)
+		}
+		return l
+	}
+	refused := func(t *testing.T, s *Store, by Party, ends LinkEnds) {
+		t.Helper()
+		if _, _, err := s.CreateLink(by, ends); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "only the user can link") {
+			t.Errorf("create by the %s: %v", by.Role, err)
+		}
+	}
+	e := testEnds()
+
+	s := lost(t, pausedBy(user))
+	refused(t, s, designer, e)
+	refused(t, s, implementer, e)
+	other := e
+	other.Implementer = Party{ID: NewID(), Name: "other", Role: RoleImplementer}
+	ok(t, s, designer, other) // a link that has nothing to do with it
+	refused(t, s, designer, e)
+	l := ok(t, s, user, e)
+	if _, err := s.CloseLink(l.ID, testServerID, designer); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, s, designer, e) // the user decided
+
+	s = lost(t, pausedBy(designer))
+	refused(t, s, implementer, e)
+	ok(t, s, designer, e) // its own pause
+
+	for name, change := range map[string]func(*testing.T, *Store, Link){
+		"never paused": func(*testing.T, *Store, Link) {},
+		"resumed": func(t *testing.T, s *Store, l Link) {
+			pausedBy(designer, user)(t, s, l)
+			if _, err := s.ResumeLink(l.ID, user); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"closed": func(t *testing.T, s *Store, l Link) {
+			pausedBy(user)(t, s, l)
+			if _, err := s.CloseLink(l.ID, testServerID, user); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { ok(t, lost(t, change), implementer, e) })
+	}
+
+	// The pause stays with the sessions that the link was confirmed for.
+	now := e
+	now.Server = "200-1700000001"
+	now.Designer = Party{ID: NewID(), Name: "x", Role: RoleDesigner}
+	now.Implementer = Party{ID: NewID(), Name: "y", Role: RoleImplementer}
+	s = lost(t, func(t *testing.T, s *Store, l Link) {
+		pausedBy(user)(t, s, l)
+		if _, err := s.ConfirmLink(l.ID, user, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	refused(t, s, now.Designer, now)
+	ok(t, s, designer, e)
+}
