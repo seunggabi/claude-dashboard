@@ -9,10 +9,12 @@ import (
 )
 
 func TestCheckArgs(t *testing.T) {
+	const noState = "hook needs a state: active, waiting or idle"
 	for line, want := range map[string]string{
 		"": "", "--version": "", "-v": "", "status": "", "setup": "", "setup --dry-run": "", "hook active": "",
 		"attach cd-x": "", "attach -- -x": "", "attach -- --help": "", "handoff --nope": "", "handoff --help": "",
-		"new -r": "", "new k2 -c --model opus": "", "new -- --help": "", "new --args --help": "", "new --args -h k2": "",
+		"new -r": "", "new k2 -c --model opus": "", "new -- --help": "", "new --args --help": "", "new --args -h k2": "", "new --args -- --help": "", "new --args": "",
+		"hook waiting": "", "hook idle": "", "hook active x": "",
 
 		"--help": "help", "-h": "help", "--version --help": "help",
 		"new --help": "help", "new -h": "help", "new k2 --help": "help", "new --name -h": "help", "new --path --help": "help",
@@ -21,6 +23,7 @@ func TestCheckArgs(t *testing.T) {
 
 		"--nope": "--nope", "-x": "-x", "attach --nope": "--nope", "attach x --nope": "--nope", "status --nope": "--nope",
 		"hook --nope": "--nope", "setup --nope": "--nope", "setup --dry-run=1": "--dry-run=1", "setup dry-run": "dry-run", "setup -- x": "--",
+		"hook": noState, "hook --": noState, "hook -- --help": noState, "hook -- active": noState, "hook Active": noState, "hook x": noState,
 	} {
 		help, err := checkArgs(strings.Fields(line))
 		got := ""
@@ -28,7 +31,10 @@ func TestCheckArgs(t *testing.T) {
 		case help:
 			got = "help"
 		case err != nil:
-			got = strings.Split(err.Error(), `"`)[1]
+			got = err.Error()
+			if parts := strings.Split(got, `"`); len(parts) > 1 {
+				got = parts[1]
+			}
 		}
 		if got != want {
 			t.Errorf("%q: got %q, want %q", line, got, want)
@@ -54,7 +60,7 @@ func TestOptionsHaveNoEffect(t *testing.T) {
 	for line, want := range map[string]int{
 		"--help": 0, "-h": 0, "new --help": 0, "new -h": 0, "new --cli codex x --help": 0, "attach -h": 0, "setup --help": 0, "status --help": 0,
 		"hook --help": 0, "hook -h": 0, "handoff --help": 0, "handoff enable --help": 0,
-		"--nope": 2, "attach --nope": 2, "setup --nope": 2, "status --nope": 2, "handoff enable --nope": 2, "hook --nope": 1,
+		"--nope": 2, "attach --nope": 2, "setup --nope": 2, "status --nope": 2, "handoff enable --nope": 2, "hook --nope": 1, "hook -- --help": 1, "hook x": 1,
 	} {
 		cmd := exec.Command(bin, strings.Fields(line)...)
 		cmd.Dir = t.TempDir()
@@ -71,6 +77,17 @@ func TestOptionsHaveNoEffect(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Errorf("written under HOME: %v, %v", entries, err)
+	}
+
+	// The states that the installed hooks send are still recorded.
+	for _, state := range []string{"active", "waiting", "idle"} {
+		cmd := exec.Command(bin, "hook", state)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH"), "TMUX_PANE=%0"}
+		out, err := cmd.CombinedOutput()
+		data, _ := os.ReadFile(calls)
+		if err != nil || len(out) != 0 || !strings.Contains(string(data), "@claude_state "+state+":") {
+			t.Errorf("hook %s: %v, %s, calls %s", state, err, out, data)
+		}
 	}
 }
 

@@ -217,6 +217,20 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 - **Desktop Notification** - With `notify: true` in the [configuration](#configuration), a desktop notification names the tmux session each time Claude asks for permission or asks a question. It is sent by `claude-dashboard hook waiting`, so it needs the [hooks](#exact-status-with-claude-code-hooks) and covers every tmux session that runs Claude with them, attached or not; a Claude outside tmux sends none. macOS uses `osascript`, Linux `notify-send`. With `notify: true` and linked [handoff](docs/handoff.md) sessions there is also one for each new question and each review request between them. It names the two sessions and never holds any text of a message. The dashboard sends it while it is open, and otherwise `claude-dashboard status`, so it needs one of the two; `notify_questions: false` and `notify_reviews: false` turn them off separately.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 
+### Handoff between Codex and Claude (off by default)
+
+Codex writes a design, you approve it, Claude does the work, and Codex reviews the result. The two sessions pass their messages through local files. Nothing is typed into a session, and nothing is merged or committed for you.
+
+What you do yourself (the commands of steps 1 and 3 in a terminal outside tmux):
+
+1. Start both sessions, turn handoff on in the repository with `claude-dashboard handoff enable`, and link them with `claude-dashboard handoff link create <codex session> <claude session>`.
+2. Tell each agent to run `claude-dashboard handoff guide designer` or `claude-dashboard handoff guide implementer` and to follow it.
+3. Read the design and approve it. At the end, look at the changes and merge or commit them.
+
+If a session ends or a task waits too long, `claude-dashboard handoff task show <task>` says so, and you can give the task to another session or cancel it: see [when a task is stuck](docs/handoff-start.md#when-a-task-is-stuck).
+
+`claude-dashboard handoff disable` turns it off again and keeps the records. The roles are guard rails against mistakes, not a security boundary. Guides: [start in one directory](docs/handoff-start.md), [separate worktrees](docs/handoff-worktrees.md).
+
 ### Create Session
 
 **TUI**: Press `n` to create interactively. **CLI**:
@@ -246,7 +260,7 @@ If a session with the same name already exists, `new` attaches to it instead. Wi
 
 #### Claude CLI Pass-through Options
 
-Flags other than `--name`, `--path`, `--cli`, `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
+Flags other than `--name`, `--path`, `--cli` (each also as `--name=NAME`, `--path=DIR`, `--cli=CLI`), `--args` and `--dry-run` are forwarded to the agent. Everything after `--` is forwarded untouched, even a word that looks like a name or one of these flags, and each word stays one argument: `new k2 --cli codex -- "fix the bug; then test"`. The `--` itself is not passed on.
 
 `-h` and `--help` before `--` print the help of claude-dashboard and start nothing; for the help of the agent write `new -- --help`. The other commands refuse an option they do not know with exit status 2 (`hook` with 1, because Claude Code takes 2 from a hook as an order to stop). A name or directory that starts with a dash is written as `new --name=-x`, `attach -- -x` and `new --path ./-dir`.
 
