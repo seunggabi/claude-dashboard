@@ -638,7 +638,7 @@ func writeChanges(w io.Writer, title string, c handoff.Changes) {
 	if c.NotListed > 0 {
 		fmt.Fprintf(w, "  %d more were not recorded: there is no room for them\n", c.NotListed)
 	}
-	if c.Filters && len(c.Files) > 0 {
+	if c.Filters {
 		fmt.Fprintln(w, "  Git filters are not run here, so a file they convert can be listed without a change.")
 	}
 }

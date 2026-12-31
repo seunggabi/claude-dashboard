@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -34,8 +35,8 @@ type Changes struct {
 	Files []ChangedFile `json:"files"`
 	// NotListed is how many more there are than one record has room for.
 	NotListed int `json:"not_listed,omitempty"`
-	// Filters is set when the repository has git filters. They are not run, so a
-	// file they convert may be listed although it was not changed.
+	// Filters is set when a git filter is configured for one of Files. It is not
+	// run, so the file may be listed although it was not changed.
 	Filters bool `json:"filters,omitempty"`
 }
 
@@ -97,7 +98,7 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		return nil, err
 	}
 	defer root.Close()
-	changes := &Changes{Files: []ChangedFile{}, Filters: len(filters) > 0}
+	changes := &Changes{Files: []ChangedFile{}}
 	room, left := maxChanges, maxHashed
 	for i, f := range files {
 		if err := ctx.Err(); err != nil {
@@ -120,7 +121,43 @@ func readChanges(ctx context.Context, top, head string) (*Changes, error) {
 		}
 		changes.Files = append(changes.Files, f)
 	}
+	changes.Filters, err = anyFiltered(ctx, top, env, changes.Files, filters)
+	if err != nil {
+		return nil, err
+	}
 	return changes, nil
+}
+
+// anyFiltered reports whether the attributes of one of the files name one of the
+// filter drivers. The drivers alone say little: git-lfs sets one for all
+// repositories of a user.
+func anyFiltered(ctx context.Context, top string, env []string, files []ChangedFile, drivers []string) (bool, error) {
+	var names strings.Builder
+	for _, f := range files {
+		if f.Kind != "" {
+			continue // git filters only files
+		}
+		name := f.Path
+		if f.Raw != nil {
+			name = string(f.Raw)
+		}
+		names.WriteString(name + "\x00")
+	}
+	if len(drivers) == 0 || names.Len() == 0 {
+		return false, nil
+	}
+	out, _, err := gitRunInput(ctx, top, env, names.String(), "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return false, err
+	}
+	// Each file has three fields: its name, "filter" and the value.
+	fields := strings.Split(out, "\x00")
+	for i := 2; i < len(fields); i += 3 {
+		if slices.Contains(drivers, fields[i]) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // parseStatus reads the output of git status --porcelain=v2 --branch -z without

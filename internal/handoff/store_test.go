@@ -27,6 +27,14 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// The git configuration of whoever runs the tests must not matter. The code
+	// under test drops GIT_*, so only the home directory reaches its git.
+	for name, value := range map[string]string{
+		"HOME": "/nonexistent", "XDG_CONFIG_HOME": "/nonexistent",
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull,
+	} {
+		os.Setenv(name, value)
+	}
 	os.Exit(m.Run())
 }
 

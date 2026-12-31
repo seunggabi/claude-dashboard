@@ -209,6 +209,80 @@ func TestChangesOfASubmoduleStartNothing(t *testing.T) {
 	}
 }
 
+// userFilter configures the driver lfs for all repositories, as git-lfs does. The
+// returned file exists once it has run.
+func userFilter(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	mark, script := filepath.Join(home, "ran"), filepath.Join(home, "lfs")
+	write(t, "#!/bin/sh\ntouch '"+mark+"'\ncat\n", script)
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, fmt.Sprintf("[filter \"lfs\"]\n\tclean = %[1]s\n\tsmudge = %[1]s\n\tprocess = %[1]s\n\trequired = true\n", script), home, ".gitconfig")
+	return mark
+}
+
+func TestChangesWithAFilterThatNoFileUses(t *testing.T) {
+	userFilter(t)
+	dir := repo(t, t.TempDir(), "r")
+	if _, c := mustChanges(t, dir, headOf(t, dir)); len(c.Files) != 0 || c.Filters {
+		t.Errorf("nothing changed: %+v", c)
+	}
+	// "same" uses it but is not listed, "link" is no file that git filters, and
+	// nobody has configured "other".
+	write(t, "same filter=lfs\nlink filter=lfs\nb filter=other\nc -filter\nd filter\n", dir, ".gitattributes")
+	write(t, "1", dir, "same")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	for _, name := range []string{"a", "b", "c", "d"} {
+		write(t, "x", dir, name)
+	}
+	if err := os.Symlink("a", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := mustChanges(t, dir, headOf(t, dir)); len(c.Files) != 5 || c.Filters {
+		t.Errorf("got %+v", c)
+	}
+}
+
+func TestChangesWithAFilterThatAFileUses(t *testing.T) {
+	mark := userFilter(t)
+	dir := repo(t, t.TempDir(), "r")
+	name := "sub dir/한글 \"q\"\n.bin"
+	write(t, "*.bin filter=lfs\n", dir, ".gitattributes")
+	write(t, "1", dir, name)
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "files")
+	write(t, "x", dir, "a")
+	write(t, "2", dir, name)
+	before := files(t, dir)
+	got, c := mustChanges(t, dir, headOf(t, dir))
+	if len(c.Files) != 2 || got["modified "+name].Hash != hashOf("2") || !c.Filters {
+		t.Errorf("got %+v", c)
+	}
+	if files(t, dir) != before {
+		t.Error("reading the changes changed the checkout or its .git directory")
+	}
+	// A name that is not UTF-8, which not every file system can hold.
+	write(t, "*.bin filter=lfs\n\xff filter=lfs\n", dir, ".gitattributes")
+	raw := []ChangedFile{{Path: "\uFFFD", Raw: []byte("\xff")}}
+	if used, err := anyFiltered(context.Background(), dir, nil, raw, []string{"lfs"}); err != nil || !used {
+		t.Errorf("a name that is not UTF-8: %v, %v", used, err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("the filter ran")
+	}
+	// The same call without the protection does run it: the test can fail.
+	if _, _, err := gitRun(context.Background(), dir, nil, "status", "--porcelain=v2"); err != nil {
+		t.Log(err)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Error("this test would not notice a filter that runs")
+	}
+}
+
 func TestChangesStayInTheCheckout(t *testing.T) {
 	base := t.TempDir()
 	dir := repo(t, base, "r")
