@@ -15,7 +15,7 @@
 
 <p align="center"><img src="demo/demo.gif" alt="claude-dashboard demo" width="820"></p>
 
-<sub>Recorded with [VHS](https://github.com/charmbracelet/vhs) from [`demo/demo.tape`](demo/demo.tape). The sessions in the recording run a stub in place of `claude`.</sub>
+<sub>Recorded with [VHS](https://github.com/charmbracelet/vhs) from [`demo/demo.tape`](demo/demo.tape). Stand-ins run in place of `claude` and `codex`.</sub>
 
 > **Using IntelliJ IDEA, PyCharm or another JetBrains IDE?** The [Agent Tabs](https://plugins.jetbrains.com/plugin/37068-agent-tabs) plugin starts a claude-dashboard session for each project you open and shows its state (⏳ working, ❓ waiting for you, ✓ done) on the project tab. See [JetBrains IDEs: Agent Tabs](#jetbrains-ides-agent-tabs).
 
@@ -242,6 +242,10 @@ To copy text while mouse mode is on, hold `Option (⌥)` (macOS) or `Shift` (Lin
 
 Codex writes a design, you approve it, Claude does the work, and Codex reviews the result. The two sessions pass their messages through local files. Nothing is typed into a session, and nothing is merged or committed for you.
 
+<p align="center"><img src="demo/handoff.gif" alt="Handoff between a codex and a claude session" width="820"></p>
+
+<sub>Recorded from [`demo/handoff.tape`](demo/handoff.tape). Stand-ins run in place of `codex` and `claude`.</sub>
+
 It has been tested with stand-in programs named `codex` and `claude`, not yet with the real ones.
 
 To try it, run this in a terminal **outside tmux**. Only you can turn handoff on, and not from inside a session.
@@ -441,7 +445,7 @@ make fmt      # Format the code
 make lint     # Run golangci-lint (must be installed)
 make tidy     # Tidy go.mod
 make clean    # Remove bin/
-make demo     # Re-record demo/demo.gif (requires vhs and tmux)
+make demo     # Re-record demo/demo.gif and demo/handoff.gif (requires vhs, tmux and jq; outside tmux)
 ```
 
 The Makefile sets the compiler flag `-gcflags=all=-d=mergelocals=0` against the [compiler bug](https://github.com/golang/go/issues/84367) named above. If you run `go build` or `go test` without make, pass it yourself.
@@ -465,7 +469,7 @@ claude-dashboard/
 │   ├── handoffcli/         # `handoff` commands and the guides for the agents
 │   └── gitfilter/          # Keeps git from running the filters of a repository
 ├── docs/                   # Handoff guides and design notes
-├── demo/                   # VHS tape and stub for recording the demo
+├── demo/                   # VHS tapes and stand-ins for recording the demos
 ├── .github/                # CI, release, and the check for the compiler bug
 ├── install.sh              # Install script
 ├── alias.sh                # Adds the cdn and cxn aliases

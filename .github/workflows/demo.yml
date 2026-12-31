@@ -1,15 +1,18 @@
 name: Demo
 
-# Records demo/demo.gif with VHS and uploads it as an artifact.
-# Download the artifact and commit demo/demo.gif to update the README demo.
+# Records demo/demo.gif and demo/handoff.gif with VHS and uploads them as an artifact.
+# Download the artifact and commit the two files to update the README demo.
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to show, such as v1.2.3 (default is the last tag)
+        default: ""
   pull_request:
     paths:
-      - demo/demo.tape
-      - demo/setup.sh
-      - demo/stub/**
+      - demo/**
+      - "!demo/*.gif"
       - .github/workflows/demo.yml
 
 permissions:
@@ -37,12 +40,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tmux
 
       - name: Build
-        run: make build
+        # The recording shows the version: a release, not the commit of this run.
+        env:
+          SHOWN: ${{ inputs.version }}
+        run: |
+          VERSION="${SHOWN:-$(git describe --tags --abbrev=0)}"
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "the version must look like v1.2.3" >&2
+            exit 1
+          fi
+          export VERSION
+          make build
 
       - name: Record
         uses: charmbracelet/vhs-action@v2
         with:
           path: demo/demo.tape
+
+      - name: Record handoff
+        uses: charmbracelet/vhs-action@v2
+        with:
+          path: demo/handoff.tape
 
       - name: Upload
         if: always()
@@ -51,4 +69,5 @@ jobs:
           name: demo
           path: |
             demo/demo.gif
+            demo/handoff.gif
             demo/shots/
