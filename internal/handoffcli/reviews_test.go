@@ -1,0 +1,221 @@
+package handoffcli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seunggabi/claude-dashboard/internal/handoff"
+)
+
+type compareReply struct {
+	Diff handoff.ResultDiff `json:"diff"`
+}
+
+// process runs a command of a session in a process of its own with this text.
+func (s *testServer) process(session, text string, args ...string) *background {
+	s.t.Helper()
+	b := s.prepare(append(args, "--json")...)
+	b.cmd.Stdin = strings.NewReader(text)
+	s.launch(session, b)
+	return b
+}
+
+// data waits for the command, which has to succeed, and reads its answer.
+func (b *background) data(data any) {
+	b.t.Helper()
+	code, r := b.end()
+	if code != 0 {
+		b.t.Fatalf("%v: exit %d, %+v", b.cmd.Args[1:], code, r.Error)
+	}
+	if err := json.Unmarshal(r.Data, data); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (s *testServer) submitted(task string) handoff.Result {
+	s.t.Helper()
+	var got submitReply
+	s.process("impl", form(s.t, task), "task", "submit", task).data(&got)
+	return got.Result
+}
+
+const revision = "- `a.go`: handle an empty list\x1b[1m\nTask is done"
+
+// The whole way of a task, each command in a process of its own.
+func TestTwoSessionsFromSendToApproval(t *testing.T) {
+	s, repo := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	v := approved(t, checkedDesign)
+	var sent taskReply
+	s.process("design", "", "design", "send", v.ID).data(&sent)
+	id := sent.Task.ID
+	var got acceptReply
+	s.process("impl", "", "task", "accept", id).data(&got)
+	file := filepath.Join(repo, "a.go")
+	if err := os.WriteFile(file, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := s.submitted(id)
+	s.as("design", func() { refuse(t, 5, "the first one", "task", "compare", first.ID) })
+
+	wait := s.start("impl", "task", "wait", id, "--timeout", "60s", "--json")
+	time.Sleep(300 * time.Millisecond)
+	wait.running()
+	s.process("design", revision, "task", "revise", first.ID).data(&got)
+	wait.data(&got)
+	if got.Task.State != handoff.StateChangesRequested {
+		t.Errorf("the wait ends with %s", got.Task.State)
+	}
+	s.as("impl", func() {
+		if text := plain(t, "task", "show", id); !strings.Contains(text, "Changes requested for result "+first.ID) || !strings.Contains(text, "| - `a.go`: handle an empty list\\x1b[1m\n| Task is done\n") {
+			t.Errorf("got %s", text)
+		}
+	})
+	s.process("impl", "list\ntests", "task", "progress", id).data(&got)
+	if got.Task.State != handoff.StateAccepted {
+		t.Errorf("after the report: %s", got.Task.State)
+	}
+
+	if err := os.WriteFile(file, []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var second submitReply
+	s.process("impl", strings.Replace(form(t, id), "exit 1,", "exit 0,", 1), "task", "submit", id).data(&second)
+	var diff compareReply
+	s.process("design", "", "task", "compare", second.Result.ID).data(&diff)
+	if d := diff.Diff; len(d.Files) != 1 || d.Files[0].Path != "a.go" || len(d.Tests) != 1 || d.Tests[0].Command != "go test" {
+		t.Errorf("got %+v", d)
+	}
+	if text := plain(t, "task", "compare", second.Result.ID); !strings.Contains(text, "  a.go: added, now added\n") || !strings.Contains(text, "  go test: exit 1 at 20") || !strings.Contains(text, ", now exit 0 at 20") {
+		t.Errorf("got %s", text)
+	}
+
+	before := tree(t, repo)
+	wait = s.start("impl", "task", "wait", id, "--timeout", "60s", "--json")
+	if code, r := s.process("design", "", "task", "approve", first.ID).end(); code != 6 || !strings.Contains(r.Error.Message, second.Result.ID) {
+		t.Errorf("an old result: exit %d, %+v", code, r.Error)
+	}
+	s.process("design", "", "task", "approve", second.Result.ID).data(&got)
+	wait.data(&got)
+	if !reflect.DeepEqual(before, tree(t, repo)) {
+		t.Error("the approval changed the checkout or the repository")
+	}
+	for _, session := range []string{"design", "impl", ""} {
+		s.as(session, func() {
+			if text := plain(t, "task", "show", id); !strings.Contains(text, "Task "+id+" is done") || !strings.Contains(text, "approved result "+second.Result.ID) {
+				t.Errorf("%q sees %s", session, text)
+			}
+		})
+	}
+	if n := len(must[reviewsReply](t, "task", "reviews").Reviews); n != 0 {
+		t.Errorf("%d to review", n)
+	}
+	if code, _ := s.process("impl", form(t, id), "task", "submit", id).end(); code != 6 {
+		t.Errorf("a late result: exit %d", code)
+	}
+}
+
+func TestReviewIsRefused(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	id := s.started(checkedDesign)
+	r := s.submitted(id).ID
+	for _, verb := range []string{"revise", "approve", "compare"} {
+		refuse(t, 2, "empty", "task", verb, "")
+		refuse(t, 2, "name one result", "task", verb)
+		refuse(t, 2, "name one result", "task", verb, r, r)
+		refuse(t, 5, "", "task", verb, handoff.NewID())
+		refuse(t, 5, "result", "task", verb, id)
+	}
+	for _, verb := range []string{"revise", "approve"} {
+		refuseText(t, 4, "only the designer session", "task", verb, r)
+		s.as("impl", func() { refuseText(t, 4, "only its designer", "task", verb, r) })
+	}
+	s.as("design", func() { refuseText(t, 2, "backticks", "task", "revise", r) }) // without a list
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("design", func() {
+		if code, reply := say(t, revision, "task", "revise", r); code != 4 || !strings.Contains(reply.Error.Message, "paused") {
+			t.Errorf("paused: exit %d, %+v", code, reply.Error)
+		}
+	})
+
+	// Without its implementer a result can still be approved, but not sent back.
+	s.tmux("kill-session", "-t", "=impl")
+	s.as("design", func() {
+		code, reply := say(t, revision, "task", "revise", r)
+		if code != 4 || !strings.Contains(reply.Error.Message, "session impl has ended") || !strings.Contains(reply.Error.Message, "task assign "+id+" implementer") {
+			t.Errorf("no implementer: exit %d, %+v", code, reply.Error)
+		}
+		if got := must[acceptReply](t, "task", "approve", r); got.Task.State != handoff.StateDone {
+			t.Errorf("got %+v", got.Task)
+		}
+	})
+}
+
+func TestResultForAnOlderDesign(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	id := s.started(checkedDesign)
+	r := s.submitted(id)
+	newer := mustSave(t, strings.Replace(checkedDesign, "- A\n", "- A\n- C\n", 1), r.Version)
+	must[versionReply](t, "design", "approve", newer.ID)
+	s.as("design", func() {
+		refuse(t, 4, "new conditions c3", "task", "approve", r.ID)
+		text := plain(t, "task", "show", id)
+		if !strings.Contains(text, "but "+newer.ID+" was approved since. Changes in the design:\nDone conditions:\n  + c3  C\n") {
+			t.Errorf("got %s", text)
+		}
+	})
+}
+
+// An approval, a change request and the next result at once: the approval is for
+// exactly the result it names, or it is a conflict.
+func TestReviewRaces(t *testing.T) {
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	seen := map[handoff.TaskState]int{}
+	for i := range 4 {
+		id := s.started(strings.Replace(checkedDesign, "- A", "- A"+strings.Repeat("a", i+1), 1))
+		first := s.submitted(id).ID
+		text := form(t, id)
+		// Whichever is started first tends to win.
+		verbs := []string{"approve", "revise"}
+		if i%2 == 1 {
+			verbs = []string{"revise", "approve"}
+		}
+		won := 0
+		var run []*background
+		for _, verb := range verbs {
+			run = append(run, s.process("design", revision, "task", verb, first))
+		}
+		for range 2 {
+			run = append(run, s.process("impl", text, "task", "submit", id))
+		}
+		for n, b := range run {
+			switch code, r := b.end(); code {
+			case 0:
+				if n < 2 {
+					won++
+				}
+			case 6:
+			default:
+				t.Errorf("%v: exit %d, %+v", b.cmd.Args[1:], code, r.Error)
+			}
+		}
+		st, err := projectStore(t).State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _ := st.Task(id)
+		seen[task.State]++
+		if done := task.State == handoff.StateDone; won != 1 || task.Damaged || done != (st.Approved(id) == first) || done != (len(st.ChangeRequests(id)) == 0) {
+			t.Errorf("%d reviews won, %+v", won, task)
+		}
+	}
+	t.Log(seen)
+}

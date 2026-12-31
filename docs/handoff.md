@@ -135,8 +135,8 @@ one write. The ID of a link or task is the ID of the record that started it.
 - States: `active`, `paused`, `suspended`, `closed`; when several apply, the last
   of them is shown. Only `active` delivers: every record that one session sends to
   the other needs an active link, checked under the lock. The user's own changes
-  to a task (cancel, interrupt, assign) and read marks do not. History stays
-  readable in every state.
+  to a task (cancel, interrupt, assign), read marks and the approval of a result do
+  not. History stays readable in every state.
 - **Gone:** a session whose instance ID is not on the running tmux server has
   ended. Its link stays as it is, but nothing can be sent to that session.
 
@@ -364,7 +364,8 @@ task, whose ID both sides use.
   designer. The task is then over and not among the open tasks of its link.
 - **Progress:** while a task is `accepted`, the implementer can say where it stands,
   with a record of kind `task.progress` that changes no state. The first line of the
-  body is the current step, the rest is what is left; both are needed.
+  body is the current step, the rest is what is left; both are needed. After a change
+  request the first report makes the task `accepted` again in the same record.
 - **Questions:** a record of kind `task.question` from the implementer pauses an
   `accepted` task: only that task becomes `waiting_answer`. While it waits, more
   questions can follow, which change no state. The ID of the record names the
@@ -422,10 +423,35 @@ task, whose ID both sides use.
   another one is a conflict, also from the same session. The list of reviews comes from
   the state of the tasks, so a task is in it once, with its latest result, until the
   designer has answered or the task is over.
+- **Outdated design:** a result is for the version that the task was sent with. When a
+  newer version of that design was approved since, the result cannot be approved
+  (exit code 4). The message names both versions and what kind of change there is, and
+  `task show` shows the difference. The newer version is a task of its own; this one
+  can only be sent back or cancelled. When a record that cannot be read may be such an
+  approval, the task is not finished either (exit code 7).
+- **Change request:** the designer answers the latest result with a record of kind
+  `task.changes`, with the result in `reply_to`. The body has a list item for each
+  file, its path in backticks and the reason, at most 64 KiB; `.` stands for the whole
+  checkout, and text around the list is allowed. The task is then `changes_requested`.
+  It goes to the current implementer over an active link. When that session has ended
+  it is refused: the user assigns a new one first.
+- **Comparing results:** a result is compared with the one before it. Only files whose
+  content differs and commands whose reported outcome (not run, or the exit code)
+  differs are shown. Where there is no hash, a file is listed as one of which it cannot
+  be told.
+- **Approving a result:** a record of kind `task.approve` from the current designer,
+  with the result in `reply_to`, makes the task `done`. The implementer may have ended
+  and the link may deliver nothing, since nothing is left to do there. Nothing is
+  merged, committed or changed in the checkout. Approving the same result again
+  changes nothing.
+- **The latest result only:** a change request and an approval name the result they
+  answer. If that is not the latest one of the task, it is a conflict, decided under
+  the lock. A result that was answered is no longer unread for the designer, without a
+  read mark.
 - **Waiting for an answer:** the implementer can wait for one task. The wait ends
-  when the task is neither `waiting_answer` nor `blocked` any more, also when it is
+  when the task is neither `waiting_answer`, `blocked` nor `submitted` any more, also when it is
   over, and is refused (exit code 4) when the link of the task is closed, because
-  no answer can come then.
+  no answer can come then. A result can still be approved then, so that wait goes on.
 
 | State | Next, and who may do it |
 |---|---|
@@ -445,7 +471,8 @@ a session, so without an instance ID. One table in code holds this, checked unde
 - A task is started by a designer session for an implementer session, over a link.
 - Every record of a task, with or without a state, must come over the task's
   current link from its designer or assignee. The user only makes the changes
-  marked U and writes assignments. Anything else is refused.
+  marked U and writes assignments. Anything else is refused. The link has to be
+  active, except for the approval of a result.
 - **Assignment:** a record of kind `assign`, written by the user only, with the new
   party in `to` and the new link in `link`. It does not change the state. The task
   moves to that link; the old link and the replaced party are refused from then
@@ -508,13 +535,16 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task resolve <task>`, what was done on stdin | no | of the task | designer of the task |
   | `task template <task>` | yes | yes | yes |
   | `task submit <task>`, filled in form on stdin | no | of the task | no |
+  | `task compare <result>` | yes | yes | yes |
+  | `task revise <result>`, paths and reasons on stdin | no | no | designer of the task |
+  | `task approve <result>` | no | no | designer of the task |
   | `task reviews` | those of all sessions | an empty list | those it is the designer of |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
   and attachments, how it was started, how far it is, all questions with their
-  answers, all blockers, the last result, and the reason of a rejection. A newer
+  answers, all blockers, the last result, all change requests, and the reason of a rejection. A newer
   version is only named: it is not part of the task.
 - Characters in stored text that a terminal acts on or does not show are made
   visible before they are printed to it: control characters, format characters (Cf:

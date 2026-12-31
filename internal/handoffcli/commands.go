@@ -15,7 +15,7 @@ var commands = map[string]command{
 	"design approve": {args: "<version> [--told-by-user]", summary: "Approve exactly this version", run: runDesignApprove},
 	"design preview": {args: "<version> [<target>]", summary: "Show what would be sent to whom, send nothing", run: runDesignPreview},
 	"design send":    {args: "<version> [<target>]", summary: "Send an approved version as a task", run: runDesignSend},
-	"task wait":      {args: "[<task>] [--timeout <time>]", summary: "Wait for a task to accept, or for an answer to <task>; 90s by default", run: runTaskWait},
+	"task wait":      {args: "[<task>] [--timeout <time>]", summary: "Wait for a task to accept, or for an answer or a review of <task>; 90s by default", run: runTaskWait},
 	"task show":      {args: "<task>", summary: "Show a task with the design it was sent with", run: runTaskShow},
 	"task accept":    {args: "<task> [--head <commit>]", summary: "Start the work on a task", run: runTaskAccept},
 	"task reject":    {args: "<task>", summary: "Decline a task, with the reason on stdin", run: runTaskReject},
@@ -27,6 +27,9 @@ var commands = map[string]command{
 	"task template":  {args: "<task>", summary: "Print the form for the result of a task", run: runTaskTemplate},
 	"task submit":    {args: "<task>", summary: "Give the result on stdin to the designer for review", run: runTaskSubmit},
 	"task reviews":   {summary: "List the results that wait for your review; outside tmux those of all sessions", run: runTaskReviews},
+	"task compare":   {args: "<result>", summary: "Show the files and test results that changed since the result before", run: runTaskCompare},
+	"task revise":    {args: "<result>", summary: "Ask for changes: a list of paths and reasons on stdin", run: runTaskRevise},
+	"task approve":   {args: "<result>", summary: "Accept exactly this result, which ends the task; nothing is merged", run: runTaskApprove},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},

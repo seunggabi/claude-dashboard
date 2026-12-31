@@ -157,6 +157,14 @@ func (s *State) Results(task string) []Result {
 	return out
 }
 
+// reviewed reports whether r is a result that the designer has answered, by asking
+// for changes or by ending the task.
+func (t Task) reviewed(r Record) bool {
+	return r.Kind == KindTaskSubmit && (t.State.Final() || slices.ContainsFunc(t.Events, func(e Event) bool {
+		return e.Seq > r.Seq && e.Kind == KindTaskChanges
+	}))
+}
+
 // Review is a task whose result waits for its designer.
 type Review struct {
 	Task      Task

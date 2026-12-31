@@ -111,6 +111,8 @@ type Task struct {
 	Assignee Party `json:"assignee"`
 	// Open are the IDs of the questions that have no answer, oldest first.
 	Open []string `json:"open_questions,omitempty"`
+	// Result is the ID of the latest result, "" before the first one.
+	Result string `json:"result,omitempty"`
 	// Damaged is set when a record of the task cannot be used. State is then
 	// the last one that is known, and no change is accepted.
 	Damaged bool    `json:"damaged,omitempty"`
@@ -230,11 +232,14 @@ func (s *State) Read(id string) bool { return s.read[id] }
 // Unread returns the records sent to this session that it has not marked as
 // read, in sequence order. The record that sent a task is left out when the task
 // is over, so one that was cancelled before it was accepted leaves nothing behind,
-// and when this session has accepted it, which it cannot do unread.
+// and when this session has accepted it, which it cannot do unread. So is a result
+// once the designer has answered it.
 func (s *State) Unread(instance string) []Record {
 	var out []Record
 	for _, r := range s.Records {
 		if t := s.tasks[r.Task]; t != nil && r.ID == r.Task && (t.State.Final() || t.startedBy(instance)) {
+			continue
+		} else if t != nil && t.reviewed(r) {
 			continue
 		}
 		if instance != "" && r.To.ID == instance && !s.read[r.ID] {
@@ -378,10 +383,12 @@ func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
 	switch d.Kind {
 	case KindTaskProgress:
 		switch {
-		case d.From.Role != RoleImplementer || d.State != "":
-			return refused("only its implementer reports progress, which changes no state")
-		case t.State != StateAccepted:
+		case d.From.Role != RoleImplementer || d.State != "" && d.State != StateAccepted:
+			return refused("only its implementer reports progress, which at most takes up the work again")
+		case t.State != StateAccepted && t.State != StateChangesRequested:
 			return conflict("make progress")
+		case d.State != t.afterProgress():
+			return conflict("change like this with a progress report")
 		}
 	case KindTaskBlock:
 		if d.State != StateBlocked {
@@ -394,6 +401,13 @@ func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
 	case KindTaskSubmit:
 		if d.State != StateSubmitted {
 			return refused("a result makes it submitted")
+		}
+	case KindTaskChanges, KindTaskApprove:
+		switch {
+		case d.Kind == KindTaskChanges && d.State != StateChangesRequested, d.Kind == KindTaskApprove && d.State != StateDone:
+			return refused("a review makes it changes_requested or done")
+		case t.State == StateSubmitted && d.ReplyTo != t.Result:
+			return fmt.Errorf("%w: task %s has a newer result: %s", ErrConflict, t.ID, t.Result)
 		}
 	case KindTaskQuestion:
 		switch {

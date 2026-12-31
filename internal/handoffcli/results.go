@@ -133,10 +133,7 @@ func writeResult(w io.Writer, r handoff.Result, v handoff.DesignVersion) {
 	fmt.Fprintln(w, "Commands, as the implementer reports them; nothing was run to check this:")
 	reported := map[string]string{}
 	for _, t := range r.Tests {
-		text := "NOT RUN"
-		if t.Run != nil {
-			text = fmt.Sprintf("exit %d at %s", t.Run.ExitCode, t.Run.Time.Local().Format(time.DateTime))
-		}
+		text := outcome(&t)
 		reported[t.Command] = text
 		if t.Note != "" {
 			text += " (" + t.Note + ")"

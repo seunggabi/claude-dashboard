@@ -236,11 +236,11 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 	}, nil
 }
 
-// waitForAnswer waits until a task of the session neither waits for an answer nor
-// is blocked: it can go on, or it is over.
+// waitForAnswer waits until a task of the session neither waits for an answer or a
+// review nor is blocked: it can go on, or it is over.
 func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (result, error) {
 	paused := func(t handoff.Task) bool {
-		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked
+		return t.State == handoff.StateWaitingAnswer || t.State == handoff.StateBlocked || t.State == handoff.StateSubmitted
 	}
 	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
 		if _, err := st.TaskVersion(id); err != nil {
@@ -258,7 +258,7 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 		}
 		if l, err := st.Link(t.Link); err != nil {
 			return false, err
-		} else if l.Closed {
+		} else if l.Closed && t.State != handoff.StateSubmitted { // an approval needs no link
 			return false, Refused("task %s is %s, and link %s is closed: no answer can arrive", id, t.State, l.ID)
 		}
 		return false, nil
@@ -403,6 +403,17 @@ func runTaskShow(in invocation) (result, error) {
 	}
 	results := st.Results(id)
 	data["results"] = list(results)
+	changes, approved := st.ChangeRequests(id), st.Approved(id)
+	data["change_requests"], data["approved"] = list(changes), approved
+	var outdated *handoff.DesignDiff
+	var unknown error
+	if !t.State.Final() {
+		outdated, unknown = st.Outdated(version)
+	}
+	data["outdated"] = outdated
+	if unknown != nil {
+		data["outdated_unknown"] = unknown.Error()
+	}
 	return result{
 		data: data,
 		text: func(w io.Writer) {
@@ -437,6 +448,10 @@ func runTaskShow(in invocation) (result, error) {
 				}
 			}
 			writeResults(w, results, p.Version)
+			writeReview(w, changes, approved)
+			if len(results) > 0 {
+				writeOutdated(w, outdated, unknown)
+			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
@@ -484,6 +499,9 @@ func answering(in invocation, id string, role handoff.Role) (by handoff.Party, n
 	}
 	if self.ID == by.ID && peer.ID != "" && now.gone(peer) {
 		err = Refused("nothing can be sent about task %s: session %s has ended", id, peer.Name)
+	}
+	if err != nil && role == handoff.RoleDesigner && t.State == handoff.StateSubmitted {
+		err = Refused("%v; the user can give the task to another one: claude-dashboard handoff task assign %s implementer <link>", err, id)
 	}
 	return
 }
