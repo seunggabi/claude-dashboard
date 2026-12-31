@@ -5,6 +5,10 @@ name: Demo
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to show, such as v1.2.3 (default is the last tag)
+        default: ""
   pull_request:
     paths:
       - demo/**
@@ -36,8 +40,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tmux
 
       - name: Build
-        # The recording shows the version: the last release, not the commit of this run.
-        run: make build VERSION="$(git describe --tags --abbrev=0)"
+        # The recording shows the version: a release, not the commit of this run.
+        env:
+          SHOWN: ${{ inputs.version }}
+        run: make build VERSION="${SHOWN:-$(git describe --tags --abbrev=0)}"
 
       - name: Record
         uses: charmbracelet/vhs-action@v2
