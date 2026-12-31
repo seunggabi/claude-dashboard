@@ -16,6 +16,8 @@ const (
 	// defaultWait ends before the two minutes after which an agent's shell tool
 	// commonly kills a command.
 	defaultWait = 90 * time.Second
+	// maxWait is far from where adding to a time overflows.
+	maxWait = 24 * time.Hour
 	// waitStep is the time between two looks at the log.
 	waitStep = 500 * time.Millisecond
 )
@@ -59,11 +61,23 @@ func (s scene) blocked(l handoff.Link, peer handoff.Party) string {
 	return ""
 }
 
+// timeoutOption takes --timeout out of args.
+func timeoutOption(args []string) (rest []string, timeout time.Duration, err error) {
+	rest, value, set, err := valueOption(args, "--timeout")
+	if err != nil || !set {
+		return rest, defaultWait, err
+	}
+	if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 || timeout > maxWait {
+		return nil, 0, Invalid("--timeout needs a time such as 90s or 10m, at most 24h, not %q", value)
+	}
+	return rest, timeout, nil
+}
+
 func runTaskWait(in invocation) (result, error) {
 	if err := noEmpty(in.args); err != nil {
 		return result{}, err
 	}
-	args, value, set, err := valueOption(in.args, "--timeout")
+	args, timeout, err := timeoutOption(in.args)
 	if err != nil {
 		return result{}, err
 	}
@@ -72,12 +86,6 @@ func runTaskWait(in invocation) (result, error) {
 	}
 	if len(args) > 1 {
 		return result{}, Invalid("unexpected argument %q", args[1])
-	}
-	timeout := defaultWait
-	if set {
-		if timeout, err = time.ParseDuration(value); err != nil || timeout < 0 {
-			return result{}, Invalid("--timeout needs a time such as 90s or 10m, not %q", value)
-		}
 	}
 	who, err := currentActor(in.ctx)
 	if err != nil {
@@ -177,6 +185,7 @@ func pollNow(ctx context.Context, store *handoff.Store, timeout time.Duration, r
 //   - One that is stuck needs the user. If nothing else is left, that is an error.
 func waitForTasks(in invocation, who actor, timeout time.Duration) (result, error) {
 	self := who.caller.Instance
+	mine := func(l handoff.Link) bool { return self != "" && l.Implementer.ID == self }
 	// Written by ready and late, and read here only after they have ended.
 	var now scene
 	var found []waitingInfo
@@ -218,11 +227,11 @@ func waitForTasks(in invocation, who actor, timeout time.Duration) (result, erro
 		for _, w := range why {
 			held += "; " + w
 		}
-		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && self != "" && l.Implementer.ID == self }) {
+		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && mine(l) }) {
 			return false, Refused("session %s is not the implementer of an open link: nothing can arrive", who.caller.Name)
 		}
 		return false, nil
-	}, func(st *handoff.State) string { return held + whyNone(st, who) })
+	}, func(st *handoff.State) string { return held + whyNone(st, mine) })
 	if err != nil || st == nil {
 		return result{}, err
 	}
@@ -279,16 +288,16 @@ func waitForAnswer(in invocation, who actor, id string, timeout time.Duration) (
 	})
 }
 
-// whyNone names what may keep tasks from the session: links that deliver nothing
-// and damaged tasks.
-func whyNone(st *handoff.State, who actor) string {
+// whyNone names what may keep records from a session: those of its links that
+// deliver nothing, and damaged tasks.
+func whyNone(st *handoff.State, mine func(handoff.Link) bool) string {
 	var b strings.Builder
-	mine := map[string]bool{}
+	open := map[string]bool{}
 	for _, l := range st.Links() {
-		if l.Closed || l.Implementer.ID != who.caller.Instance {
+		if l.Closed || !mine(l) {
 			continue
 		}
-		mine[l.ID] = true
+		open[l.ID] = true
 		// The session is alive, so the server is the one it was linked on.
 		if why := l.Reason(l.Server); why != "" {
 			fmt.Fprintf(&b, "; link %s delivers nothing: %s", l.ID, why)
@@ -296,7 +305,7 @@ func whyNone(st *handoff.State, who actor) string {
 	}
 	damaged := map[string]bool{}
 	for _, d := range st.Damaged {
-		if d.Task != "" && mine[d.Link] && !damaged[d.Task] {
+		if d.Task != "" && open[d.Link] && !damaged[d.Task] {
 			damaged[d.Task] = true
 			fmt.Fprintf(&b, "; task %s is damaged and cannot be used", d.Task)
 		}
@@ -397,6 +406,7 @@ func runTaskShow(in invocation) (result, error) {
 		"version":         p.Version,
 		"newest":          p.Newest,
 		"condition_count": len(p.Version.Conditions),
+		"pruned":          t.Pruned,
 	}
 	if start, ok := st.TaskStart(id); ok {
 		data["start"] = start
@@ -420,6 +430,9 @@ func runTaskShow(in invocation) (result, error) {
 			fmt.Fprintf(w, "Task %s is %s, from %s to %s over link %s\n", t.ID, t.State, cell(t.Designer.Name), cell(t.Assignee.Name), t.Link)
 			if t.Damaged {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
+			}
+			if t.Pruned {
+				fmt.Fprintln(w, prunedNote)
 			}
 			if why := st.Rejection(id); why != "" {
 				writeQuoted(w, "Reason", why)
@@ -635,7 +648,7 @@ func writeStart(w io.Writer, st *handoff.State, task string) {
 	if c.NotListed > 0 {
 		fmt.Fprintf(w, "  %d more were not recorded: there is no room for them\n", c.NotListed)
 	}
-	if c.Filters && len(c.Files) > 0 {
+	if c.Filters {
 		fmt.Fprintln(w, "  Git filters are not run here, so a file they convert can be listed without a change.")
 	}
 }

@@ -21,13 +21,18 @@ var maxBatch = 10000
 type Plan struct {
 	Before  time.Time `json:"before"`
 	Records []Record  `json:"records"` // in sequence order
+	// Unread is how many of them their receiver has not marked as read. They
+	// belong to tasks that are over.
+	Unread int `json:"unread"`
 }
 
 // PrunePlan returns what a prune of records older than before would remove. It
 // changes nothing.
 //
-// Removed are finished tasks with all their records, and plain messages that
-// were read or had no receiver. A task or thread goes as a whole, once its
+// Removed are finished tasks, and plain messages that were read or had no
+// receiver. Of a task that is done, the record that sent it and the one that ended
+// it stay, with their read marks: they prove that the design version was used, so
+// that it is not sent and built a second time. A task or thread goes in one step, once its
 // newest record is old enough, except one of more than 10000 records, which
 // could not be removed in one step. Kept are tasks in progress, unread messages,
 // damaged files, and every other kind of record (links, designs).
@@ -149,6 +154,15 @@ func (s *State) prunePlan(before time.Time) Plan {
 	if plan.Records == nil {
 		plan.Records = []Record{}
 	}
+	unread := map[string]bool{}
+	for _, r := range s.AllUnread() {
+		unread[r.ID] = true
+	}
+	for _, r := range plan.Records {
+		if unread[r.ID] {
+			plan.Unread++
+		}
+	}
 	return plan
 }
 
@@ -202,7 +216,7 @@ func (s *State) pruneGroups(before time.Time) [][]Record {
 	var order []string
 	for _, r := range s.Records {
 		id := root(r.ID)
-		if keep[id] {
+		if keep[id] || s.provesUse(r) {
 			continue
 		}
 		if groups[id] == nil {
@@ -217,4 +231,14 @@ func (s *State) pruneGroups(before time.Time) [][]Record {
 		}
 	}
 	return out
+}
+
+// provesUse reports whether r says that a design version was sent and the task is
+// done, or is the read mark of such a record.
+func (s *State) provesUse(r Record) bool {
+	if target, ok := s.Record(r.ReplyTo); ok && r.Kind == KindRead {
+		r = target
+	}
+	t := s.tasks[r.Task]
+	return t != nil && t.State == StateDone && (r.ID == t.ID || r.State == StateDone)
 }

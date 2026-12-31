@@ -115,8 +115,11 @@ type Task struct {
 	Result string `json:"result,omitempty"`
 	// Damaged is set when a record of the task cannot be used. State is then
 	// the last one that is known, and no change is accepted.
-	Damaged bool    `json:"damaged,omitempty"`
-	Events  []Event `json:"events"` // in sequence order
+	Damaged bool `json:"damaged,omitempty"`
+	// Pruned is set when only the first and the last record of a task that is done
+	// are left: see State.pruneGroups.
+	Pruned bool    `json:"pruned,omitempty"`
+	Events []Event `json:"events"` // in sequence order
 }
 
 // State is the fold over the log.
@@ -168,6 +171,13 @@ func fold(records []Record, damaged []Damaged) *State {
 		switch {
 		case r.Task == r.ID:
 			t.Link, t.State, t.Designer, t.Assignee = r.Link, r.State, r.From, r.To
+		case !gap[r.Task] && t.State == StateSent && r.State == StateDone && r.From.Role == RoleDesigner:
+			// Append refuses this step, so what was between was pruned. The task may
+			// have been assigned to others there.
+			t.Pruned, t.State, t.Link, t.Designer = true, r.State, r.Link, r.From
+			if r.To.Role == RoleImplementer {
+				t.Assignee = r.To
+			}
 		case !gap[r.Task] && t.admit(r.Draft) != nil:
 			// Append never writes this. Keep the last valid state.
 			t.Damaged = true
@@ -250,7 +260,8 @@ func (s *State) Unread(instance string) []Record {
 }
 
 // Thread returns the record and every reply below it, in sequence order,
-// without read marks.
+// without read marks. For a task these are all its records, also those that name
+// no record they reply to.
 func (s *State) Thread(id string) ([]Record, error) {
 	start, err := s.lookup(id)
 	if err != nil {
@@ -260,7 +271,7 @@ func (s *State) Thread(id string) ([]Record, error) {
 	out := []Record{start}
 	// A reply is always newer than the record it answers.
 	for _, r := range s.Records[s.byID[id]+1:] {
-		if in[r.ReplyTo] && r.Kind != KindRead {
+		if (in[r.ReplyTo] || start.Task == id && r.Task == id) && r.Kind != KindRead {
 			in[r.ID] = true
 			out = append(out, r)
 		}

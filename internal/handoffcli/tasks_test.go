@@ -429,6 +429,30 @@ func TestFilesChangedBeforeTheStart(t *testing.T) {
 	}
 }
 
+func TestNoticeOfFilters(t *testing.T) {
+	for name, attributes := range map[string]string{"not used": "", "used": "a filter=lfs\n"} {
+		t.Run(name, func(t *testing.T) {
+			s, repo := newProject(t)
+			must[linkReply](t, "link", "create", "design", "impl")
+			for path, body := range map[string]string{
+				filepath.Join(os.Getenv("HOME"), ".gitconfig"): "[filter \"lfs\"]\n\tclean = false\n\trequired = true\n",
+				filepath.Join(repo, ".gitattributes"):          attributes,
+				filepath.Join(repo, "a"):                       "x",
+			} {
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			task := s.newTask(designText)
+			s.as("impl", func() { must[acceptReply](t, "task", "accept", task.ID) })
+			text := plain(t, "task", "show", task.ID)
+			if !strings.Contains(text, "changed before the start: 2") || strings.Contains(text, "Git filters are not run here") != (attributes != "") {
+				t.Errorf("got %s", text)
+			}
+		})
+	}
+}
+
 // The way of one task between two real sessions, each command in a process of
 // its own.
 func TestTwoSessionsUpToTheStart(t *testing.T) {

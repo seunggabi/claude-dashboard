@@ -50,10 +50,21 @@ func TestGitBranch(t *testing.T) {
 	}
 }
 
+// ownGitConfig keeps the git configuration of whoever runs the tests away.
+func ownGitConfig(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+}
+
 func TestGitChanges(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
+	ownGitConfig(t)
 	dir := t.TempDir()
 	if _, err := GitChanges(dir); err == nil {
 		t.Error("expected an error outside a repository")
@@ -135,6 +146,7 @@ func TestGitOutput_stopsAtTheCap(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
+	ownGitConfig(t)
 	dir := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "alias.flood", "!yes"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {

@@ -32,6 +32,16 @@ var commands = map[string]command{
 	"task approve":   {args: "<result>", summary: "Accept exactly this result, which ends the task; nothing is merged", run: runTaskApprove},
 	"task cancel":    {args: "<task>", summary: "Take back a task that was not accepted yet", run: runTaskCancel},
 
+	"inbox list": {args: "[--after <cursor>] [--limit <n>]", summary: "List your unread records and mark none; outside tmux those of all sessions", run: runInboxList},
+	"inbox show": {args: "<record>", summary: "Show one record in full, without marking it", run: runInboxShow},
+	"inbox ack":  {args: "<record>", summary: "Mark a record sent to this session as read", run: runInboxAck},
+	"inbox wait": {args: "[--after <cursor>] [--timeout <time>]", summary: "Wait for an unread record; 90s by default", run: runInboxWait},
+	"thread":     {args: "<record>", summary: "Show a record and all replies to it, in order", run: runThread},
+
+	"task history":  {args: "<task>", summary: "Show who changed the task and when, from the start", run: runTaskHistory},
+	"prune preview": {args: "[--older <time>]", summary: "Show the finished records that can be removed; 30d by default", run: runPrunePreview},
+	"prune run":     {args: "<plan>", summary: "Remove exactly what a preview showed", run: runPruneRun},
+
 	"link create":  {args: "<designer> <implementer>", summary: "Link a Codex and a Claude session", run: runLinkCreate},
 	"link status":  {args: "[<link>] [--all]", summary: "Show the links (--all: closed ones too)", run: runLinkStatus},
 	"link confirm": {args: "<link>", summary: "Use a link again after a tmux restart", run: runLinkConfirm},

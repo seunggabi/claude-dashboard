@@ -1,6 +1,10 @@
 package handoff
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+	"slices"
+)
 
 // DefaultLimit is the page size when a query names none.
 const DefaultLimit = 50
@@ -70,6 +74,50 @@ func (s *Store) List(q Query) (Page, error) {
 		return Page{}, err
 	}
 	return page, nil
+}
+
+// AllUnread returns what Unread gives for every receiver, in sequence order.
+func (s *State) AllUnread() []Record {
+	var out []Record
+	seen := map[string]bool{}
+	for _, r := range s.Records {
+		if r.To.ID != "" && !seen[r.To.ID] {
+			seen[r.To.ID] = true
+			out = append(out, s.Unread(r.To.ID)...)
+		}
+	}
+	slices.SortFunc(out, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out
+}
+
+// Page returns the part of records, which are in sequence order, that follows a
+// cursor. The cursor for the next page is the last sequence on this one, so what
+// is added later, or read meanwhile, moves nothing past the reader. Damaged files
+// are listed as in Store.List; those without a sequence are on the first page.
+func (s *State) Page(records []Record, after uint64, limit int) Page {
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	page := Page{Records: []Record{}, Next: after}
+	for _, r := range records {
+		if r.Seq <= after {
+			continue
+		}
+		if len(page.Records) == limit {
+			page.More = true
+			break
+		}
+		page.Records = append(page.Records, r)
+		page.Next = r.Seq
+	}
+	last := page.Next
+	for _, d := range s.Damaged {
+		if d.Seq == 0 && after == 0 || d.Seq > after && (!page.More || d.Seq <= last) {
+			page.Damaged = append(page.Damaged, d)
+			page.Next = max(page.Next, d.Seq)
+		}
+	}
+	return page
 }
 
 // Ack marks a record as read by the session with this instance ID. Only the

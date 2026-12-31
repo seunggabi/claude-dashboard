@@ -150,7 +150,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 	if err != nil {
 		return nil, "", err
 	}
-	status, filters, err := listChanges(ctx, top, head)
+	status, env, filters, err := listChanges(ctx, top, head)
 	if err != nil {
 		return nil, "", err
 	}
@@ -182,7 +182,7 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		return nil, "", err
 	}
 	defer root.Close()
-	list := &ResultFiles{Base: base, EarlierUnknown: start.Changes.NotListed, Filters: filters}
+	list := &ResultFiles{Base: base, EarlierUnknown: start.Changes.NotListed}
 	left := maxHashed
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if err := ctx.Err(); err != nil {
@@ -259,6 +259,13 @@ func resultFiles(ctx context.Context, top, head string, start Start, paths []str
 		return nil, "", err
 	}
 	list.NotListed = total - len(list.Changed) - len(list.Earlier)
+	var listed []ChangedFile
+	for _, f := range slices.Concat(list.Changed, list.Earlier) {
+		listed = append(listed, ChangedFile{Path: f.Path, Raw: f.Raw, Kind: f.Kind})
+	}
+	if list.Filters, err = anyFiltered(ctx, top, env, listed, filters); err != nil {
+		return nil, "", err
+	}
 	return list, "", nil
 }
 
