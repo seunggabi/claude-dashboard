@@ -509,9 +509,10 @@ The Makefile sets the compiler flag `-gcflags=all=-d=mergelocals=0` against the 
 
 ```
 agent9s/
-├── cmd/           The commands agent9s and claude-dashboard (old name), both start internal/cli
-├── internal/cli/  # CLI entry point, argument parsing, tests of the whole program
+├── cmd/           # The commands agent9s and claude-dashboard (old name), both start internal/cli
 ├── internal/
+│   ├── cli/                # Argument parsing, tests of the whole program
+│   ├── brand/              # The old and the new name, and where the data is
 │   ├── app/                # Bubble Tea model: keys, refresh, attach, notifications
 │   ├── ui/                 # Views: list, detail, overview, logs, form, help, handoff
 │   ├── styles/             # Lipgloss styles and session colors
