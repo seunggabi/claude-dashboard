@@ -13,7 +13,11 @@ import (
 const parseError = `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error: this line is not valid JSON"}}` + "\n"
 
 // lineReader passes on the lines that are JSON and answers the others with an error. The
-// SDK ends the connection at the first broken one. A message is one line in MCP.
+// SDK ends the connection at the first broken one.
+//
+// Limits: a message is one line, as MCP asks for it, so JSON over several lines gets an
+// error for each line that is not JSON by itself. JSON that is no message, such as {},
+// still ends the server.
 type lineReader struct {
 	io.Closer
 	lines *bufio.Scanner
