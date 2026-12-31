@@ -100,7 +100,7 @@ func runTaskWait(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	list := make([]waitingInfo, len(tasks))
+	waiting := make([]waitingInfo, len(tasks))
 	for i, t := range tasks {
 		l, err := st.Link(t.Link)
 		if err != nil {
@@ -110,12 +110,12 @@ func runTaskWait(in invocation) (result, error) {
 		if err != nil {
 			return result{}, err
 		}
-		list[i] = waitingInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, now.blocked(l, t.Designer)}
+		waiting[i] = waitingInfo{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, now.blocked(l, t.Designer)}
 	}
 	return result{
-		data: map[string]any{"tasks": list},
+		data: map[string]any{"tasks": waiting},
 		text: func(w io.Writer) {
-			for _, t := range list {
+			for _, t := range waiting {
 				fmt.Fprintf(w, "Task %s from %s is waiting. Read it with: claude-dashboard handoff task show %s\n", t.ID, cell(now.name(t.Designer)), t.ID)
 				if t.Blocked != "" {
 					fmt.Fprintf(w, "  It cannot be answered now: %s\n", cell(t.Blocked))
@@ -231,6 +231,25 @@ type taskDetail struct {
 	Damaged  bool            `json:"damaged"`
 	Reason   string          `json:"reason,omitempty"` // why it was rejected
 	Events   []handoff.Event `json:"events"`
+
+	Progress []handoff.Progress `json:"progress"` // oldest first
+}
+
+// list makes a missing list an empty one in JSON.
+func list[T any](l []T) []T {
+	if l == nil {
+		return []T{}
+	}
+	return l
+}
+
+// writeQuoted prints a text of a session with each line marked, so that it cannot
+// pass for output of this program.
+func writeQuoted(w io.Writer, title, text string) {
+	fmt.Fprintf(w, "%s:\n", title)
+	for line := range strings.Lines(Visible(text)) {
+		fmt.Fprintf(w, "| %s\n", strings.TrimSuffix(line, "\n"))
+	}
 }
 
 // oneTask reads the task ID that is the only argument of a command.
@@ -264,7 +283,7 @@ func runTaskShow(in invocation) (result, error) {
 		return result{}, fmt.Errorf("task %s: %w", id, err)
 	}
 	data := map[string]any{
-		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events},
+		"task":            taskDetail{sentInfo{t.ID, t.State, t.Link, version, t.Assignee}, t.Designer, t.Damaged, st.Rejection(id), t.Events, list(st.Progress(id))},
 		"version":         p.Version,
 		"newest":          p.Newest,
 		"condition_count": len(p.Version.Conditions),
@@ -280,9 +299,14 @@ func runTaskShow(in invocation) (result, error) {
 				fmt.Fprintln(w, "One of its records is damaged: this is the last known state, and it accepts no records.")
 			}
 			if why := st.Rejection(id); why != "" {
-				fmt.Fprintf(w, "Reason:\n%s\n\n", strings.TrimSuffix(Visible(why), "\n"))
+				writeQuoted(w, "Reason", why)
 			}
 			writeStart(w, st, id)
+			if all := st.Progress(id); len(all) > 0 {
+				last := all[len(all)-1]
+				fmt.Fprintf(w, "Progress, report %d of %s: %s\n", len(all), last.Time.Local().Format(time.DateTime), cell(last.Step))
+				writeQuoted(w, "Left", last.Left)
+			}
 			writeVersionHead(w, p.Version)
 			if p.Newest != version {
 				fmt.Fprintf(w, "There is a newer version, which is not part of this task: %s\n", p.Newest)
@@ -292,15 +316,16 @@ func runTaskShow(in invocation) (result, error) {
 	}, nil
 }
 
-// answering finds out who answers the task and refuses when its designer is not
-// there to get the answer. The rest is checked by the store under its lock.
-func answering(in invocation, id string) (by handoff.Party, now scene, err error) {
+// answering finds out which session acts on the task, in this role, and refuses
+// when the other one is not there to get what it sends. The rest is checked by the
+// store under its lock.
+func answering(in invocation, id string, role handoff.Role) (by handoff.Party, now scene, err error) {
 	who, err := currentActor(in.ctx)
 	if err != nil {
 		return
 	}
 	if who.user {
-		err = Refused("only the implementer session of task %s can answer it", id)
+		err = Refused("only the %s session of task %s can do this", role, id)
 		return
 	}
 	if now, err = look(in.ctx); err != nil {
@@ -310,11 +335,60 @@ func answering(in invocation, id string) (by handoff.Party, now scene, err error
 	if err != nil {
 		return
 	}
-	by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: handoff.RoleImplementer}
-	if t, ok := st.Task(id); ok && t.Assignee.ID == by.ID && t.Designer.ID != "" && now.gone(t.Designer) {
-		err = Refused("task %s cannot be answered: session %s has ended", id, t.Designer.Name)
+	by = handoff.Party{ID: who.caller.Instance, Name: who.caller.Name, Role: role}
+	t, _ := st.Task(id)
+	self, peer := t.Assignee, t.Designer
+	if role == handoff.RoleDesigner {
+		self, peer = peer, self
+	}
+	if self.ID == by.ID && peer.ID != "" && now.gone(peer) {
+		err = Refused("nothing can be sent about task %s: session %s has ended", id, peer.Name)
 	}
 	return
+}
+
+// readBody reads the text of a record from stdin.
+func readBody(in invocation) (string, error) {
+	return readText(in.ctx, func() (string, error) {
+		// One byte more than fits, so that the store refuses it.
+		data, err := io.ReadAll(io.LimitReader(in.stdin, handoff.MaxBody+1))
+		return string(data), err
+	})
+}
+
+// tell runs a command that names a task and sends the text on stdin.
+func tell(in invocation, role handoff.Role, send func(id, server string, by handoff.Party, body string) (handoff.Task, error), done string) (result, error) {
+	id, err := oneTask(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	by, now, err := answering(in, id, role)
+	if err != nil {
+		return result{}, err
+	}
+	body, err := readBody(in)
+	if err != nil {
+		return result{}, err
+	}
+	t, err := send(id, now.server, by, body)
+	if err != nil {
+		return result{}, err
+	}
+	return answered(in, t, func(w io.Writer, _ *handoff.State) {
+		peer := t.Designer
+		if by.Role == handoff.RoleDesigner {
+			peer = t.Assignee
+		}
+		fmt.Fprintf(w, "Task %s is %s. %s was sent to %s.\n", t.ID, t.State, done, cell(now.name(peer)))
+	})
+}
+
+func runTaskReject(in invocation) (result, error) {
+	return tell(in, handoff.RoleImplementer, in.store.RejectTask, "The reason")
+}
+
+func runTaskProgress(in invocation) (result, error) {
+	return tell(in, handoff.RoleImplementer, in.store.ReportProgress, "The progress")
 }
 
 func runTaskAccept(in invocation) (result, error) {
@@ -329,7 +403,7 @@ func runTaskAccept(in invocation) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	by, now, err := answering(in, id)
+	by, now, err := answering(in, id, handoff.RoleImplementer)
 	if err != nil {
 		return result{}, err
 	}
@@ -384,32 +458,6 @@ func writeStart(w io.Writer, st *handoff.State, task string) {
 	if c.Filters && len(c.Files) > 0 {
 		fmt.Fprintln(w, "  Git filters are not run here, so a file they convert can be listed without a change.")
 	}
-}
-
-func runTaskReject(in invocation) (result, error) {
-	id, err := oneTask(in.args)
-	if err != nil {
-		return result{}, err
-	}
-	by, now, err := answering(in, id)
-	if err != nil {
-		return result{}, err
-	}
-	reason, err := readText(in.ctx, func() (string, error) {
-		// One byte more than fits, so that the store refuses it.
-		data, err := io.ReadAll(io.LimitReader(in.stdin, handoff.MaxBody+1))
-		return string(data), err
-	})
-	if err != nil {
-		return result{}, err
-	}
-	t, err := in.store.RejectTask(id, now.server, by, reason)
-	if err != nil {
-		return result{}, err
-	}
-	return answered(in, t, func(w io.Writer, _ *handoff.State) {
-		fmt.Fprintf(w, "Task %s is rejected. The reason was sent to %s.\n", t.ID, cell(now.name(t.Designer)))
-	})
 }
 
 // answered is the result of a command that changed a task.

@@ -329,6 +329,9 @@ task, whose ID both sides use.
 - **Declining:** while a task is `sent`, the implementer can reject it with a record
   of kind `task.reject`. The reason is needed; it is the body and goes to the
   designer. The task is then over and not among the open tasks of its link.
+- **Progress:** while a task is `accepted`, the implementer can say where it stands,
+  with a record of kind `task.progress` that changes no state. The first line of the
+  body is the current step, the rest is what is left; both are needed.
 
 | State | Next, and who may do it |
 |---|---|
@@ -404,12 +407,13 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `task show <task>` | yes | yes | yes |
   | `task accept <task> [--head <commit>]` | no | of the task | no |
   | `task reject <task>`, reason on stdin | no | of the task | no |
+  | `task progress <task>`, step and what is left on stdin | no | of the task | no |
 
   The time is written as `90s` or `10m`; 0 looks once. Without it the wait lasts 90
   seconds, which ends before the shell tool of an agent usually gives up.
   `task show` prints the version that the task was sent with, its done conditions
-  and attachments, how it was started, and the reason of a rejection. A newer
-  version is only named: it is not part of the task.
+  and attachments, how it was started, how far it is, and the reason of a
+  rejection. A newer version is only named: it is not part of the task.
 - Control characters in stored text are made visible before they are printed to
   a terminal. JSON output keeps the exact text, escaped.
 - An error message names the task ID and the failed step, never body text.

@@ -410,9 +410,71 @@ func TestTwoSessionsUpToTheStart(t *testing.T) {
 
 func reject(t *testing.T, reason, task string) (int, reply) {
 	t.Helper()
+	return say(t, reason, "task", "reject", task)
+}
+
+// say runs a command with this text on stdin.
+func say(t *testing.T, text string, args ...string) (int, reply) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code := Run([]string{"task", "reject", task, "--json"}, strings.NewReader(reason), &out, &errOut)
+	code := Run(append(args, "--json"), strings.NewReader(text), &out, &errOut)
 	return code, parseReply(t, out.String())
+}
+
+// refuseText is refuse for a command that reads a text, which must not come back.
+func refuseText(t *testing.T, exit int, want string, args ...string) {
+	t.Helper()
+	const text = "secret step\nsecret rest"
+	code, r := say(t, text, args...)
+	if code != exit || r.Error == nil || !strings.Contains(r.Error.Message, want) || strings.Contains(r.Error.Message, "secret") {
+		t.Errorf("%v: exit %d, %+v; want exit %d with %q", args, code, r.Error, exit, want)
+	}
+}
+
+func mustSay(t *testing.T, text string, args ...string) reply {
+	t.Helper()
+	code, r := say(t, text, args...)
+	if code != 0 {
+		t.Fatalf("%v: exit %d, %+v", args, code, r.Error)
+	}
+	return r
+}
+
+// started returns a task that the implementer has accepted.
+func (s *testServer) started(body string) string {
+	s.t.Helper()
+	id := s.newTask(body).ID
+	s.as("impl", func() { must[acceptReply](s.t, "task", "accept", id) })
+	return id
+}
+
+func TestProgressOfATask(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	task := s.started(designText)
+	cmd := []string{"task", "progress", task}
+	refuseText(t, 4, "only the implementer session", cmd...)
+	s.as("design", func() { refuseText(t, 4, "only its implementer", cmd...) })
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("impl", func() { refuseText(t, 4, "paused", cmd...) })
+	must[linkReply](t, "link", "resume", l.ID)
+	s.as("impl", func() {
+		refuseText(t, 2, "empty", "task", "progress", "")
+		refuseText(t, 5, "", "task", "progress", handoff.NewID())
+		if code, _ := say(t, "only a step", cmd...); code != 2 {
+			t.Errorf("exit %d", code)
+		}
+		mustSay(t, "parser\x1b[1m\ntests\nTask is done", cmd...)
+	})
+	s.as("design", func() {
+		got := must[showReply](t, "task", "show", task).Task
+		if len(got.Progress) != 1 || got.Progress[0].Step != "parser\x1b[1m" || got.Progress[0].Left != "tests\nTask is done" {
+			t.Errorf("got %+v", got.Progress)
+		}
+		if text := plain(t, "task", "show", task); !strings.Contains(text, `: parser\x1b[1m`+"\nLeft:\n| tests\n| Task is done\n") {
+			t.Errorf("got %s", text)
+		}
+	})
 }
 
 func TestRejectATask(t *testing.T) {
@@ -459,7 +521,7 @@ func TestRejectATask(t *testing.T) {
 		if got := must[showReply](t, "task", "show", task.ID).Task; got.State != handoff.StateRejected || got.Reason != reason {
 			t.Errorf("got %+v", got)
 		}
-		if text := plain(t, "task", "show", task.ID); !strings.Contains(text, "Reason:\na.go is generated\\x1b[1m\n") {
+		if text := plain(t, "task", "show", task.ID); !strings.Contains(text, "Reason:\n| a.go is generated\\x1b[1m\n") {
 			t.Errorf("got %s", text)
 		}
 	})

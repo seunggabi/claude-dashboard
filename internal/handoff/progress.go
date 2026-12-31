@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -84,7 +85,7 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 		}
 		return err
 	}
-	return s.answerTask(Draft{Kind: KindTaskAccept, Task: in.Task, State: StateAccepted, From: in.By}, in.Server, check, func() ([]byte, error) {
+	data := func() ([]byte, error) {
 		top, inGit, err := s.checkout(in.Dir)
 		if err != nil {
 			return nil, err
@@ -94,7 +95,9 @@ func (s *Store) AcceptTask(ctx context.Context, in AcceptInput) (Task, error) {
 			return nil, err
 		}
 		return encode(start)
-	})
+	}
+	_, t, err := s.sendTask(Draft{Kind: KindTaskAccept, Task: in.Task, State: StateAccepted, From: in.By}, in.Server, taskSend{check: check, data: data})
+	return t, err
 }
 
 // RejectTask declines a task that was sent to the implementer by. The reason goes
@@ -103,7 +106,8 @@ func (s *Store) RejectTask(task, server string, by Party, reason string) (Task, 
 	if strings.TrimSpace(reason) == "" {
 		return Task{}, fmt.Errorf("%w: task %s: a rejection needs a reason", ErrInvalid, task)
 	}
-	return s.answerTask(Draft{Kind: KindTaskReject, Task: task, State: StateRejected, From: by, Body: reason}, server, nil, nil)
+	_, t, err := s.sendTask(Draft{Kind: KindTaskReject, Task: task, State: StateRejected, From: by, Body: reason}, server, taskSend{})
+	return t, err
 }
 
 // Rejection returns the reason why the task was rejected, "" if it was not.
@@ -118,47 +122,76 @@ func (s *State) Rejection(task string) string {
 	return ""
 }
 
-// answerTask adds what the implementer d.From sends to the designer of d.Task.
-// check sees the task after the rules for tasks and links: once to refuse early,
-// and again under the lock, which decides. In between, data makes the data of the
-// record. Both may be nil.
-func (s *Store) answerTask(d Draft, server string, check func(*State, Task) error, data func() ([]byte, error)) (Task, error) {
+// taskSend is what sendTask needs besides the draft. Every field may be nil.
+type taskSend struct {
+	// check sees the task after the rules for tasks and links: once to refuse
+	// early, and again under the lock, which decides.
+	check func(*State, Task) error
+	// data makes the data of the record, between these two.
+	data func() ([]byte, error)
+	// state is the state that the record leads to, where that depends on the
+	// task. If another record gets in between, it is asked again.
+	state func(Task) TaskState
+}
+
+// sendTask adds what d.From, one of the two sessions of d.Task, sends to the
+// other one.
+func (s *Store) sendTask(d Draft, server string, with taskSend) (Record, Task, error) {
 	st, err := s.State()
 	if err != nil {
-		return Task{}, err
+		return Record{}, Task{}, err
 	}
 	if _, err := st.TaskVersion(d.Task); err != nil {
-		return Task{}, err
+		return Record{}, Task{}, err
 	}
 	t, _ := st.Task(d.Task)
-	if d.From.Role != RoleImplementer || d.From.ID != t.Assignee.ID {
-		return Task{}, fmt.Errorf("%w: only its implementer can answer task %s", ErrRefused, d.Task)
+	self, peer := t.Assignee, t.Designer
+	if d.From.Role == RoleDesigner {
+		self, peer = peer, self
 	}
-	d.Link, d.To, d.ReplyTo = t.Link, t.Designer, t.ID
+	if d.From.ID != self.ID || d.From.Role != self.Role {
+		return Record{}, Task{}, fmt.Errorf("%w: only its %s can do this to task %s", ErrRefused, self.Role, d.Task)
+	}
+	d.Link, d.To = t.Link, peer
+	if d.ReplyTo == "" {
+		d.ReplyTo = t.ID
+	}
 	allowed := func(st *State) error {
-		if err := CheckLink(d.Link, server, d.From, d.To)(st); err != nil || check == nil {
+		if err := CheckLink(d.Link, server, d.From, d.To)(st); err != nil || with.check == nil {
 			return err
 		}
 		t, _ := st.Task(d.Task)
-		return check(st, t)
+		return with.check(st, t)
 	}
-	if data != nil {
+	if with.data != nil {
 		if err := st.admit(d); err != nil {
-			return Task{}, err
+			return Record{}, Task{}, err
 		}
 		if err := allowed(st); err != nil {
-			return Task{}, err
+			return Record{}, Task{}, err
 		}
-		if d.Data, err = data(); err != nil {
-			return Task{}, err
+		if d.Data, err = with.data(); err != nil {
+			return Record{}, Task{}, err
 		}
 	}
-	if _, err = s.Append(d, allowed); err != nil {
-		return Task{}, err
+	if with.state != nil {
+		d.State = with.state(t)
 	}
-	if st, err = s.State(); err != nil {
-		return Task{}, err
+	for {
+		r, failed := s.Append(d, allowed)
+		if failed != nil && !errors.Is(failed, ErrConflict) {
+			return Record{}, Task{}, failed
+		}
+		if st, err = s.State(); err != nil {
+			return Record{}, Task{}, err
+		}
+		t, _ = st.Task(d.Task)
+		if failed == nil {
+			return r, t, nil
+		}
+		if with.state == nil || with.state(t) == d.State {
+			return Record{}, Task{}, failed
+		}
+		d.State = with.state(t)
 	}
-	t, _ = st.Task(d.Task)
-	return t, nil
 }

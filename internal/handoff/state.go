@@ -352,11 +352,11 @@ func (t *Task) admit(d Draft) error {
 	if !user && !is(t.Designer) && !is(t.Assignee) {
 		return refused("the sender is neither its designer nor its assignee")
 	}
-	if d.State == "" {
-		if user {
-			return refused("the user can only change its state")
-		}
-		return nil
+	if d.State == "" && user {
+		return refused("the user can only change its state")
+	}
+	if err := t.admitKind(d, refused, conflict); err != nil || d.State == "" {
+		return err
 	}
 	who, ok := transitions[t.State][d.State]
 	if !ok {
@@ -364,6 +364,21 @@ func (t *Task) admit(d Draft) error {
 	}
 	if !slices.Contains(who, d.From.Role) {
 		return refused(fmt.Sprintf("the %s cannot make it %s", d.From.Role, d.State))
+	}
+	return nil
+}
+
+// admitKind applies the rules of single kinds, which the table of states does
+// not hold. refused and conflict make the errors.
+func (t *Task) admitKind(d Draft, refused, conflict func(string) error) error {
+	switch d.Kind {
+	case KindTaskProgress:
+		switch {
+		case d.From.Role != RoleImplementer || d.State != "":
+			return refused("only its implementer reports progress, which changes no state")
+		case t.State != StateAccepted:
+			return conflict("make progress")
+		}
 	}
 	return nil
 }

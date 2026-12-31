@@ -211,20 +211,20 @@ func TestWhoMayAccept(t *testing.T) {
 func TestAcceptIsDecidedUnderTheLock(t *testing.T) {
 	s, l, _, task := sentDesign(t)
 	draft := Draft{Kind: KindTaskAccept, Task: task.ID, State: StateAccepted, From: l.Implementer}
-	_, err := s.answerTask(draft, l.Server, nil, func() ([]byte, error) {
+	_, _, err := s.sendTask(draft, l.Server, taskSend{data: func() ([]byte, error) {
 		_, err := s.PauseLink(l.ID, user)
 		return nil, err
-	})
+	}})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "paused") {
 		t.Errorf("paused meanwhile: %v", err)
 	}
 	if _, err := s.ResumeLink(l.ID, user); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.answerTask(draft, l.Server, nil, func() ([]byte, error) {
+	_, _, err = s.sendTask(draft, l.Server, taskSend{data: func() ([]byte, error) {
 		_, err := s.CancelSent(task.ID, l.Server, l.Designer)
 		return nil, err
-	})
+	}})
 	if !errors.Is(err, ErrConflict) {
 		t.Errorf("cancelled meanwhile: %v", err)
 	}
