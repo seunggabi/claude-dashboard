@@ -504,6 +504,116 @@ func TestSeveralImplementers(t *testing.T) {
 	}
 }
 
+// damageRecord makes the record with this sequence unreadable.
+func damageRecord(t *testing.T, seq int) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".claude-dashboard", "handoff", projectStore(t).ProjectID(), "log", fmt.Sprintf("%012d-*", seq)))
+	if err != nil || len(names) != 1 {
+		t.Fatalf("record %d: %v, %v", seq, names, err)
+	}
+	if err := os.WriteFile(names[0], []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDamageDoesNotEndAPause(t *testing.T) {
+	s, _ := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	must[linkReply](t, "link", "pause", l.ID)
+	damageRecord(t, 2)
+	must[linkReply](t, "link", "confirm", l.ID)
+	must[linkReply](t, "link", "pause", l.ID)
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() {
+			refuse(t, 4, "only the user can close it now", "link", "close", l.ID)
+			if got := must[linkReply](t, "link", "create", "design", "impl"); got.Created || got.Link.State != handoff.LinkPaused {
+				t.Errorf("as %s: %+v", session, got)
+			}
+		})
+	}
+
+	damageRecord(t, 1)
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() { refuse(t, 4, "only the user can link", "link", "create", "design", "impl") })
+	}
+	if got := must[linkReply](t, "link", "create", "design", "impl"); !got.Created || got.Link.State != handoff.LinkActive {
+		t.Errorf("linked by the user: %+v", got)
+	}
+}
+
+type confirmReply struct {
+	linkReply
+	Warning *string `json:"warning"`
+}
+
+func TestConfirmWarnsOfALostPause(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	confirm := func(when string, warned bool, state handoff.LinkState) {
+		t.Helper()
+		got := must[confirmReply](t, "link", "confirm", l.ID)
+		if (got.Warning != nil) != warned || got.Link.State != state {
+			t.Errorf("%s: %+v", when, got)
+		}
+		if warned && !strings.Contains(*got.Warning, "a pause may have been lost") {
+			t.Errorf("%s: %q", when, *got.Warning)
+		}
+	}
+	text := func(args ...string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, errOut.String())
+		}
+		return out.String()
+	}
+	confirm("nothing to confirm", false, handoff.LinkActive)
+	s.tmux("kill-server")
+	s.session("design", "codex", repo)
+	s.session("impl", "claude", repo)
+	confirm("after a restart", false, handoff.LinkActive) // record 2
+	must[linkReply](t, "link", "pause", l.ID)             // record 3
+	damageRecord(t, 3)
+	confirm("a lost pause", true, handoff.LinkActive)
+	confirm("again", false, handoff.LinkActive)
+
+	// What the warning says to do: the missing pause can be made again, also
+	// beside one that is still there.
+	s.as("design", func() { must[linkReply](t, "link", "pause", l.ID) }) // record 5
+	must[linkReply](t, "link", "pause", l.ID)                            // record 6
+	damageRecord(t, 6)
+	if got := text("link", "confirm", l.ID); !strings.Contains(got, "Warning: a record of this link is damaged") || !strings.Contains(got, "paused by the designer.") {
+		t.Errorf("got %s", got)
+	}
+	must[linkReply](t, "link", "pause", l.ID)
+	if got := text("link", "status"); !strings.Contains(got, "paused by the designer and the user") {
+		t.Errorf("got %s", got)
+	}
+	if got := text("link", "confirm", l.ID); strings.Contains(got, "Warning") {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestDamagedConfirmationKeepsAPause(t *testing.T) {
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	s.tmux("kill-server")
+	s.session("design", "codex", repo)
+	s.session("impl", "claude", repo)
+	must[linkReply](t, "link", "confirm", l.ID)
+	s.as("design", func() { must[linkReply](t, "link", "pause", l.ID) })
+	damageRecord(t, 2)
+	s.tmux("rename-session", "-t", "=impl", "moved")
+	s.as("moved", func() {
+		if got := must[linkReply](t, "link", "create", "design", "moved"); got.Created || got.Link.ID != l.ID || got.Link.State != handoff.LinkSuspended {
+			t.Errorf("a renamed session got %+v", got)
+		}
+	})
+	if got := must[linkReply](t, "link", "confirm", l.ID).Link; got.State != handoff.LinkPaused {
+		t.Errorf("confirmed = %+v", got)
+	}
+}
+
 func TestRestartSuspendsUntilTheUserConfirms(t *testing.T) {
 	s, repo := newProject(t)
 	old := must[linkReply](t, "link", "create", "design", "impl").Link

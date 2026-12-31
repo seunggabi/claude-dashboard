@@ -136,15 +136,27 @@ one write. The ID of a link or task is the ID of the record that started it.
 ### Links in the log
 
 Kinds `link`, `link.confirm`, `link.pause`, `link.resume` and `link.close`. They
-have no receiver, so they are in nobody's list of messages. The first and the
-second hold `server`, `designer` and `implementer` in `data`. A change that is
+have no receiver, so they are in nobody's list of messages. The first and the second
+hold `server`, `designer` and `implementer` in `data`, and so does `link.pause`, for
+the case that the first record or a confirmation gets damaged. A change that is
 already made writes no record. A record that breaks the rules below has no effect.
 
 A damaged record that names a link and no task may have been a pause or the end of
 that link, but also a plain message: its kind cannot be read. The link is then
 suspended until the user confirms it, and an earlier pause that cannot be read is
-lost with that. When the first record is damaged, the link cannot be used and a
-new one has to be made.
+lost with that. A pause that can be read stays. `link confirm` warns when it
+confirms a link with such damage (`warning` in JSON): `link status` shows who has
+paused the link, and a pause that is missing has to be made again. If the damaged
+record was a confirmation and no pause came after it, the log does not tell the new
+instance IDs, so a session that was renamed since is not recognised: it can make a
+new, active link, also when the link was paused before that confirmation. When the
+first record is damaged, the link cannot be used and a new one has to be made. If
+the link was paused by someone other than the session that asks, as far as its other
+records tell, that session cannot make it, by the same rule as for a held link
+below: the user can, and so can a session whose pause is the only one. Once one of
+them has done so, or when the pause record is damaged too, that pause no longer
+counts. Links between other sessions are not affected, unless both have the names of
+the two: they are taken for the same sessions.
 
 ### Who may change a link
 
@@ -162,7 +174,9 @@ new one has to be made.
   session could otherwise end such a hold by closing the link and making it again.
   A close record of a session on a link that someone else paused has no effect. On
   a link with a damaged record it counts: only the command refuses to write one
-  there, so damage that is found later never opens a closed link. The same goes for
+  there, so damage that is found later never opens a closed link. It counts whatever
+  the ID of the session, because the damaged record may have been a confirmation,
+  which changes the IDs. The same goes for
   a link of an earlier server, since the log does not tell which one was running. A
   `link` record is accepted without a look at other links, because no command can
   write one that breaks this. For `link create`, a held link joins the
