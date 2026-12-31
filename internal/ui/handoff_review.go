@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/seunggabi/claude-dashboard/internal/handoff"
@@ -14,40 +16,59 @@ import (
 // ReviewDocName is the Name of a ReviewDoc.
 const ReviewDocName = "review"
 
-// Checkout is where the work of a result was done, as it is now.
-type Checkout struct {
-	Commit string   // that is checked out, "" without one
-	Later  []string // the commits that the result does not have, the newest first
-	More   bool     // there are more than these
-	Err    error    // why nothing is known
+// Comparison is what a look at the checkout of a result found.
+type Comparison struct {
+	handoff.CheckoutDiff
+	Err      error    // why there is none
+	Later    []string // the commits that the result does not have, the newest first
+	More     bool     // there are more than these
+	LaterErr error    // why they are not known
 }
 
 // HasResult reports whether a result was submitted for the task.
 func (i HandoffItem) HasResult() bool { return i.result }
 
-// ReviewPrint tells whether a ReviewDoc is still up to date.
+// ReviewPrint changes when the log has something new for a ReviewDoc.
 func (i HandoffItem) ReviewPrint() string {
-	last := uint64(0)
-	if n := len(i.log.Records); n > 0 {
-		last = i.log.Records[n-1].Seq
+	last, approvals := uint64(0), 0
+	for _, r := range i.log.Records {
+		if r.Task == i.Task {
+			last = r.Seq
+		}
+		if r.Kind == handoff.KindApproval {
+			approvals++
+		}
 	}
-	return fmt.Sprint(i.Task, last, len(i.log.Records), len(i.log.Damaged))
+	return fmt.Sprint(i.Task, last, approvals, len(i.log.Damaged))
 }
 
-// ResultCheckout returns the directory of the last result and the commit that was
-// checked out then. ok is false when the result was not made in git.
-func (i HandoffItem) ResultCheckout() (dir, commit string, ok bool) {
+// last returns the last result that can be read.
+func (i HandoffItem) last() (handoff.Result, bool) {
 	results := i.log.Results(i.Task)
 	if len(results) == 0 {
-		return "", "", false
+		return handoff.Result{}, false
 	}
-	r := results[len(results)-1]
+	return results[len(results)-1], true
+}
+
+func (i HandoffItem) waits() bool { return i.State == handoff.StateSubmitted && !i.Damaged }
+
+// Compare looks at the checkout of the last result as an approval does. It returns
+// nil when no result waits for one. It may take long. The commits are left to the
+// caller, for which it returns the checkout, or "" without git.
+func (i HandoffItem) Compare(ctx context.Context) (c *Comparison, checkout string) {
+	r, ok := i.last()
+	if !ok || !i.waits() || i.store == nil {
+		return nil, ""
+	}
+	c = &Comparison{}
+	c.CheckoutDiff, c.Err = i.store.CompareCheckout(ctx, r.ID)
 	var start handoff.Start
 	record, found := i.log.Record(r.Start)
-	if r.Git == nil || !found || json.Unmarshal(record.Data, &start) != nil {
-		return "", "", false
+	if r.Git != nil && found && json.Unmarshal(record.Data, &start) == nil {
+		checkout = start.Checkout
 	}
-	return start.Checkout, r.Git.Commit, true
+	return c, checkout
 }
 
 // ReviewLoading stands for a ReviewDoc that is not there yet.
@@ -68,12 +89,23 @@ func (d *review) warn(format string, args ...any) {
 }
 
 func (d *review) line(block, format string, args ...any) {
-	d.add(block, fmt.Sprintf(format, args...), lipgloss.NewStyle(), false)
+	d.hang(block, fmt.Sprintf(format, args...), lipgloss.NewStyle())
 }
 
 // alert is a line that stands out.
 func (d *review) alert(block, format string, args ...any) {
-	d.add(block, fmt.Sprintf(format, args...), styles.Waiting, false)
+	d.hang(block, fmt.Sprintf(format, args...), styles.Waiting)
+}
+
+// hang adds lines whose further rows start below the text, not below the mark or
+// the spaces in front of it.
+func (d *review) hang(block, text string, style lipgloss.Style) {
+	from := len(d.lines)
+	d.add(block, text, style, false)
+	for n := from; n < len(d.lines); n++ {
+		l := &d.lines[n]
+		l.hang = len(l.text) - len(strings.TrimLeft(strings.TrimPrefix(l.text, "!"), " "))
+	}
 }
 
 func (d *review) heading(block, text string) {
@@ -83,8 +115,8 @@ func (d *review) heading(block, text string) {
 
 // ReviewDoc is what the designer has to see before an approval: the last result of
 // the task with everything that is wrong or not known. It reads much, so it is not
-// for Update or View. now is nil when the result was not made in git.
-func (i HandoffItem) ReviewDoc(now *Checkout) Doc {
+// for Update or View. now is what Compare returned.
+func (i HandoffItem) ReviewDoc(now *Comparison) Doc {
 	d := review{Doc: Doc{Name: ReviewDocName, Title: "Result: " + i.Title}}
 	results := i.log.Results(i.Task)
 	submitted := ""
@@ -115,13 +147,13 @@ func (i HandoffItem) ReviewDoc(now *Checkout) Doc {
 	d.tests(r)
 	d.evidence(r, i.design)
 	d.files(r)
-	d.checkout(r, now)
+	d.checkout(now)
 	d.before(i, r, results)
 	parts := d.lines
 
 	d.lines = nil
 	d.add("", fmt.Sprintf("Result %s by %s, %s", r.ID, who(r.By), r.Time.Local().Format(timeFormat)), styles.Muted, false)
-	d.state(i, r)
+	d.state(i, r, now)
 	if len(d.warnings) == 0 {
 		d.line("", "\nNothing stands out. What the implementer reports was not checked.")
 	} else {
@@ -136,7 +168,7 @@ func (i HandoffItem) ReviewDoc(now *Checkout) Doc {
 }
 
 // state says what became of the result and names the commands to answer it.
-func (d *review) state(i HandoffItem, r handoff.Result) {
+func (d *review) state(i HandoffItem, r handoff.Result, now *Comparison) {
 	if a := i.log.Approved(i.Task); a != nil {
 		d.line("", "The designer approved result %s.", oneLine(a.Result))
 		if a.Confirmed {
@@ -147,12 +179,33 @@ func (d *review) state(i HandoffItem, r handoff.Result) {
 		}
 		return
 	}
-	if i.State != handoff.StateSubmitted || i.Damaged {
+	if !i.waits() {
 		d.line("", "This result does not wait for a review. The task: %s", i.word())
 		return
 	}
-	d.line("", "It waits for the designer. To answer, run one of these in the designer session:")
-	d.add("", "  claude-dashboard handoff task approve "+r.ID+"\n  claude-dashboard handoff task revise "+r.ID, styles.StatusVal, true)
+	approve, revise := "  claude-dashboard handoff task approve "+r.ID, "  claude-dashboard handoff task revise "+r.ID
+	text := "It waits for the designer. To answer, run one of these in the designer session:"
+	switch {
+	case now == nil || now.Err != nil:
+		text = "It waits for the designer. Whether it can be approved now is not known. To answer, run one of these in the designer session:"
+	case now.Refused != "":
+		text = "It waits for the designer. An approval is refused now, as the warnings say. To ask for changes, run this in the designer session:"
+		approve = ""
+		why := oneLine(now.Refused)
+		if n := len(now.Changed); n > 0 {
+			why = count(n, "file changed", "files changed") + " since the result and not in a new commit, so an approval is refused"
+		}
+		d.warnings = append([]string{why}, d.warnings...)
+	case now.Head != "":
+		text = "It waits for the designer. An approval has to confirm what is checked out now, after a look at it. To answer, run one of these in the designer session:"
+		approve += " \\\n    --head " + now.Head // a line break in the hash would be copied
+	}
+	d.line("", "%s", text)
+	for _, command := range []string{approve, revise} {
+		if command != "" {
+			d.add("", command, styles.StatusVal, true)
+		}
+	}
 }
 
 func (d *review) summary(r handoff.Result) {
@@ -363,10 +416,17 @@ func fileName(path string, sides ...*handoff.ResultFile) string {
 	return oneLine(path)
 }
 
-// checkout says what was committed after the result.
-func (d *review) checkout(r handoff.Result, now *Checkout) {
+// checkout says what changed after the result.
+func (d *review) checkout(now *Comparison) {
 	const at = "checkout"
-	if now == nil || r.Git == nil {
+	if now == nil {
+		return
+	}
+	d.heading(at, "The checkout since the result")
+	d.add(at, "  Compared "+now.Time.Local().Format("2006-01-02 15:04:05")+", press r to compare again", styles.Muted, false)
+	if now.Err != nil {
+		d.alert(at, "! The comparison failed: %s", oneLine(now.Err.Error()))
+		d.warn("It is not known what changed since the result: the comparison failed")
 		return
 	}
 	name := func(commit string) string {
@@ -375,33 +435,50 @@ func (d *review) checkout(r handoff.Result, now *Checkout) {
 		}
 		return fmt.Sprintf("commit %.12s", oneLine(commit))
 	}
-	d.heading(at, "The checkout since the result")
-	d.line(at, "  Submitted on %s", name(r.Git.Commit))
+	if now.Submitted != "" || now.Commit != "" {
+		d.line(at, "  Submitted on %s", name(now.Submitted))
+	}
 	switch {
-	case now.Err != nil:
-		d.alert(at, "! What is checked out now is not known: %s", oneLine(now.Err.Error()))
-		d.warn("It is not known whether there are later commits")
-		return
-	case now.Commit == r.Git.Commit:
-		d.line(at, "  Still on that commit")
-	default:
+	case now.Commit != now.Submitted:
 		d.alert(at, "! Now on %s", name(now.Commit))
 		for _, c := range now.Later {
 			d.alert(at, "! later: %s", oneLine(c))
 		}
-		if now.More {
-			d.alert(at, "! and more")
-		}
 		switch n := len(now.Later); {
+		case now.LaterErr != nil:
+			d.alert(at, "! The later commits are not known: %s", oneLine(now.LaterErr.Error()))
+			d.warn("The checkout is on another commit than the result")
 		case now.More:
+			d.alert(at, "! and more")
 			d.warn("There are more than %d later commits, which the result does not have", n)
 		case n > 0:
 			d.warn("%s not in the result", count(n, "later commit is", "later commits are"))
 		default:
 			d.warn("The checkout is on another commit than the result")
 		}
+	case now.Commit != "":
+		d.line(at, "  No other commit since")
 	}
-	d.add(at, "  Files that are not committed are not compared here. The approval compares them.", styles.Muted, false)
+	for _, f := range now.Changed {
+		d.alert(at, "! changed since: %s", oneLine(f))
+	}
+	for _, f := range now.Committed {
+		d.alert(at, "! changed in a later commit: %s", oneLine(f))
+	}
+	if n := len(now.Committed); n > 0 {
+		d.warn("%s in a later commit", count(n, "file changed", "files changed"))
+	}
+	if now.Unknown != "" {
+		d.alert(at, "! Files cannot be compared: %s", oneLine(now.Unknown))
+		d.warn("Files cannot be compared with the result: %s", oneLine(now.Unknown))
+	}
+	if now.NoHash {
+		d.alert(at, "! It cannot be told for every file whether it changed: one has no hash")
+		d.warn("It cannot be told for every file whether it changed since the result")
+	}
+	if len(now.Changed)+len(now.Committed) == 0 && now.Unknown == "" && !now.NoHash {
+		d.line(at, "  The files are as submitted")
+	}
 }
 
 // before compares the result with the one before it.

@@ -28,6 +28,7 @@ type docLine struct {
 	text  string
 	style lipgloss.Style
 	code  bool // broken at the edge only, with all its spaces
+	hang  int  // how many bytes in front, all one cell wide, the next rows leave empty
 }
 
 // add appends text from outside to a block, line by line.
@@ -35,7 +36,7 @@ func (d *Doc) add(block, text string, style lipgloss.Style, code bool) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(handoffcli.Visible(text), "\t", "    ")
 	for _, line := range strings.Split(text, "\n") {
-		d.lines = append(d.lines, docLine{block, line, style, code})
+		d.lines = append(d.lines, docLine{block: block, text: line, style: style, code: code})
 	}
 }
 
@@ -109,10 +110,12 @@ func (v *DocView) layout() {
 	v.rows = v.rows[:0:0]
 	at := map[string]int{}
 	for _, l := range v.Doc.lines {
-		broken := ansi.Hardwrap(l.text, width, true)
+		hang := min(l.hang, width/4)
+		broken := ansi.Hardwrap(l.text[hang:], width-hang, true)
 		if !l.code {
-			broken = ansi.Wrap(l.text, width, "")
+			broken = ansi.Wrap(l.text[hang:], width-hang, "")
 		}
+		broken = l.text[:hang] + strings.ReplaceAll(broken, "\n", "\n"+strings.Repeat(" ", hang))
 		offset := 0
 		for _, part := range strings.Split(broken, "\n") {
 			out = append(out, " "+l.style.Render(part))
@@ -163,10 +166,15 @@ func (v *DocView) Update(msg tea.KeyMsg) {
 	}
 }
 
-// Render draws the text, its title and the position.
+// Render draws the text, its title and the position. The rows have no spaces at the
+// end, which would be copied with a command and break it after a "\".
 func (v DocView) Render(width int) string {
+	rows := strings.Split(v.view.View(), "\n")
+	for i := range rows {
+		rows[i] = strings.TrimRight(rows[i], " ")
+	}
 	return styles.Title.Render(cut(" "+v.Doc.Title+" ", width-1)) + "\n" +
 		strings.Repeat("─", width) + "\n" +
-		v.view.View() + "\n" +
+		strings.Join(rows, "\n") + "\n" +
 		lipgloss.PlaceHorizontal(width, lipgloss.Right, styles.Muted.Render(fmt.Sprintf(" %3.f%% ", v.view.ScrollPercent()*100)))
 }

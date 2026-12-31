@@ -100,7 +100,7 @@ func TestReviewShowsWhatNeedsALookBeforeAnApproval(t *testing.T) {
 		"! 1 done condition has no evidence", "! 1 file is outside the paths of the design", "! 1 file is hidden")
 	contains(t, all(m), "! go test: exit 1", "OLDER THAN THE LAST CHANGE OF A FILE (two fail)", "! go vet: not run", "! make lint: not reported",
 		"c1  금액이 보인다", "evidence: `go test` shows it", "! c2  오류가 보인다: NO EVIDENCE",
-		"Files changed since the start: 2", "! modified  notes.txt, OUTSIDE THE DESIGN", "  modified  a.go", "Still on that commit")
+		"Files changed since the start: 2", "! modified  notes.txt, OUTSIDE THE DESIGN", "  modified  a.go", "No other commit since", "The files are as submitted", "press r to compare again")
 	lacks(t, all(m), "NOTHING HAS CHANGED", "later", "not compared:")
 	safe(t, m)
 
@@ -170,7 +170,8 @@ func TestReviewOutsideGitAndOfAResultThatCannotBeRead(t *testing.T) {
 	o.result(task, "done", "None", "- c1: shown\n- c2: shown")
 	m := o.open(100, 34)
 	contains(t, screen(m), "! The changed files are not known: the work was started or submitted outside git")
-	lacks(t, all(m), "The checkout since the result")
+	contains(t, all(m), "--head none")
+	lacks(t, all(m), "Submitted on")
 
 	o = newOffice(t)
 	designer, implementer = o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
@@ -211,23 +212,138 @@ func TestLongReviewScrollsAndIsNotReadInTheUpdate(t *testing.T) {
 	contains(t, screen(press(m, "end")), "The checkout since the result")
 }
 
-func TestCheckoutThatCannotBeCompared(t *testing.T) {
+func TestCommitsSince(t *testing.T) {
 	o := repository(t)
-	dir, err := filepath.EvalSymlinks(o.dir)
-	check(t, err)
 	head := o.git("rev-parse", "HEAD")
-	check(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
-	for name, c := range map[string]struct{ dir, since string }{
-		"gone":           {filepath.Join(dir, "gone"), head},
-		"in another one": {filepath.Join(dir, "sub"), head},
-		"an option":      {dir, "--output=x"},
-		"a commit gone":  {dir, strings.Repeat("a", 40)},
-	} {
-		if got := readCheckout(context.Background(), c.dir, c.since); got.Err == nil {
-			t.Errorf("%s: %+v", name, got)
+	if got, _, err := commitsSince(context.Background(), o.dir, "", head); err != nil || len(got) != 1 {
+		t.Errorf("without a commit before: %q, %v", got, err)
+	}
+	for _, since := range []string{"--output=x", strings.Repeat("a", 40)} {
+		if got, _, err := commitsSince(context.Background(), o.dir, since, head); err == nil {
+			t.Errorf("%s: %q", since, got)
 		}
 	}
-	if got := readCheckout(context.Background(), dir, ""); got.Err != nil || got.Commit != head || len(got.Later) != 1 {
-		t.Errorf("without a commit before: %+v", got)
+}
+
+// What the view says about an approval is what the approval then does.
+func TestReviewAgreesWithTheApproval(t *testing.T) {
+	const ok, confirm, refused = "ok", "confirm", "refused"
+	for name, c := range map[string]struct {
+		change func(*office)
+		want   string
+		says   []string
+	}{
+		"nothing changed": {func(*office) {}, ok, []string{"The files are as submitted"}},
+		"uncommitted change": {func(o *office) { o.write("a.go", "3\n"); o.write("new\x1b.go", "1\n") }, refused,
+			[]string{"! 2 files changed since the result and not in a new commit", "! changed since: a.go", `! changed since: new\x1b.go`}},
+		"later commit": {func(o *office) { o.git("commit", "-qam", "as submitted") }, confirm, []string{"! 1 later commit is not in the result", "The files are as submitted"}},
+		"later commit with another content": {func(o *office) { o.write("a.go", "3\n"); o.git("commit", "-qam", "other") }, confirm,
+			[]string{"! changed in a later commit: a.go", "! 1 file changed in a later commit"}},
+		"later commit and uncommitted change": {func(o *office) { o.git("commit", "-qam", "x"); o.write("a.go", "4\n") }, refused, []string{"! changed since: a.go", "! 1 later commit"}},
+		"hidden file": {func(o *office) { o.git("update-index", "--assume-unchanged", "hidden.go"); o.write("hidden.go", "2\n") }, confirm,
+			[]string{"! Files cannot be compared with the result: files that git is told not to look at"}},
+		"no repository": {func(o *office) { check(o.t, os.Rename(filepath.Join(o.dir, ".git"), filepath.Join(o.dir, "gone"))) }, confirm,
+			[]string{"! Files cannot be compared with the result: the checkout is gone or cannot be read"}},
+		"git fails": {func(o *office) { o.write(".git/index", "broken") }, "", []string{"! It is not known what changed since the result", "Whether it can be approved now is not known"}},
+		"newer design": {func(o *office) {
+			st, err := o.store.State()
+			check(o.t, err)
+			old, err := st.TaskVersion(st.Tasks()[0].ID)
+			check(o.t, err)
+			v, err := o.store.SaveDesign(handoff.DesignInput{Previous: old, From: st.Tasks()[0].Designer, Dir: o.dir, Body: reviewDesign + "\nx\n"})
+			check(o.t, err)
+			_, err = o.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false)
+			check(o.t, err)
+		}, refused, []string{"An approval is refused now", "but", "was approved since"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := repository(t)
+			designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+			task := o.task(o.link(designer, implementer), reviewDesign)
+			o.write("a.go", "2\n")
+			r := o.result(task, "done", "None", "- c1: shown\n- c2: shown")
+			m := o.model(100, 40) // it knows the log, so a checkout that is gone does no harm
+			c.change(o)
+			before, err := o.store.State()
+			check(t, err)
+			m = o.lookIfThere(m)
+			text := all(press(m, "d", "w"))
+			contains(t, text, append(c.says, "task revise "+r.ID)...)
+			safe(t, m)
+			if after, err := o.store.State(); err != nil || len(after.Records) != len(before.Records) {
+				t.Errorf("the view wrote something: %v", err)
+			}
+
+			command, head := "", ""
+			lines := strings.Split(text, "\n")
+			for i, line := range lines {
+				if first, more := strings.CutSuffix(strings.TrimSpace(line), "\\"); more {
+					line = first + strings.TrimSpace(lines[i+1])
+				}
+				if line = strings.TrimSpace(line); strings.HasPrefix(line, "claude-dashboard handoff task approve ") {
+					command = line
+					_, head, _ = strings.Cut(line, " --head ")
+				}
+			}
+			approve := func(head string) error {
+				_, _, err := o.store.ApproveResult(context.Background(), handoff.ApproveInput{Result: r.ID, By: designer, Head: head})
+				return err
+			}
+			plain := approve("")
+			switch c.want {
+			case ok:
+				if command == "" || head != "" || plain != nil {
+					t.Errorf("%q, but the approval says %v", command, plain)
+				}
+			case confirm:
+				if head == "" || plain == nil || approve(head) != nil {
+					t.Errorf("%q, but the approval says %v", command, plain)
+				}
+			case refused:
+				if command != "" || plain == nil || approve(o.git("rev-parse", "HEAD")) == nil {
+					t.Errorf("%q, but the approval says %v", command, plain)
+				}
+			default:
+				if plain == nil {
+					t.Error("the approval worked")
+				}
+			}
+		})
+	}
+}
+
+// lookIfThere is look, unless the repository is gone: then nothing new can be read.
+func (o *office) lookIfThere(m tea.Model) tea.Model {
+	if _, err := os.Stat(filepath.Join(o.dir, ".git")); err != nil {
+		return m
+	}
+	return o.look(m)
+}
+
+func TestReviewIsComparedAgainOnAKeyOnly(t *testing.T) {
+	o := repository(t)
+	designer, implementer := o.hire("cd-design", handoff.RoleDesigner), o.hire("cd-impl", handoff.RoleImplementer)
+	link := o.link(designer, implementer)
+	task := o.task(link, reviewDesign)
+	o.write("a.go", "2\n")
+	o.result(task, "done", "None", "- c1: shown\n- c2: shown")
+	m := o.open(100, 40)
+	contains(t, screen(m), "r:compare again")
+	o.write("a.go", "3\n")
+	o.message(link, designer, implementer, "about something else")
+	m, cmd := m.Update(o.loader.load(context.Background(), o.sessions))
+	if cmd != nil {
+		t.Error("a look at the log started a comparison")
+	}
+	lacks(t, all(m), "changed since: a.go")
+
+	m, first := m.Update(key("r"))
+	if _, second := m.Update(key("r")); first == nil || second != nil {
+		t.Fatal("not one comparison at a time")
+	}
+	m, _ = m.Update(first())
+	contains(t, all(m), "changed since: a.go")
+	if _, again := m.Update(key("r")); again == nil {
+		t.Error("the key works only once")
 	}
 }

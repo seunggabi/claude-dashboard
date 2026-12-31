@@ -62,6 +62,7 @@ type HandoffItem struct {
 
 	questions []handoff.Question
 
+	store  *handoff.Store
 	log    *handoff.State // that all this is from
 	result bool           // one was submitted
 }
@@ -148,8 +149,9 @@ type HandoffProject struct {
 	ID    string
 	Path  string
 	State *handoff.State // the last one that could be read, or nil
-	Print string         // tells this state of the log from later ones, "" if nothing does
-	Err   error          // why there is no newer one
+	Store *handoff.Store
+	Print string // tells this state of the log from later ones, "" if nothing does
+	Err   error  // why there is no newer one
 }
 
 // HandoffLive is what tmux looks like now.
@@ -181,6 +183,9 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 		}
 		for instance, name := range live.Sessions {
 			if row := newHandoffRow(p.State, links, versions, instance, live); len(row.Items) > 0 {
+				for n := range row.Items {
+					row.Items[n].store = p.Store
+				}
 				row.Unread = len(p.State.Unread(instance))
 				h.Rows[name] = row
 			}

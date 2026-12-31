@@ -93,11 +93,12 @@ type Model struct {
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
 	doc            ui.DocView
-	reviewSeq      int     // of the last loadReview
-	reviewPrint    string  // of the log that it was for
-	viewed         string  // session of the detail view
-	item           string  // key of the item chosen there
-	origins        []place // where the jumps to a partner started
+	reviewSeq      int                // of the last loadReview
+	stopReview     context.CancelFunc // nil when none is running
+	reviewPrint    string             // of the log that it was for
+	viewed         string             // session of the detail view
+	item           string             // key of the item chosen there
+	origins        []place            // where the jumps to a partner started
 
 	// Attach target (set when user wants to attach, triggers Quit)
 	attachTarget string
@@ -511,6 +512,10 @@ func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view = ViewDetail
 	case "q":
 		return m, tea.Quit
+	case "r":
+		if item, ok := m.currentItem(); ok && m.doc.Doc.Name == ui.ReviewDocName && item.HasResult() && m.stopReview == nil {
+			return m, m.loadReview(item)
+		}
 	default:
 		m.doc.Update(msg)
 	}

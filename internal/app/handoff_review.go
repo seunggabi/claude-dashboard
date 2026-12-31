@@ -15,10 +15,10 @@ import (
 	"github.com/seunggabi/claude-dashboard/internal/ui"
 )
 
-const (
-	reviewGitLimit = 5 * time.Second
-	laterCommits   = 20 // how many are shown
-)
+// reviewLimit is how long a look at the checkout may take.
+const reviewLimit = 30 * time.Second
+
+const laterCommits = 20 // how many are shown
 
 // reviewMsg carries the result of a task for the screen.
 type reviewMsg struct {
@@ -26,19 +26,23 @@ type reviewMsg struct {
 	doc ui.Doc
 }
 
-// loadReview reads the last result of a task and asks git what was committed since.
-// That happens when the view is opened and when the log has something new, not with
-// every refresh.
+// loadReview reads the last result of a task and compares its checkout with it. That
+// happens when the view is opened, on a key, and when the log has something new for
+// the task, not with every refresh. It ends the one before.
 func (m *Model) loadReview(item ui.HandoffItem) tea.Cmd {
+	if m.stopReview != nil {
+		m.stopReview()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reviewLimit)
+	m.stopReview = cancel
 	m.reviewSeq++
 	m.reviewPrint = item.ReviewPrint()
 	seq := m.reviewSeq
 	return func() tea.Msg {
-		var now *ui.Checkout
-		if dir, commit, ok := item.ResultCheckout(); ok {
-			ctx, cancel := context.WithTimeout(context.Background(), reviewGitLimit)
-			defer cancel()
-			now = readCheckout(ctx, dir, commit)
+		defer cancel()
+		now, checkout := item.Compare(ctx)
+		if now != nil && now.Err == nil && checkout != "" && now.Commit != now.Submitted {
+			now.Later, now.More, now.LaterErr = commitsSince(ctx, checkout, now.Submitted, now.Commit)
 		}
 		return reviewMsg{seq, item.ReviewDoc(now)}
 	}
@@ -46,6 +50,9 @@ func (m *Model) loadReview(item ui.HandoffItem) tea.Cmd {
 
 // showReview shows what loadReview read, if that is still on the screen.
 func (m *Model) showReview(msg reviewMsg) {
+	if msg.seq == m.reviewSeq {
+		m.stopReview = nil
+	}
 	if msg.seq == m.reviewSeq && m.view == ViewDoc && m.doc.Doc.Name == ui.ReviewDocName {
 		m.doc.SetDoc(msg.doc)
 	}
@@ -53,48 +60,29 @@ func (m *Model) showReview(msg reviewMsg) {
 
 var commitID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
-// readCheckout asks git which commits a checkout has since the given one.
-func readCheckout(ctx context.Context, dir, since string) *ui.Checkout {
-	out := &ui.Checkout{}
-	if since != "" && !commitID.MatchString(since) {
-		out.Err = errors.New("the commit of the result cannot be read")
-		return out
+// commitsSince lists the first commits that head has and since, which may be empty,
+// does not have.
+func commitsSince(ctx context.Context, dir, since, head string) (list []string, more bool, err error) {
+	if head == "" {
+		return nil, false, nil
 	}
-	top, err := gitQuery(ctx, dir, "rev-parse", "--show-toplevel")
-	if err == nil && top != dir {
-		err = errors.New("the checkout of the result is gone")
+	if !commitID.MatchString(head) || since != "" && !commitID.MatchString(since) {
+		return nil, false, errors.New("a commit has no valid name")
 	}
-	if err != nil {
-		out.Err = err
-		return out
-	}
-	if out.Commit, err = gitQuery(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			out.Err = err
-		}
-		return out // exit status 1: there is no commit yet
-	}
-	if out.Commit == since {
-		return out
-	}
-	commits := out.Commit
+	commits := head
 	if since != "" {
-		commits = since + ".." + out.Commit
+		commits = since + ".." + head
 	}
-	log, err := gitQuery(ctx, dir, "log", "--no-show-signature", "--no-mailmap", "--no-color", "--no-decorate", "--format=%h %s",
-		"--max-count="+strconv.Itoa(laterCommits+1), "--end-of-options", commits, "--")
-	if err != nil {
-		out.Err = err
-		return out
+	out, err := gitQuery(ctx, dir, "log", "--no-show-signature", "--no-mailmap", "--no-color", "--no-decorate", "--format=%h %s",
+		"--max-count="+strconv.Itoa(laterCommits+1), commits, "--")
+	if err != nil || out == "" {
+		return nil, false, err
 	}
-	if log != "" {
-		out.Later = strings.Split(log, "\n")
+	list = strings.Split(out, "\n")
+	if len(list) > laterCommits {
+		return list[:laterCommits], true, nil
 	}
-	if len(out.Later) > laterCommits {
-		out.Later, out.More = out.Later[:laterCommits], true
-	}
-	return out
+	return list, false, nil
 }
 
 // gitQuery runs a git command that reads no file of the checkout. It starts no hook,

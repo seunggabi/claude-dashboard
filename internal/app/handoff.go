@@ -122,7 +122,7 @@ func (l *handoffLoader) load(ctx context.Context, sessions []session.Session) Ha
 			continue
 		}
 		before := l.last[id]
-		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: before.state, Err: err}
+		p := ui.HandoffProject{ID: id, Path: store.ProjectPath(), State: before.state, Store: store, Err: err}
 		if err == nil {
 			print := logPrint(filepath.Join(l.root, id), time.Now())
 			if print != "" && l.skip != nil && l.skip(id, print) {
@@ -425,6 +425,9 @@ func (m *Model) showCursor() {
 // selected session in this view.
 func (m Model) handoffKeys(view View) []ui.Key {
 	var keys []ui.Key
+	if view == ViewDoc && m.doc.Doc.Name == ui.ReviewDocName {
+		return []ui.Key{{Name: "r", Short: "compare again"}}
+	}
 	if view != ViewDashboard && view != ViewDetail {
 		return nil
 	}
