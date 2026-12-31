@@ -222,6 +222,9 @@ func TestRepeatedAfterTheLastSyncFailed(t *testing.T) {
 			t.Errorf("key %q: %v", key, err)
 		}
 		s.sync = (*os.File).Sync
+		if n := len(mustState(t, s).Records); n != len(key) {
+			t.Errorf("key %q: %d records after the failure", key, n)
+		}
 		mustAppend(t, s, d)
 		if n := len(mustState(t, s).Records); n != 1 {
 			t.Errorf("key %q: %d records", key, n)
