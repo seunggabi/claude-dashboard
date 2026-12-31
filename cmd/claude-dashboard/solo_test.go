@@ -209,7 +209,7 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 	used := commands()
 	for i, name := range []string{"cd-app", "cd-solo", "cd-third"} {
 		// v0.25.1 killed by name. Now the ID and the time are looked at in the same step.
-		kill := regexp.MustCompile(fmt.Sprintf(`^tmux \[-u\] \[if-shell\] \[-F\] \[-t\] \[\$%d\] \[#\{==:#\{session_id\} #\{session_created\},\$%d \d+\}\] \[display-message -p -t '\$%d' killed ; kill-session -t '\$%d'\]$`, i, i, i, i))
+		kill := regexp.MustCompile(fmt.Sprintf(`^tmux \[-u\] \[has-session\] \[-t\] \[\$%d\] \[;\] \[if-shell\] \[-F\] \[-t\] \[\$%d\] \[#\{==:#\{session_id\} #\{session_created\},\$%d \d+\}\] \[display-message -p -t '\$%d' killed ; kill-session -t '\$%d'\]$`, i, i, i, i, i))
 		for j := range used {
 			used[j] = kill.ReplaceAllLiteralString(used[j], "tmux [kill-session] [-t] [="+name+":]")
 		}

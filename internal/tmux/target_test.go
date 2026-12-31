@@ -329,3 +329,22 @@ func TestServerThatDoesNotEnd(t *testing.T) {
 		t.Errorf("%d calls, want %d", len(calls), 2*endingTries)
 	}
 }
+
+// The server of tmux 3.2 and 3.2a crashes on a format about the time of a session that
+// is not there. This one crashes on everything but a call that looks for it first.
+func TestKillDoesNotCrashAnOldServer(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "tmux")
+	script := `#!/bin/sh
+case "$*" in
+"-u has-session -t \$1 ; "*) echo "can't find session: \$1" >&2 ;;
+*) echo "server exited unexpectedly" >&2 ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Client{tmuxPath: fake}).KillSession(context.Background(), "$1", time.Unix(1700000000, 0)); !errors.Is(err, ErrSessionEnded) {
+		t.Errorf("got %v", err)
+	}
+}

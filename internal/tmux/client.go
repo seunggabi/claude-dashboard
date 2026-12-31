@@ -210,11 +210,12 @@ func (c *Client) KillSession(ctx context.Context, id string, created time.Time) 
 		return fmt.Errorf("invalid session ID %q", id)
 	}
 	// The server looks and kills in one step: with -F, if-shell runs no shell and does
-	// not wait. When the ID is not there, the format is empty or of another session.
+	// not wait. has-session ends the call when the ID is not there: the server of tmux
+	// 3.2 and 3.2a crashes, with all sessions, where #{session_created} has no session.
 	same := fmt.Sprintf("#{==:#{session_id} #{session_created},%s %d}", id, created.Unix())
-	out, err := c.query(ctx, "if-shell", "-F", "-t", id, same,
+	out, err := c.query(ctx, "has-session", "-t", id, ";", "if-shell", "-F", "-t", id, same,
 		fmt.Sprintf("display-message -p -t '%s' killed ; kill-session -t '%s'", id, id))
-	if err == nil && out != "killed" {
+	if err == nil && out != "killed" || err != nil && strings.Contains(err.Error(), "can't find session") {
 		err = ErrSessionEnded
 	}
 	return err
