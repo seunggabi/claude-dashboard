@@ -42,6 +42,7 @@ if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/nul
   COMMAND=claude-dashboard
 fi
 
+WRITE_FAILED=
 for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
@@ -62,6 +63,9 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
       echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
     else
       echo "Could not write $RC_FILE. Its full content is in $TMP_FILE" >&2
+      # Not exit: when sourced, that would close the shell of the user.
+      WRITE_FAILED=1
+      break
     fi
   elif grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
@@ -75,4 +79,6 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
   # set -e its failure would stop the loop before cxn is written.
   eval "$ALIAS_LINE" 2>/dev/null || true
 done
-echo "cdn (claude) and cxn (codex) are ready to use!"
+if [ -z "$WRITE_FAILED" ]; then
+  echo "cdn (claude) and cxn (codex) are ready to use!"
+fi

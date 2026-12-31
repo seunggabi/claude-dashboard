@@ -204,6 +204,38 @@ func TestAliasUpdate(t *testing.T) {
 	}
 }
 
+// When the rc file cannot be written back, alias.sh names a full copy of it and
+// stops there, without closing the shell it is sourced in.
+func TestAliasUpdateWriteFails(t *testing.T) {
+	home := t.TempDir()
+	rc := filepath.Join(home, ".zshrc")
+	before := "a=1\nalias cdn='claude-dashboard new'\nalias cxn='claude-dashboard new --cli codex'\n"
+	if err := os.WriteFile(rc, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent9s", "cat"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(requireTool(t, "zsh"), "-f", "-c", "source ../../alias.sh; echo alive")
+	cmd.Env = []string{"HOME=" + home, "SHELL=/bin/zsh", "PATH=" + home + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	_, rest, found := strings.Cut(string(out), "Its full content is in ")
+	path, rest, _ := strings.Cut(rest, "\n")
+	if err != nil || !found || rest != "alive\n" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	defer func() { _ = os.Remove(path) }()
+	want := strings.Replace(before, "cdn='claude-dashboard", "cdn='agent9s", 1)
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Errorf("copy: got %q, %v; want %q", got, err, want)
+	}
+	if got, err := os.ReadFile(rc); err != nil || len(got) != 0 {
+		t.Errorf("written to after the failure: %q, %v", got, err)
+	}
+}
+
 // sandbox is a tmux server of its own, with fake agents. Nothing in it can
 // reach the tmux server of the person who runs the tests.
 type sandbox struct {
