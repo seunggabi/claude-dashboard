@@ -16,13 +16,15 @@ import (
 )
 
 // oldConfig sets everything that v0.25.1 knows.
-const oldConfig = `refresh_interval: 300ms
+const oldConfig = `refresh_interval: 2s
 session_prefix: "cd-"
 default_dir: ""
 log_history: 500
 cli: claude
 notify: false
 `
+
+var panePoll = regexp.MustCompile(`^tmux \[capture-pane\] \[-t\] \[=cd-[a-z]+:\] \[-p\]$`)
 
 const soloGolden = "testdata/solo-v0.25.1.golden"
 
@@ -95,10 +97,12 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 			return nil
 		}
 		must(os.Remove(log))
-		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-		// While a client is attached the pane is read again and again, by the clock.
-		return slices.DeleteFunc(lines, func(l string) bool {
-			return strings.HasPrefix(l, "tmux [capture-pane]") && strings.HasSuffix(l, " [-p]")
+		// While a client is attached, and for a moment when it fails to, the pane is
+		// read again and again, by the clock. Nothing else is left out.
+		attached := false
+		return slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), func(l string) bool {
+			attached = attached || strings.HasPrefix(l, "tmux [attach-session]")
+			return attached && panePoll.MatchString(l)
 		})
 	}
 	commands()
@@ -122,11 +126,14 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 		t.Fatal(err)
 	}
 	fmt.Fprintf(&did, "== hook waiting, in cd-app\n%s\n", strings.Join(commands(), "\n"))
-	for _, name := range []string{"cd-app", "cd-solo"} {
-		// A state that no output makes old: the status does not depend on the clock.
+	// A state that no output makes old: the status does not depend on the clock.
+	waiting := func(name string) {
+		t.Helper()
 		_, err := s.tmux("set-option", "-t", "="+name+":", "@claude_state", "waiting:9999999999")
 		must(err)
 	}
+	waiting("cd-app")
+	waiting("cd-solo")
 	run("status")
 
 	// The dashboard, in a terminal that is a tmux server of its own.
@@ -163,8 +170,24 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 
 	terminal("new-session", "-d", "-x", "120", "-y", "30", "-c", s.work,
 		"unset TMUX TMUX_PANE; "+session.ShellQuote(filepath.Join(s.bin, "claude-dashboard"))+"; echo exit $?; read end")
+	// Nothing cleans up after a test that was killed. The agents end by themselves.
+	terminal("run-shell", "-b", "-d", "120", "-C", "kill-server")
 	shows("◎ waiting")
-	for _, name := range []string{"cd-app", "cd-solo"} { // the first in the list each time
+
+	terminal("send-keys", "n")
+	shows("enter:create")
+	terminal("send-keys", "-l", "third")
+	terminal("send-keys", "Enter")
+	s.waitForAgents("claude []", `codex ["--model" "o3" "fix it"]`, "claude []")
+	shows("cd-third")
+	// Without a state from a hook the pane is read, once it has been quiet for a while.
+	until("cd-third is not looked at", func() bool {
+		data, _ := os.ReadFile(log)
+		return strings.Contains(string(data), "[capture-pane] [-t] [$2]")
+	})
+	waiting("cd-third")
+
+	for _, name := range []string{"cd-app", "cd-solo", "cd-third"} { // the first in the list each time
 		terminal("send-keys", "Enter")
 		until("not attached to "+name, func() bool { return clients() == name })
 		_, err := s.tmux("detach-client", "-s", "="+name)
@@ -181,7 +204,7 @@ func soloSessions(t *testing.T, dashboard string, disabled bool) string {
 	// How often the list is read depends on the clock.
 	used := commands()
 	slices.Sort(used)
-	fmt.Fprintf(&did, "== the dashboard: attach to and kill both\n%s\n", strings.Join(slices.Compact(used), "\n"))
+	fmt.Fprintf(&did, "== the dashboard: create one with n, attach to and kill all\n%s\n", strings.Join(slices.Compact(used), "\n"))
 
 	agents, err := os.ReadFile(filepath.Join(s.home, "agents.log"))
 	must(err)
