@@ -1,0 +1,169 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
+	"github.com/seunggabi/claude-dashboard/internal/styles"
+)
+
+// Doc is a long text to scroll through.
+type Doc struct {
+	Name  string // for the status bar
+	Title string // one safe line
+	lines []docLine
+}
+
+type docLine struct {
+	block string // the part it belongs to, which may move when the text changes
+	text  string
+	style lipgloss.Style
+	code  bool // broken at the edge only, with all its spaces
+}
+
+// add appends text from outside to a block, line by line.
+func (d *Doc) add(block, text string, style lipgloss.Style, code bool) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(handoffcli.Visible(text), "\t", "    ")
+	for _, line := range strings.Split(text, "\n") {
+		d.lines = append(d.lines, docLine{block, line, style, code})
+	}
+}
+
+// addMarkdown is add for a Markdown text: headings and code blocks stand out.
+func (d *Doc) addMarkdown(block, text string) {
+	fence := ""
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		mark := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, "`"))]
+		if mark == "" {
+			mark = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, "~"))]
+		}
+		switch {
+		case fence == "" && len(mark) >= 3:
+			fence = mark
+			d.add(block, line, styles.Muted, true)
+		case fence != "" && strings.HasPrefix(mark, fence) && mark == trimmed:
+			fence = ""
+			d.add(block, line, styles.Muted, true)
+		case fence != "":
+			d.add(block, line, styles.StatusVal, true)
+		case strings.HasPrefix(trimmed, "#"):
+			d.add(block, line, lipgloss.NewStyle().Bold(true).Foreground(styles.ColorSecondary), false)
+		default:
+			d.add(block, line, lipgloss.NewStyle(), false)
+		}
+	}
+}
+
+// spot is a place in a text that does not depend on how its lines are broken: a
+// line, counted within its block, and how many characters other than spaces come
+// before it there. Breaking a line drops only spaces.
+type spot struct {
+	block        string
+	line, offset int
+}
+
+// DocView shows a Doc. The text at the top stays there when the size changes, and
+// when parts of the text move.
+type DocView struct {
+	Doc  Doc
+	view viewport.Model
+	rows []spot
+	top  spot
+}
+
+// NewDocView shows doc from its start.
+func NewDocView(doc Doc, width, height int) DocView {
+	v := DocView{Doc: doc, view: viewport.New(0, 0)}
+	v.SetSize(width, height)
+	v.view.GotoTop()
+	v.remember()
+	return v
+}
+
+// SetSize breaks the lines again for a screen of this size.
+func (v *DocView) SetSize(width, height int) {
+	v.view.Width, v.view.Height = max(1, width), max(1, height-6) // two titles, rule, position, status, keys
+	v.layout()
+}
+
+// SetDoc shows a newer state of the same text.
+func (v *DocView) SetDoc(doc Doc) {
+	v.Doc = doc
+	v.layout()
+}
+
+func (v *DocView) layout() {
+	width := max(4, v.view.Width-2)
+	var out []string
+	v.rows = v.rows[:0:0]
+	at := map[string]int{}
+	for _, l := range v.Doc.lines {
+		broken := ansi.Hardwrap(l.text, width, true)
+		if !l.code {
+			broken = ansi.Wrap(l.text, width, "")
+		}
+		offset := 0
+		for _, part := range strings.Split(broken, "\n") {
+			out = append(out, " "+l.style.Render(part))
+			v.rows = append(v.rows, spot{l.block, at[l.block], offset})
+			for _, r := range part {
+				if !unicode.IsSpace(r) {
+					offset++
+				}
+			}
+		}
+		at[l.block]++
+	}
+	v.view.SetContent(strings.Join(out, "\n"))
+
+	row, found := 0, false
+	for i, s := range v.rows {
+		if s.block == v.top.block && s.line <= v.top.line && (s.line < v.top.line || s.offset <= v.top.offset) {
+			row, found = i, true
+		}
+	}
+	if !found { // the block is gone
+		row = v.view.YOffset
+	}
+	v.view.SetYOffset(row)
+}
+
+func (v *DocView) remember() {
+	if v.view.YOffset < len(v.rows) {
+		v.top = v.rows[v.view.YOffset]
+	}
+}
+
+// Update scrolls.
+func (v *DocView) Update(msg tea.KeyMsg) {
+	before := v.view.YOffset
+	switch msg.String() {
+	case "home":
+		v.view.GotoTop()
+	case "end":
+		v.view.GotoBottom()
+	default:
+		v.view, _ = v.view.Update(msg)
+	}
+	// Only a move by the user changes the place to come back to: on a larger
+	// screen the end of the text may hold it further up for a while.
+	if v.view.YOffset != before {
+		v.remember()
+	}
+}
+
+// Render draws the text, its title and the position.
+func (v DocView) Render(width int) string {
+	return styles.Title.Render(cut(" "+v.Doc.Title+" ", width-1)) + "\n" +
+		strings.Repeat("─", width) + "\n" +
+		v.view.View() + "\n" +
+		lipgloss.PlaceHorizontal(width, lipgloss.Right, styles.Muted.Render(fmt.Sprintf(" %3.f%% ", v.view.ScrollPercent()*100)))
+}

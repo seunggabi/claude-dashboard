@@ -54,7 +54,8 @@ func HandoffHelpBar(width int, context string, keys []Key) string {
 		full = "esc:back  " + own + "l:logs  K:kill  q:quit"
 		short = "esc:back  " + own + "q:quit"
 	default:
-		return HelpBar(width, context)
+		full = hints(context)
+		short = full
 	}
 	if lipgloss.Width(full) > width {
 		full = cut(short, width)
@@ -64,27 +65,28 @@ func HandoffHelpBar(width int, context string, keys []Key) string {
 
 // HelpBar renders the key hints at the bottom.
 func HelpBar(width int, context string) string {
-	var hints string
+	return styles.Help.Width(width).Render(hints(context))
+}
+
+func hints(context string) string {
 	switch context {
 	case "dashboard":
-		hints = "↑/↓:nav  enter:attach  l:logs  g:git  d:detail  o:overview  n:new  K:kill  ^k:kill-idle  ^s:save(attached)  /:filter  ?:help  q:quit"
+		return "↑/↓:nav  enter:attach  l:logs  g:git  d:detail  o:overview  n:new  K:kill  ^k:kill-idle  ^s:save(attached)  /:filter  ?:help  q:quit"
 	case "logs":
-		hints = "↑/↓/j/k:scroll  pgup/pgdn:page  esc:back  q:quit"
+		return "↑/↓/j/k:scroll  pgup/pgdn:page  esc:back  q:quit"
 	case "overview":
-		hints = "↑/↓:nav  enter:attach  r:refresh  esc/o:back  q:quit"
+		return "↑/↓:nav  enter:attach  r:refresh  esc/o:back  q:quit"
 	case "detail":
-		hints = "esc:back  l:logs  K:kill  q:quit"
+		return "esc:back  l:logs  K:kill  q:quit"
 	case "create":
-		hints = "tab:next  enter:create  esc:cancel"
+		return "tab:next  enter:create  esc:cancel"
 	case "confirm":
-		hints = "y:confirm  n:cancel"
+		return "y:confirm  n:cancel"
 	case "help":
-		hints = "esc:close  q:quit"
+		return "esc:close  q:quit"
 	case "filter":
-		hints = "enter:apply  esc:clear"
+		return "enter:apply  esc:clear"
 	default:
-		hints = "?:help  q:quit"
+		return "?:help  q:quit"
 	}
-
-	return styles.Help.Width(width).Render(hints)
 }

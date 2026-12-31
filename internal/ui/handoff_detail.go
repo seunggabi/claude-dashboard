@@ -60,7 +60,7 @@ func RenderHandoffDetail(s *session.Session, r HandoffRow, selected, width, heig
 // line is the item in the list of the detail view.
 func (i HandoffItem) line(partner int) string {
 	title := i.Title
-	if i.Task != "" && i.Version == "" {
+	if i.Task != "" && !i.HasDesign() {
 		title = "(the design cannot be read)"
 	}
 	return cell(i.Partner, partner) + "  " + cell(i.word(), 12) + title

@@ -38,8 +38,10 @@ type HandoffItem struct {
 	Task    string // "" for a link without a task
 	State   handoff.TaskState
 	Damaged bool   // a record of the task cannot be used
-	Version string // the design it was sent with, "" if that cannot be read
-	Title   string // of the design
+	Title   string // of its design
+
+	design *handoff.DesignVersion // what it was sent with, nil if that cannot be read
+	newer  bool                   // the design has a newer version
 }
 
 // TaskFilter selects sessions by the state of their tasks.
@@ -138,10 +140,10 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 			continue
 		}
 		links := p.State.Links()
-		versions := map[string]handoff.DesignVersion{}
+		versions := map[string]version{}
 		for _, d := range p.State.Designs() {
-			for _, v := range d.Versions {
-				versions[v.ID] = v
+			for n, v := range d.Versions {
+				versions[v.ID] = version{&d.Versions[n], n < len(d.Versions)-1 || slices.ContainsFunc(d.Unusable, func(u handoff.UnusableVersion) bool { return u.Version > v.Version })}
 			}
 		}
 		for instance, name := range live.Sessions {
@@ -181,7 +183,12 @@ func (p HandoffProject) trouble() string {
 	return why
 }
 
-func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]handoff.DesignVersion, instance string, live HandoffLive) HandoffRow {
+type version struct {
+	*handoff.DesignVersion
+	newer bool
+}
+
+func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]version, instance string, live HandoffLive) HandoffRow {
 	var row HandoffRow
 	for _, l := range links {
 		self, peer, ok := l.Sides(instance)
@@ -218,7 +225,7 @@ func newHandoffRow(st *handoff.State, links []handoff.Link, versions map[string]
 			it.Task, it.State, it.Damaged = t.ID, t.State, t.Damaged
 			if id, err := st.TaskVersion(t.ID); err == nil {
 				if v, ok := versions[id]; ok {
-					it.Version, it.Title = id, oneLine(v.Title)
+					it.design, it.newer, it.Title = v.DesignVersion, v.newer, oneLine(v.Title)
 				}
 			}
 			row.Items = append(row.Items, it)

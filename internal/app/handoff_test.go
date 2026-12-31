@@ -505,3 +505,93 @@ func TestFilterByTaskState(t *testing.T) {
 		t.Errorf("turned off: %q", names(m))
 	}
 }
+
+// body returns the part of a text view that scrolls, line by line.
+func body(m tea.Model) []string {
+	lines := strings.Split(screen(m), "\n")
+	return lines[3 : len(lines)-3]
+}
+
+func resize(m tea.Model, width, height int) tea.Model {
+	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	return m
+}
+
+func TestDesignIsReadInFullAndKeepsItsPlace(t *testing.T) {
+	const code = "    if err := 실행(ctx); err != nil { return fmt.Errorf(\"a long line of code that does not fit: %w\", err) }"
+	var text strings.Builder
+	for n := range 20 {
+		text.WriteString("문단 " + string(rune('A'+n%26)) + strings.Repeat(" 긴 한글 문장이 여러 줄로 이어집니다 🙂", 6) + "\n\n```go\n" + code + "\n```\n")
+	}
+	o := newOffice(t)
+	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
+	o.task(o.link(d, i), strings.Replace(designText, "목표", text.String(), 1))
+	start := press(o.model(80, 24), "d", "v")
+	contains(t, screen(start), "Design: 결제 화면", "Version 1 by cd-d", "Approved by the user", "View: design")
+
+	// Scrolled through, every word is there and nothing is too wide.
+	var seen []string
+	m := start
+	for m.(Model).doc.Doc.Name != "" {
+		seen = append(seen, body(m)[0])
+		next := press(m, "j")
+		if next.View() == m.View() {
+			seen = append(seen, body(m)[1:]...)
+			break
+		}
+		m = next
+	}
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	if !strings.Contains(squeeze(strings.Join(seen, "")), squeeze(text.String())) {
+		t.Error("a part of the design cannot be reached")
+	}
+	contains(t, strings.Join(seen, "\n"), "     if err := 실행(ctx);") // with its indentation
+
+	// Whatever the size, the text at the top stays at the top.
+	for _, down := range []int{0, 7, 60, 150} {
+		m := start
+		for range down {
+			m = press(m, "j")
+		}
+		first := strings.TrimSpace(body(m)[0])
+		for _, size := range [][2]int{{120, 40}, {60, 15}, {200, 50}, {33, 24}} {
+			m = resize(m, size[0], size[1])
+			lines := strings.Split(ansi.Strip(m.View()), "\n")
+			if len(lines) != size[1] {
+				t.Errorf("%v: %d lines", size, len(lines))
+			}
+			for _, line := range lines {
+				if ansi.StringWidth(line) > size[0] {
+					t.Errorf("%v: too wide: %q", size, line)
+				}
+			}
+			if f := strings.Fields(first); len(f) > 0 && !strings.Contains(squeeze(body(m)[0]+body(m)[1]), squeeze(f[0])) {
+				t.Errorf("after %d lines, %v: the top is %q, was %q", down, size, body(m)[0], first)
+			}
+		}
+		if m = resize(m, 80, 24); strings.TrimSpace(body(m)[0]) != first {
+			t.Errorf("after %d lines and back at 80: the top is %q, was %q", down, body(m)[0], first)
+		}
+	}
+	if m = press(m, "esc"); m.(Model).view != ViewDetail || selectedName(m) != "cd-d" {
+		t.Error("esc does not lead back to the detail view")
+	}
+}
+
+// Nothing in a record reaches the terminal as a command.
+func TestHostileTextsAreShownNotObeyed(t *testing.T) {
+	const evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J\r\u009b31m\u202e\u200b"
+	o := newOffice(t)
+	d := o.hire("cd-d", handoff.RoleDesigner)
+	i := handoff.Party{ID: handoff.NewID(), Name: "x" + evil, Role: handoff.RoleImplementer} // has ended
+	o.task(o.link(d, i), strings.NewReplacer("결제", "결제"+evil, "목표", "목표"+evil+"\n\ttab").Replace(designText))
+	m := o.model(200, 30)
+	contains(t, screen(m), `x\x1b]52;c;`)
+	safe(t, m)
+	m = press(m, "d")
+	contains(t, screen(m), `결제\x1b]52;c;ZXZpbA==\x07\x1b[2J`)
+	safe(t, m)
+	m = press(m, "v")
+	contains(t, screen(m), `목표\x1b]52;c;ZXZpbA==\x07\x1b[2J\x0d\u009b31m\u202e\u200b`, "    tab")
+	safe(t, m)
+}

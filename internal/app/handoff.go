@@ -197,7 +197,7 @@ func (m Model) byTask(sessions []session.Session) []session.Session {
 	}
 	var out []session.Session
 	for _, s := range sessions {
-		if row, ok := m.handoff.Rows[s.Name]; ok && row.Has(m.taskFilter) || m.view == ViewDetail && s.Name == m.viewed {
+		if row, ok := m.handoff.Rows[s.Name]; ok && row.Has(m.taskFilter) || (m.view == ViewDetail || m.view == ViewDoc) && s.Name == m.viewed {
 			out = append(out, s)
 		}
 	}
@@ -244,7 +244,7 @@ func (m Model) currentItem() (ui.HandoffItem, bool) {
 	switch {
 	case !ok || !linked:
 		return ui.HandoffItem{}, false
-	case m.view == ViewDetail:
+	case m.view == ViewDetail || m.view == ViewDoc:
 		return row.Items[m.itemIndex(row)], true
 	}
 	return row.Items[0], true
@@ -256,6 +256,11 @@ func (m *Model) chooseItem(step int) {
 		i := m.itemIndex(row) + step
 		m.item = row.Items[min(max(i, 0), len(row.Items)-1)].Key()
 	}
+}
+
+func (m *Model) openDoc(doc ui.Doc) {
+	m.view = ViewDoc
+	m.doc = ui.NewDocView(doc, m.width, m.height)
 }
 
 func (m Model) listed(name string) bool {
@@ -346,6 +351,9 @@ func (m Model) handoffKeys(view View) []ui.Key {
 		}
 		if m.listed(item.Session) {
 			keys = append(keys, ui.Key{Name: "p", Short: "partner", Desc: "Go to the partner, " + item.Partner})
+		}
+		if item.HasDesign() && view == ViewDetail {
+			keys = append(keys, ui.Key{Name: "v", Short: "design", Desc: "Read the design of the task"})
 		}
 	}
 	if m.canJumpBack() {

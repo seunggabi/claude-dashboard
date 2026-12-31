@@ -42,6 +42,7 @@ const (
 	ViewCreate
 	ViewHelp
 	ViewOverview
+	ViewDoc // a text of a task, opened from the detail view
 )
 
 // Model is the main Bubble Tea model.
@@ -85,6 +86,7 @@ type Model struct {
 	loader         *handoffLoader
 	loadingHandoff bool
 	taskFilter     ui.TaskFilter
+	doc            ui.DocView
 	viewed         string  // session of the detail view
 	item           string  // key of the item chosen there
 	origins        []place // where the jumps to a partner started
@@ -165,6 +167,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		if m.view == ViewLogs {
 			m.logView.SetSize(m.width, m.height)
+		}
+		if m.view == ViewDoc {
+			m.doc.SetSize(m.width, m.height)
 		}
 		if m.linked() {
 			m.showCursor()
@@ -269,6 +274,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHelpKey(msg)
 	case ViewOverview:
 		return m.handleOverviewKey(msg)
+	case ViewDoc:
+		return m.handleDocKey(msg)
 	}
 
 	return m, nil
@@ -439,6 +446,22 @@ func (m Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.jump()
 	case "b":
 		m.jumpBack()
+	case "v":
+		if item, ok := m.currentItem(); ok && item.HasDesign() {
+			m.openDoc(item.DesignDoc())
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleDocKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.view = ViewDetail
+	case "q":
+		return m, tea.Quit
+	default:
+		m.doc.Update(msg)
 	}
 	return m, nil
 }
@@ -574,6 +597,8 @@ func (m Model) View() string {
 				b.WriteString(ui.RenderDetail(&s, m.width))
 			}
 		}
+	case ViewDoc:
+		b.WriteString(m.doc.Render(m.width))
 	case ViewCreate:
 		b.WriteString(ui.RenderCreateForm(m.createForm, m.cfg.Agent, m.width))
 	case ViewHelp:
@@ -603,6 +628,8 @@ func (m Model) View() string {
 	b.WriteString("\n")
 	helpContext := viewName
 	switch {
+	case m.view == ViewDoc:
+		helpContext = "logs" // the same keys
 	case m.killTargets != nil:
 		helpContext = "confirm"
 	case m.filtering:
@@ -631,6 +658,8 @@ func (m Model) viewName() string {
 		return "help"
 	case ViewOverview:
 		return "overview"
+	case ViewDoc:
+		return m.doc.Doc.Name
 	default:
 		return "dashboard"
 	}
