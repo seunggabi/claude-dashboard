@@ -353,8 +353,9 @@ task, whose ID both sides use.
     it are not looked for, since git would run its filters there. An untracked
     repository is one entry.
   - Git only reads: it does not refresh the index, and no filter, hook or monitor
-    runs. A file that a filter converts can thus be listed without a change
-    (`filters`). Repositories with filters need git 2.31.
+    runs. A file that a filter converts can thus be listed without a change;
+    `filters` is set when a listed file has a filter that is configured. With any
+    filter in the git configuration, also the user's own, git 2.31 is needed.
   - When there are more files than a record has room for (about a thousand), the
     number of the others is stored (`not_listed`) and shown. Files beyond 512 MiB in
     all have no hash. If git fails or needs more than a minute, the task is not
