@@ -215,7 +215,13 @@ func UpdateVersionCache(version string) error {
 
 	// Update current version cache
 	currentVersionFile := filepath.Join(cacheDir, "current-version")
-	if err := os.WriteFile(currentVersionFile, []byte(version), 0644); err != nil {
+	// Renamed into place: the status bar script may be reading it.
+	tmp := fmt.Sprintf("%s.%d", currentVersionFile, os.Getpid())
+	err = os.WriteFile(tmp, []byte(version), 0644)
+	if err == nil {
+		err = os.Rename(tmp, currentVersionFile)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to write current version cache: %w", err)
 	}
 

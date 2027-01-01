@@ -2,6 +2,7 @@ package setup
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -294,5 +295,109 @@ func TestCheckSetupKnowsTheOldScripts(t *testing.T) {
 	}
 	if !CheckSetup() {
 		t.Error("the setup of the old version does not count")
+	}
+}
+
+// statusBar runs the installed script with a cache in home. curl and agent9s are stubs;
+// version is what "agent9s --version" prints.
+func statusBar(t *testing.T, home, version string) string {
+	t.Helper()
+	bin := t.TempDir()
+	for name, body := range map[string]string{
+		"agent9s": "echo '" + version + "'",
+		"curl":    `echo '"tag_name": "v2.0.0"'`,
+		"script":  string(statusBarScript),
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(filepath.Join(bin, "script"))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func writeCache(t *testing.T, home, name, value string) string {
+	t.Helper()
+	file := filepath.Join(home, ".cache", "claude-dashboard", name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(value), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func read(t *testing.T, file string) string {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// Without an installed version there is nothing to say.
+func TestStatusBarShowsNothingWithoutAVersion(t *testing.T) {
+	home := t.TempDir()
+	writeCache(t, home, "current-version", "")
+	writeCache(t, home, "version", "v2.0.0")
+	writeCache(t, home, "last-check", "9999999999")
+	if got := statusBar(t, home, ""); got != "" {
+		t.Errorf("shows %q", got)
+	}
+}
+
+func TestStatusBarKeepsTheVersionThatItCannotRead(t *testing.T) {
+	home := t.TempDir()
+	file := writeCache(t, home, "current-version", "v1.0.0")
+	if got := statusBar(t, home, "agent9s dev"); got != "📦 v1.0.0 → v2.0.0" {
+		t.Errorf("shows %q", got)
+	}
+	if got := read(t, file); got != "v1.0.0" {
+		t.Errorf("the cache has %q", got)
+	}
+}
+
+// Another run reads the cache while this one writes it, so a file is replaced and never
+// emptied: a link to the old one keeps what it had.
+func TestStatusBarReplacesTheCacheFiles(t *testing.T) {
+	home := t.TempDir()
+	old := map[string]string{"current-version": "v1.0.0", "version": "v1.0.0", "last-check": "0"}
+	for name, value := range old {
+		file := writeCache(t, home, name, value)
+		if err := os.Link(file, file+".old"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statusBar(t, home, "agent9s 1.5.0")
+	for name, value := range old {
+		if got := read(t, filepath.Join(home, ".cache", "claude-dashboard", name+".old")); got != value {
+			t.Errorf("%s was written in place: %q", name, got)
+		}
+	}
+}
+
+// The program writes the installed version at every start, also of "agent9s status",
+// which tmux runs beside the script.
+func TestUpdateVersionCacheReplacesTheFile(t *testing.T) {
+	home := withHome(t)
+	file := writeCache(t, home, "current-version", "v1.0.0")
+	if err := os.Link(file, file+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateVersionCache("1.5.0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, file+".old"); got != "v1.0.0" {
+		t.Errorf("written in place: %q", got)
+	}
+	if got := read(t, file); got != "v1.5.0" {
+		t.Errorf("the cache has %q", got)
 	}
 }
