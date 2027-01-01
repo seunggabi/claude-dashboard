@@ -211,9 +211,9 @@ What is left of the work is not known: the implementer did not report it.
 ## Turn it off
 
 ```sh
-agent9s handoff link status
-agent9s handoff link close bzq74gi3bs6rkk6z
-agent9s handoff disable
+a9h link status
+a9h link close bzq74gi3bs6rkk6z
+a9h disable
 ```
 
 `disable` alone is enough: after it, only `handoff sessions`, `whoami` and `enable` still

@@ -11,6 +11,8 @@
 
 <p align="center"><img src="demo/demo.gif" alt="The dashboard with Claude and Codex sessions" width="820"></p>
 
+<sub>The GIFs are recorded with [VHS](https://github.com/charmbracelet/vhs) from the tapes in [`demo/`](demo). Stand-ins run in place of `claude` and `codex`.</sub>
+
 ## Install
 
 ```bash
@@ -141,7 +143,7 @@ Select a session in `a9` and press `g`: `git status` and `git diff` of its direc
 ### Be told when an agent needs you
 
 - **Status bar.** After `agent9s setup`, tmux shows how many sessions wait and work.
-- **Popup.** `Ctrl+B g` opens the dashboard over any tmux session; `enter` switches to the one you select.
+- **Popup.** `Ctrl+B g`, also from `agent9s setup`, opens the dashboard over any tmux session; `enter` switches to the one you select.
 - **Desktop notification.** Set `notify: true` in the [configuration](#configuration). You get one each time Claude, in tmux, asks for permission or asks a question. It needs the [hooks](#exact-status-with-claude-code-hooks).
 
 Details: [Status and notifications](docs/status.md).
@@ -292,8 +294,6 @@ agent9s is `claude-dashboard` under a new name, since it manages Codex sessions 
 ## Contributing
 
 Contributions are welcome! Please open an issue or submit a pull request. [Development](docs/development.md) says how to build and test.
-
-<sub>The GIFs are recorded with [VHS](https://github.com/charmbracelet/vhs) from the tapes in [`demo/`](demo). Stand-ins run in place of `claude` and `codex`.</sub>
 
 ## Star History
 
