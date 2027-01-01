@@ -27,7 +27,7 @@ type benchWorld struct {
 }
 
 func (w *benchWorld) loader() *handoffLoader {
-	return &handoffLoader{root: w.root, wait: time.Minute, live: func(context.Context) (ui.HandoffLive, error) { return w.live, nil }}
+	return &handoffLoader{reader: handoff.Reader{Root: w.root, Wait: time.Minute}, live: func(context.Context) (ui.HandoffLive, error) { return w.live, nil }}
 }
 
 // newBenchWorld fills each log with whole tasks: a design, its approval, the
@@ -172,7 +172,12 @@ func BenchmarkHandoff(b *testing.B) {
 // age makes the files older than the time in which a change could go unseen.
 func age(tb testing.TB, root string) {
 	tb.Helper()
-	old := time.Now().Add(-time.Hour)
+	ageBy(tb, root, time.Hour)
+}
+
+func ageBy(tb testing.TB, root string, by time.Duration) {
+	tb.Helper()
+	old := time.Now().Add(-by)
 	err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -188,6 +193,6 @@ func age(tb testing.TB, root string) {
 func statusLook(w *benchWorld, dir string) {
 	l := w.loader()
 	l.tell = func(h ui.Handoff) { announce(h, config.DefaultConfig(), dir, func(string) {}) }
-	l.skip = announcedIn(dir)
+	l.reader.Skip = announcedIn(dir)
 	l.load(context.Background(), w.sessions)
 }

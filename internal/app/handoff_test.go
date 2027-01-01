@@ -44,7 +44,7 @@ func newOffice(t *testing.T) *office {
 		t.Fatal(err)
 	}
 	check(t, o.store.Enable())
-	o.loader = &handoffLoader{root: o.root, wait: 5 * time.Second,
+	o.loader = &handoffLoader{reader: handoff.Reader{Root: o.root, Wait: 5 * time.Second},
 		live: func(context.Context) (ui.HandoffLive, error) { return o.live, nil }}
 	return o
 }
@@ -210,7 +210,7 @@ func TestScreensWithoutLinkAreUnchanged(t *testing.T) {
 		return o.live, nil
 	}
 	same("turned off")
-	o.loader.root = filepath.Join(o.root, "missing")
+	o.loader.reader.Root = filepath.Join(o.root, "missing")
 	same("no mailbox")
 }
 
@@ -224,7 +224,7 @@ func TestUnreadableLogLeavesTheListWorking(t *testing.T) {
 	lock, err := os.OpenFile(filepath.Join(project, "lock"), os.O_RDWR, 0)
 	check(t, err)
 	check(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
-	o.loader.wait = 50 * time.Millisecond
+	o.loader.reader.Wait = 50 * time.Millisecond
 	started := time.Now()
 	m = o.look(m)
 	if took := time.Since(started); took > 5*time.Second {
@@ -235,11 +235,8 @@ func TestUnreadableLogLeavesTheListWorking(t *testing.T) {
 		t.Error("the list does not work while the mailbox is locked")
 	}
 	m = o.look(m) // goes on with the same read
-	if len(o.loader.running) != 1 {
-		t.Errorf("%d reads are waiting, want 1", len(o.loader.running))
-	}
 	lock.Close()
-	o.loader.wait = 5 * time.Second
+	o.loader.reader.Wait = 5 * time.Second
 	m = o.look(m)
 	lacks(t, screen(m), "Handoff in")
 

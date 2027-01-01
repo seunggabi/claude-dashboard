@@ -131,7 +131,7 @@ func announceFromStatus(client *tmux.Client, sessions []session.Session) {
 	if tell == nil || loader == nil {
 		return
 	}
-	loader.tell, loader.skip, loader.wait = tell, announcedIn(cacheDir()), time.Second
+	loader.tell, loader.reader.Skip, loader.reader.Wait = tell, announcedIn(cacheDir()), time.Second
 	loader.load(context.Background(), sessions)
 }
 
