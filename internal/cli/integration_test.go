@@ -36,8 +36,13 @@ func TestMain(m *testing.M) {
 
 // fakeAgent records its arguments in $HOME and stays alive like an agent. It runs
 // the commands that a test sends it, see seat. With the argument "exit" it ends
-// at once.
+// at once. Its --help is the file codex-help in $HOME.
 func fakeAgent() {
+	if len(os.Args) > 1 && os.Args[1] == "--help" {
+		help, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "codex-help"))
+		fmt.Print(string(help))
+		return
+	}
 	line := fmt.Sprintf("%s %q\n", filepath.Base(os.Args[0]), os.Args[1:])
 	f, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "agents.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {

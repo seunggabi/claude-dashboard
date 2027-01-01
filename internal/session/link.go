@@ -27,6 +27,10 @@ func ListLinkable(ctx context.Context, client *tmux.Client) ([]Linkable, error) 
 	if err != nil {
 		return nil, err
 	}
+	return linkable(ctx, client, refs, table)
+}
+
+func linkable(ctx context.Context, client *tmux.Client, refs []tmux.SessionRef, table monitor.ProcessTable) ([]Linkable, error) {
 	children := buildProcChildren(table)
 
 	var found []Linkable

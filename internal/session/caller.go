@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -23,11 +24,18 @@ type Caller struct {
 	Server   string
 }
 
+// ErrOtherPane is returned for a process that has the $TMUX_PANE of a pane it does not run
+// in.
+var ErrOtherPane = errors.New("this command does not run in the pane that $TMUX_PANE names")
+
+// wayOut follows an error about a $TMUX or $TMUX_PANE that belongs to something else.
+const wayOut = "Codex runs its commands like that when it uses its shared background server, which keeps the pane it was first started in: end this Codex session and start it again with agent9s, or as: codex --no-daemon"
+
 // CurrentCaller returns the session that owns $TMUX_PANE on the server named in
-// $TMUX. Without both the caller is external. A pane that cannot be resolved is
-// an error and never external, which may be allowed to act as the user. It
-// changes nothing.
-func CurrentCaller(ctx context.Context) (Caller, error) {
+// $TMUX, when the process self runs below that pane. Without both the caller is
+// external. A pane that cannot be resolved, or is not that of the process, is an error
+// and never external, which may be allowed to act as the user. It changes nothing.
+func CurrentCaller(ctx context.Context, self int) (Caller, error) {
 	// Without $TMUX a pane ID would be looked up on whatever server is default.
 	env, pane := os.Getenv("TMUX"), os.Getenv("TMUX_PANE")
 	if env == "" || pane == "" {
@@ -49,12 +57,27 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 		return Caller{}, err
 	}
 	if running != pid {
-		return Caller{}, fmt.Errorf("$TMUX is from tmux server %s, but server %s is running now", pid, running)
+		return Caller{}, fmt.Errorf("$TMUX is from tmux server %s, but server %s is running now; %s", pid, running, wayOut)
 	}
 
-	ref, err := client.PaneSession(ctx, pane)
+	ref, panePID, err := client.PaneSession(ctx, pane)
+	if errors.Is(err, tmux.ErrNoPane) {
+		err = fmt.Errorf("%w; %s", err, wayOut)
+	}
 	if err != nil {
 		return Caller{}, err
+	}
+	// Without ps, as in the sandbox of Codex on macOS, this fails as it always did: the
+	// agents below cannot be told either.
+	table, err := monitor.ReadProcessTable(ctx)
+	if err != nil {
+		return Caller{}, err
+	}
+	// A table without the tmux server is that of a container: it cannot show the parents,
+	// and $TMUX_PANE counts as before, so that a session in there can go on.
+	_, whole := table[pid]
+	if whole && !hasAncestorIn(strconv.Itoa(self), table, map[string]bool{panePID: true}) {
+		return Caller{}, fmt.Errorf("%w (%s); %s", ErrOtherPane, pane, wayOut)
 	}
 	instance, err := client.ReadInstanceID(ctx, ref.ID)
 	if err != nil {
@@ -69,12 +92,16 @@ func CurrentCaller(ctx context.Context) (Caller, error) {
 	}
 	caller := Caller{SessionRef: ref, Instance: instance, Server: server}
 
-	linkable, err := ListLinkable(ctx, client)
+	refs, err := client.AnsweredSessions(ctx)
 	if err != nil {
 		return Caller{}, err
 	}
-	if i := slices.IndexFunc(linkable, func(l Linkable) bool { return l.ID == ref.ID }); i >= 0 {
-		caller.Agents = linkable[i].Agents
+	found, err := linkable(ctx, client, refs, table)
+	if err != nil {
+		return Caller{}, err
+	}
+	if i := slices.IndexFunc(found, func(l Linkable) bool { return l.ID == ref.ID }); i >= 0 {
+		caller.Agents = found[i].Agents
 	}
 	return caller, nil
 }

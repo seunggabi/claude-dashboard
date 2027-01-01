@@ -17,7 +17,7 @@ part of the code follows. It is off by default; see "Opt-in".
 4. **Roles are guard rails, not a security boundary.** All sessions run as the
    same user, who can edit the files. The checks stop mistakes and hostile
    *content*, not a hostile local user. An agent that wants to can still act as
-   another session or as the user: by setting `$TMUX_PANE` to a pane of that session,
+   another session or as the user: by running a command in a pane of that session,
    by starting a process that hides where it comes from, or by writing to the log.
 
 ## Storage
@@ -137,9 +137,16 @@ one write. The ID of a link or task is the ID of the record that started it.
 - **Server ID:** the tmux server's pid and start time. A link stores the server
   it was made on. On another server it is *suspended* until the user confirms.
 - **Caller:** the session that owns `$TMUX_PANE` on the server named in
-  `$TMUX`. Outside tmux the caller is "external": it may read, and act only
+  `$TMUX`, and only for a process that runs below that pane: the shared background server
+  of Codex runs the commands of every session with the pane of the first one. Any other
+  process is refused, also one that was detached from the pane (`nohup ... &` and an ended
+  shell). Without `ps`, as in the sandbox of Codex on macOS, it is an error. Where `ps`
+  works but does not show the tmux server, as in a container, the parents cannot be read,
+  and `$TMUX_PANE` alone counts. Outside tmux the caller is "external": it may read, and act only
   where a command allows the user to. A `$TMUX` from an earlier server, or a
   pane that cannot be resolved, is an error, not "external".
+- **Codex is started with `--no-daemon`** by `pair`, `new` and the dashboard, when
+  `codex --help` lists it.
 - **No answer is not "none".** tmux says that no server runs also when a busy one
   refuses a connection. In a session, and where a session has to be found, that is an
   error to try again. For the user outside tmux it may be true, so the reading
@@ -234,7 +241,7 @@ the two: they are taken for the same sessions.
   the user acts. The held link itself is returned as it is. A session with
   another name is another session.
 - **The user** is a caller with neither `$TMUX` nor `$TMUX_PANE`, with no agent
-  CLI and no tmux server among the processes that started it. A caller in any tmux
+  CLI and no tmux server among the processes that started it. A caller below any tmux
   pane is that session, also in a pane with only a shell. Everything else is
   nobody and is refused: an agent outside tmux, `tmux run-shell`, a tmux hook, and
   a pane that cleared the variables.

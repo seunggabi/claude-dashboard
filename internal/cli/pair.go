@@ -149,9 +149,11 @@ func runPair(args []string) error {
 		}
 	}
 	open := ends[0].plan.SessionName()
-	fmt.Printf("\nClaude is in the other session: agent9s attach %s\n", ends[1].plan.SessionName())
+	fmt.Printf("\nOpen Codex with: agent9s attach %s\nOpen Claude with: agent9s attach %s\n", open, ends[1].plan.SessionName())
+	if !ends[0].plan.Exists || !ends[1].plan.Exists {
+		fmt.Println("A new session may wait for an answer from you first, such as \"Trust this folder?\": look into both.")
+	}
 	if detach || !isInteractive() {
-		fmt.Printf("Open Codex with: agent9s attach %s\n", open)
 		fmt.Println("This shows when the design is there, and all that follows: agent9s handoff next")
 		return nil
 	}

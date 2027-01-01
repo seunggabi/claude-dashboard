@@ -1528,8 +1528,12 @@ func CreateSession(opts NewOptions) (SessionPlan, error) {
 	}
 	mgr := session.NewManager(client)
 	plan, err := planSession(opts, config.Load().Agent, mgr)
-	if err != nil || plan.Exists || opts.DryRun {
+	if err != nil || plan.Exists {
 		return plan, err
+	}
+	plan.Command = session.WithoutDaemon(plan.Command, plan.Agent, opts.Args, opts.Rest...)
+	if opts.DryRun {
+		return plan, nil
 	}
 	return plan, mgr.Create(context.Background(), plan.Name, plan.Dir, plan.Agent, opts.Args, opts.Rest...)
 }
