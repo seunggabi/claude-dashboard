@@ -32,6 +32,11 @@ working | "")
     done
     ;;
 *"handoff guide "*)
+    # It writes handoff records: never in the HOME of the user. demo/env.sh sets both.
+    if [ -z "${DEMO_HOME:-}" ] || [ "$HOME" != "$DEMO_HOME" ]; then
+        echo "run this with demo/setup-pair.sh" >&2
+        exit 1
+    fi
     . "$(dirname "$0")/../pair-roles.sh"
     printf '%s (demo stub)\n\n> %s\n' "$name" "$1"
     case "$1" in
