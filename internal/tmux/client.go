@@ -295,10 +295,14 @@ type Pane struct {
 	Active  bool   // in the active window
 }
 
-// Panes returns the panes of every session by session ID, the active window's panes
-// first, as PanePIDs does for one session.
-func (c *Client) Panes(ctx context.Context) (map[string][]Pane, error) {
-	out, err := c.query(ctx, "list-panes", "-a", "-F", "#{session_id} #{window_active} #{pane_pid} #{pane_current_command}")
+// Panes returns the panes of the session with this ID, or of every session when it is "",
+// by session ID. The active window's panes come first, as in PanePIDs.
+func (c *Client) Panes(ctx context.Context, id string) (map[string][]Pane, error) {
+	which := []string{"-a"}
+	if id != "" {
+		which = []string{"-s", "-t", id}
+	}
+	out, err := c.query(ctx, append(append([]string{"list-panes"}, which...), "-F", "#{session_id} #{window_active} #{pane_pid} #{pane_current_command}")...)
 	if err != nil {
 		return nil, err
 	}

@@ -105,8 +105,8 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 	}
 	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
-		// When this call fails, no session has panes.
-		sessionPanes, _ := d.client.Panes(ctx)
+		// When this call fails, each session is asked for below.
+		sessionPanes, _ := d.client.Panes(ctx, "")
 
 		for _, raw := range raws {
 			// A call that fails says nothing about the session: it stays what it
@@ -114,6 +114,10 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 			key := sessionKey(raw)
 			known := last[key]
 			panes, listed := sessionPanes[raw.ID]
+			if !listed {
+				one, _ := d.client.Panes(ctx, raw.ID)
+				panes, listed = one[raw.ID]
+			}
 			var panePIDs []string
 			for _, p := range panes {
 				panePIDs = append(panePIDs, p.PID)

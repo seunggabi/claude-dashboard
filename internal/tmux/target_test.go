@@ -362,11 +362,14 @@ func TestPanesOfAllSessions(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	all, err := c.Panes(ctx)
+	all, err := c.Panes(ctx, "")
 	if err != nil || len(all) != 3 {
 		t.Fatalf("panes = %v, %v", all, err)
 	}
 	for id, panes := range all {
+		if one, err := c.Panes(ctx, id); err != nil || len(one) != 1 || !slices.Equal(one[id], panes) {
+			t.Errorf("%s: asked for alone %v, want %v, %v", id, one, panes, err)
+		}
 		var pids, active []string
 		for _, p := range panes {
 			pids = append(pids, p.PID)

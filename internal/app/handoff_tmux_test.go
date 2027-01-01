@@ -49,7 +49,7 @@ case "$*" in
 *@cd_instance*) cat "$BIN/ids" ;;
 *list-sessions*) cat "$BIN/raw" ;;
 *display-message*) echo ` + testServer + ` ;;
-*list-panes*) echo '$0 1 999999 zsh' ;;
+*list-panes*) printf '$0 1 999999 zsh\n$1 1 999999 zsh\n' ;;
 esac
 `,
 			} {

@@ -18,7 +18,7 @@ func TestLimitHoldsForAWrapperWithAChild(t *testing.T) {
 	for name, call := range map[string]func(context.Context) bool{
 		"query":             func(ctx context.Context) bool { _, err := c.RawSessions(ctx); return err != nil },
 		"CaptureTarget":     func(ctx context.Context) bool { _, err := c.CaptureTarget(ctx, "$0", 20); return err != nil },
-		"Panes":             func(ctx context.Context) bool { _, err := c.Panes(ctx); return err != nil },
+		"Panes":             func(ctx context.Context) bool { _, err := c.Panes(ctx, ""); return err != nil },
 		"SetStatusInterval": func(ctx context.Context) bool { return c.SetStatusInterval(ctx, 5) != nil },
 	} {
 		t.Run(name, func(t *testing.T) {
