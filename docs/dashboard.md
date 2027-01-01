@@ -37,7 +37,7 @@ Sessions run inside tmux: close your terminal and they keep running.
 | `esc`     | Go back / cancel                           |
 | `q`       | Quit                                       |
 
-With the [handoff](handoff-start.md) turned on for a project and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
+With the [handoff](handoff-start.md) turned on for a project and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. A task that is over is not named there, except `damaged` when one of its records is damaged. The dashboard only reads: it answers, approves and starts nothing.
 
 | Key       | View         | Action                                                                                 |
 |-----------|--------------|----------------------------------------------------------------------------------------|
