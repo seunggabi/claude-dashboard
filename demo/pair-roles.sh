@@ -51,7 +51,7 @@ The text without an option stays as it is.
 \`\`\`
 END
   version="$(printf '%s\n' "$out" | sed -n 's/^ID: \([a-z0-9]*\),.*/\1/p')"
-  printf '\nThe design %s is ready. Read and approve it in your own terminal:\n\n  agent9s handoff design approve %s\n' "$version" "$version"
+  printf '\nThe design %s is ready. Read and approve it in your own terminal:\n\n  agent9s handoff design review\n' "$version"
   until ran 1 agent9s handoff design wait "$version"; do [ $? = 3 ] || stuck; done
 
   ran 1 agent9s handoff design preview "$version" || stuck
@@ -65,8 +65,6 @@ END
         ran 2 agent9s handoff task reviews || stuck
         ran 1 agent9s handoff task show "$task" || stuck
         ran 12 git diff -U0 || stuck
-        ran 1 ./status --json || stuck
-        ran 1 ./status || stuck
         ran 2 agent9s handoff task approve "$result" || stuck
         task_done=1
       fi
