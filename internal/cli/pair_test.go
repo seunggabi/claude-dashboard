@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/seunggabi/agent9s/internal/session"
 )
 
@@ -78,27 +77,9 @@ func TestParsePairArgs(t *testing.T) {
 	}
 }
 
-func TestWrapAtSpaces(t *testing.T) {
-	const line = "Codex:    cd-app (designer), new: codex 'write a design for: add --json 한글 옵션'"
-	if got := wrapAtSpaces(line, 0, "  "); got != line {
-		t.Errorf("without a width: %q", got)
-	}
-	for width := 20; width < 90; width++ {
-		got := wrapAtSpaces(line, width, "  ")
-		if strings.ReplaceAll(got, "\n  ", " ") != line {
-			t.Errorf("width %d: a word was broken or lost:\n%s", width, got)
-		}
-		for _, l := range strings.Split(got, "\n") {
-			if ansi.StringWidth(l) > width {
-				t.Errorf("width %d: %q is longer", width, l)
-			}
-		}
-	}
-}
-
 func TestPair_dryRunChangesNothing(t *testing.T) {
 	s := pairSandbox(t)
-	s.says(0, []string{"pair", "--dry-run", "--", "add it"}, "Handoff:  off", "Codex:    cd-app-codex (designer), new: codex 'Run `agent9s", "add it", "Claude:   cd-app (implementer), new: claude", "Nothing was changed")
+	s.says(0, []string{"pair", "--dry-run", "--", "add it"}, "Handoff:  off", "Codex:    cd-app-codex (designer), new:\n  codex 'Run `agent9s", "add it'\n", "Claude:   cd-app (implementer), new:\n  claude '", "Nothing was changed")
 	if got := s.sessions(); len(got) != 0 {
 		t.Errorf("sessions %v", got)
 	}
@@ -301,10 +282,13 @@ func TestPair_asksOnATerminal(t *testing.T) {
 		until("no "+text, func() bool { return strings.Contains(terminal("capture-pane", "-p"), text) })
 	}
 	run := "unset TMUX TMUX_PANE; " + session.ShellQuote(filepath.Join(s.bin, "agent9s")) + " pair; echo exit $?; "
-	terminal("new-session", "-d", "-x", "150", "-y", "40", "-c", s.work, run+"read next; "+run+"read end")
+	terminal("new-session", "-d", "-x", "150", "-y", "40", "-c", s.work,
+		"stty cols 60; "+strings.Replace(run, " pair;", " pair --dry-run;", 1)+"stty cols 150; "+run+"read next; "+run+"read end")
 	terminal("run-shell", "-b", "-d", "120", "-C", "kill-server")
 
 	shows("Turn it on for this project? [y/N]")
+	// Whole, also where the terminal is narrower, so that it can be copied.
+	shows("  codex 'Run `agent9s handoff guide designer` and follow it. Then ask me what to design.'\n")
 	terminal("send-keys", "n", "Enter")
 	shows("nothing was changed")
 	shows("exit 1")

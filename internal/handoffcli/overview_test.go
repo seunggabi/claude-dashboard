@@ -268,11 +268,30 @@ func TestProjectIsShownAsADirectory(t *testing.T) {
 	gitRun(t, repo, "worktree", "add", "-q", worktree)
 	gitRun(t, dir, "clone", "-q", "--bare", repo, bare)
 	fromBare := filepath.Join(dir, "from-bare")
+	// Bare ones with the name that a checkout gives its git directory.
+	for _, name := range []string{"repos", "moved"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, dir, "clone", "-q", "--bare", repo, filepath.Join(dir, name, ".git"))
+	}
+	dotBare, moved := filepath.Join(dir, "repos", ".git"), filepath.Join(dir, "moved", ".git")
+	gitRun(t, dotBare, "worktree", "add", "-q", filepath.Join(dir, "from-dot"), "-b", "other")
+	// Git moves core.bare there when worktrees get a configuration of their own.
+	gitRun(t, moved, "config", "--unset", "core.bare")
+	if err := os.WriteFile(filepath.Join(moved, "config.worktree"), []byte("[core]\n\tbare = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, moved, "config", "core.repositoryformatversion", "1")
+	gitRun(t, moved, "config", "extensions.worktreeConfig", "true")
+	gitRun(t, moved, "worktree", "add", "-q", filepath.Join(dir, "from-moved"), "-b", "other")
 	gitRun(t, bare, "worktree", "add", "-q", fromBare, "-b", "other")
 	for _, tt := range []struct{ in, shown, stored string }{
 		{repo, repo, filepath.Join(repo, ".git")},
 		{worktree, repo, filepath.Join(repo, ".git")},
 		{fromBare, bare, bare},
+		{filepath.Join(dir, "from-dot"), dotBare, dotBare},
+		{filepath.Join(dir, "from-moved"), moved, moved},
 		{dir, dir, dir},
 	} {
 		t.Chdir(tt.in)

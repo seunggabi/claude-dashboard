@@ -304,21 +304,41 @@ func TestFlowFromDesignToApproval(t *testing.T) {
 		t.Errorf("got %q, %+v", got, end.Results)
 	}
 
-	// The last step of the implementer: what told it that the task is done is still new.
+	// The last step of the implementer: only what told it that this task is done is read.
 	guide := f.implementer.handoff("", "guide", "implementer").Stdout
 	_, over, _ := strings.Cut(guide, "## 6. After the review")
-	if over, _, _ = strings.Cut(over, "\n## "); !strings.Contains(over, "handoff inbox list") || !strings.Contains(over, "handoff inbox ack") {
-		t.Errorf("the guide leaves it unread:\n%s", over)
+	over, _, _ = strings.Cut(over, "\n## ")
+	for _, want := range []string{"handoff inbox list", "`task.approve`", "handoff inbox show", "handoff inbox ack", "Leave every other record"} {
+		if !strings.Contains(over, want) {
+			t.Errorf("the guide lacks %q:\n%s", want, over)
+		}
 	}
-	var inbox struct{ Records []struct{ ID, Kind string } }
-	f.do(f.implementer, &inbox, "", "inbox", "list")
-	if len(inbox.Records) != 1 || inbox.Records[0].Kind != handoff.KindTaskApprove {
-		t.Fatalf("unread: %+v", inbox.Records)
+	// Another task comes in meanwhile.
+	var saved struct{ Version handoff.DesignVersion }
+	var sent struct{ Task struct{ ID string } }
+	f.do(f.designer, &saved, flowDesign, "design", "save")
+	f.do(f.user, nil, "", "design", "approve", saved.Version.ID)
+	f.do(f.designer, &sent, "", "design", "send", saved.Version.ID)
+	unread := func() (out []string) {
+		var inbox struct {
+			Records []struct{ ID, Kind, Task string }
+		}
+		f.do(f.implementer, &inbox, "", "inbox", "list")
+		for _, r := range inbox.Records {
+			out = append(out, r.Kind+" "+r.Task)
+			if r.Kind == handoff.KindTaskApprove && r.Task == f.task {
+				f.do(f.implementer, nil, "", "inbox", "show", r.ID)
+				f.do(f.implementer, nil, "", "inbox", "ack", r.ID)
+			}
+		}
+		return out
 	}
-	f.do(f.implementer, nil, "", "inbox", "ack", inbox.Records[0].ID)
-	f.do(f.implementer, &inbox, "", "inbox", "list")
-	if len(inbox.Records) != 0 {
-		t.Errorf("still unread: %+v", inbox.Records)
+	next := handoff.KindTask + " " + sent.Task.ID
+	if got := unread(); !slices.Equal(got, []string{handoff.KindTaskApprove + " " + f.task, next}) {
+		t.Errorf("unread before: %q", got)
+	}
+	if got := unread(); !slices.Equal(got, []string{next}) {
+		t.Errorf("unread after: %q", got)
 	}
 }
 

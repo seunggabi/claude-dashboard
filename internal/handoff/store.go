@@ -58,6 +58,15 @@ func (s *Store) ProjectID() string { return filepath.Base(s.dir) }
 // user there: in some layouts a checkout and its worktrees have different ones.
 func (s *Store) ProjectPath() string { return s.project }
 
+// ShownPath is ProjectPath as a person knows it: of an ordinary checkout, and of its
+// linked worktrees, the directory that holds .git.
+func (s *Store) ShownPath() string {
+	if filepath.Base(s.project) != ".git" || isBare(s.project) {
+		return s.project
+	}
+	return filepath.Dir(s.project)
+}
+
 func (s *Store) path(parts ...string) string {
 	return filepath.Join(append([]string{s.dir}, parts...)...)
 }

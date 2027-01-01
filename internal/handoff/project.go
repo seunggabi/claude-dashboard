@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -93,7 +95,7 @@ func linkedGitDir(top string) string {
 		if err != nil {
 			continue
 		}
-		if tree := coreWorktree(config); tree != "" && isDir(against(gitDir, tree), top) && isGitDir(gitDir) {
+		if tree := coreValue(config, "worktree"); tree != "" && isDir(against(gitDir, tree), top) && isGitDir(gitDir) {
 			return gitDir
 		}
 	}
@@ -131,9 +133,21 @@ func readSmall(path string) (string, error) {
 	return string(data), err
 }
 
-// coreWorktree returns core.worktree of a git configuration, or "". Includes
-// are not followed.
-func coreWorktree(config string) string {
+// isBare reports whether the configuration of a git directory says that it has no
+// checkout. With extensions.worktreeConfig, git keeps that in config.worktree.
+func isBare(gitDir string) bool {
+	value := ""
+	for _, name := range []string{"config", "config.worktree"} {
+		if config, err := readSmall(filepath.Join(gitDir, name)); err == nil {
+			value = cmp.Or(coreValue(config, "bare"), value)
+		}
+	}
+	return slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+}
+
+// coreValue returns a value of the section core of a git configuration, or "".
+// Includes are not followed.
+func coreValue(config, name string) string {
 	var value string
 	inCore := false
 	for _, line := range strings.Split(config, "\n") {
@@ -143,7 +157,7 @@ func coreWorktree(config string) string {
 			continue
 		}
 		key, raw, ok := strings.Cut(line, "=")
-		if inCore && ok && strings.EqualFold(strings.TrimSpace(key), "worktree") {
+		if inCore && ok && strings.EqualFold(strings.TrimSpace(key), name) {
 			value = unquote(strings.TrimSpace(raw))
 		}
 	}
