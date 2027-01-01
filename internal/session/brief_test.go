@@ -14,6 +14,8 @@ func TestListBrief(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	t.Setenv("DIR", dir)
+	// Other tests leave directories for the same PIDs.
+	cwdCache = map[string]cwdCacheEntry{}
 	defer func() { cwdCache = map[string]cwdCacheEntry{} }()
 	for name, text := range map[string]string{
 		"ps":   "echo 'PID PPID TTY %CPU %MEM ARGS\n100 1 ttys001 1.5 2.5 codex\n200 1 ttys002 0.5 0.5 claude'\n",
