@@ -63,7 +63,7 @@ func writeDesignStep(w io.Writer, in invocation, st *handoff.State, v handoff.De
 	}
 	switch role {
 	case handoff.RoleUser:
-		step("Codex sends it when it waits for the approval. If no task appears here, tell Codex that it is approved", "task list", "")
+		step("Codex sends it when it waits for the approval. If no task appears here, tell Codex that it is approved", "next", "")
 	case handoff.RoleDesigner:
 		step("Next", "design preview ", v.ID)
 	}

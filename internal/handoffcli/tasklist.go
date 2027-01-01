@@ -23,6 +23,14 @@ type openTask struct {
 	WaitingSince *time.Time        `json:"waiting_since"`
 }
 
+func newOpenTask(t handoff.Task) openTask {
+	o := openTask{ID: t.ID, State: t.State, Damaged: t.Damaged, Link: t.Link, Designer: t.Designer, Assignee: t.Assignee, Questions: list(t.Open)}
+	if since, waits := t.AwaitsSince(); waits {
+		o.WaitingSince = &since
+	}
+	return o
+}
+
 // runTaskList shows open tasks to every caller, like link status. It only shows a
 // late task: nothing is sent again.
 func runTaskList(in invocation) (result, error) {
@@ -53,11 +61,7 @@ func runTaskList(in invocation) (result, error) {
 		if t.State.Final() || onlyLate && (!waits || now.Sub(since) <= limit) {
 			continue
 		}
-		o := openTask{ID: t.ID, State: t.State, Damaged: t.Damaged, Link: t.Link, Designer: t.Designer, Assignee: t.Assignee, Questions: list(t.Open)}
-		if waits {
-			o.WaitingSince = &since
-		}
-		tasks = append(tasks, o)
+		tasks = append(tasks, newOpenTask(t))
 	}
 	return result{
 		data: map[string]any{"tasks": tasks},

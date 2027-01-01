@@ -684,6 +684,7 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `design template`, `show [<version>]`, `diff <old> <new>` | yes | yes | yes |
   | `design save [<previous>] [--attach <file>]... [--key <key>]`, text on stdin | yes | yes | no |
   | `design approve <version>` | yes | with `--told-by-user` | no |
+  | `design review` | yes, on a terminal | no | no |
   | `design wait <version> [--timeout <time>]` | no | yes | no |
   | `design preview <version> [<target>]` | yes | yes | no |
   | `design send <version> [<target>]` | no | yes | no |
@@ -693,10 +694,20 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `approve` and `preview` print the number of done conditions
   (`condition_count`): compare it with the text, because a code block outside a list
   that is not closed can hide some.
-- **Next step:** the text of `design show`, `design approve`, `design wait` and `task list`
+- **Next step:** the text of `design show`, `design approve`, `design review`, `design wait` and `task list`
   ends with the command that follows. A command that only the other role can run is not
   shown to the user. It is made of fixed words and IDs, comes after a line with the
   version ID that ends the design, and is not in the JSON output.
+- **Review:** `design review` lists the designs whose newest version is not approved, shows
+  the whole text of one and asks. It needs a terminal and has no `--json`. Only a typed `y` or
+  `yes` approves, and exactly the version that was shown: whether it is still the newest one
+  is decided under the lock, as for `design approve`. Enter, the end of the input and
+  everything else approve nothing.
+- **Overview:** `next` is for every caller. It shows what needs the user (designs that are not
+  approved, tasks that are blocked, stopped or damaged, links that deliver nothing and
+  sessions that have ended), what the agents do, and the last three finished tasks. It writes
+  nothing and marks nothing as read. When tmux does not answer, no session is taken for
+  ended.
 - **Tasks:**
 
   | Command | User | Implementer | Others |

@@ -19,7 +19,10 @@ type invocation struct {
 	ctx   context.Context
 	args  []string // what follows the noun and verb
 	stdin io.Reader
-	store *handoff.Store // the project's mailbox; nil with withoutEnable
+	// stdout is for a command that asks; the others return their text.
+	stdout io.Writer
+	asJSON bool
+	store  *handoff.Store // the project's mailbox; nil with withoutEnable
 }
 
 // command is one entry of the noun/verb table.
@@ -78,7 +81,7 @@ func dispatch(ctx context.Context, table map[string]command, args []string, stdi
 		return code
 	}
 
-	in := invocation{ctx: rememberCaller(ctx), args: cmdArgs, stdin: stdin}
+	in := invocation{ctx: rememberCaller(ctx), args: cmdArgs, stdin: stdin, stdout: stdout, asJSON: asJSON}
 	var res result
 	var err error
 	if !cmd.withoutEnable {

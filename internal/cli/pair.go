@@ -152,7 +152,7 @@ func runPair(args []string) error {
 	fmt.Printf("\nClaude is in the other session: agent9s attach %s\n", ends[1].plan.SessionName())
 	if detach || !isInteractive() {
 		fmt.Printf("Open Codex with: agent9s attach %s\n", open)
-		fmt.Println("When it has saved a design, this lists it: agent9s handoff design show")
+		fmt.Println("This shows when the design is there, and all that follows: agent9s handoff next")
 		return nil
 	}
 	if toRead { // the session would cover it

@@ -207,6 +207,14 @@ func writeBody(w io.Writer, v handoff.DesignVersion) {
 	}
 }
 
+// writeWholeDesign ends with a line that the text cannot fake, so that what follows is
+// known to come from this program.
+func writeWholeDesign(w io.Writer, v handoff.DesignVersion) {
+	writeVersionHead(w, v)
+	writeBody(w, v)
+	fmt.Fprintf(w, "\n--- %s: end of the design\n", v.ID)
+}
+
 func runDesignShow(in invocation) (result, error) {
 	st, err := in.store.State()
 	if err != nil {
@@ -221,7 +229,12 @@ func runDesignShow(in invocation) (result, error) {
 			data: map[string]any{"designs": designs},
 			text: func(w io.Writer) {
 				writeDesigns(w, designs)
-				for _, v := range unapproved(st) {
+				found := unapproved(st)
+				if len(found) > 0 && viewer(in, st) == handoff.RoleUser {
+					fmt.Fprintln(w, "Read and approve one with: agent9s handoff design review")
+					return
+				}
+				for _, v := range found {
 					fmt.Fprintf(w, "Not approved yet, read version %d with: agent9s handoff design show %s\n", v.Version, v.ID)
 				}
 			},
@@ -242,9 +255,7 @@ func runDesignShow(in invocation) (result, error) {
 	return result{
 		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
 		text: func(w io.Writer) {
-			writeVersionHead(w, v)
-			writeBody(w, v)
-			fmt.Fprintf(w, "\n--- %s: end of the design\n", v.ID)
+			writeWholeDesign(w, v)
 			writeDesignStep(w, in, st, v)
 		},
 	}, nil

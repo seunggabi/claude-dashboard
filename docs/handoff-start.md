@@ -98,8 +98,13 @@ Open the other session with `agent9s attach cd-impl` and write to Claude:
 
 ## 5. Read and approve the design
 
-Codex tells you the ID of the design, and `a9h design show` lists it. Read it, and approve
-exactly that version:
+```sh
+a9h design review
+```
+
+It shows the whole design and asks `[y/N]`; with several designs you choose one first. Only
+`y` approves, and exactly the version that was shown. If a newer one arrived meanwhile,
+nothing is approved. The same by hand, with the ID that Codex tells you:
 
 ```sh
 a9h design show 6rcca7bmz55kpzsm
@@ -118,12 +123,19 @@ The wait in the Claude session ends:
 Task 4yhum2p2lm7niw6a from cd-design is waiting. Read it with: agent9s handoff task show 4yhum2p2lm7niw6a
 ```
 
-If no task appears in `a9h task list`, Codex has stopped waiting: open its session and tell
+If `a9h next` still says that the design is approved and not sent, Codex has stopped waiting: open its session and tell
 it that the design is approved.
 
 From here on the two agents follow their instructions.
 
 ## See where it stands
+
+```sh
+a9h next
+```
+
+It shows what waits for you, what the agents do and the last three finished tasks, each with
+the command that shows more. It changes nothing. For more detail:
 
 ```sh
 a9h task list

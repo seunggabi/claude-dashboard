@@ -314,6 +314,14 @@ func TestPair_asksOnATerminal(t *testing.T) {
 		t.Errorf("--detach opened %q", out)
 	}
 
+	// The user reads and approves a design without its ID.
+	s.seat("cd-app-codex").must(t, nil, pairDesign, "design", "save")
+	terminal("respawn-pane", "-k", "-c", s.work, strings.Replace(run, " pair;", " handoff design review;", 1)+"read end")
+	shows("? [y/N]")
+	terminal("send-keys", "y", "Enter")
+	shows("Approved: ")
+	shows("exit 0")
+
 	// A notice is not covered by the session, also when both sessions are new.
 	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {
 		t.Fatal(err)

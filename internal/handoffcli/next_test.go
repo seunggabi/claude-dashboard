@@ -81,14 +81,15 @@ func TestNextSteps(t *testing.T) {
 			if session == "" && (strings.Contains(text, "design send") || strings.Contains(text, "design wait") || strings.Contains(text, "design preview")) {
 				t.Errorf("%v: the user cannot run this:\n%s", args, text)
 			}
-			if !strings.HasPrefix(want, "design approve") && !strings.HasPrefix(want, "design wait") {
+			if !strings.HasPrefix(want, "design approve") && !strings.HasPrefix(want, "design wait") && want != "design review" {
 				plain(t, strings.Fields(want)...)
 			}
 		})
 	}
 	old := mustSave(t, designText)
 	v := mustSave(t, other("new"), old.ID).ID
-	next("", "design show "+v, "design", "show")
+	next("", "design review", "design", "show")
+	next("design", "design show "+v, "design", "show")
 	next("", "design show "+v, "design", "show", old.ID)
 	next("", "design approve "+v, "design", "show", v)
 	next("design", "design wait "+v, "design", "show", v)
@@ -97,7 +98,7 @@ func TestNextSteps(t *testing.T) {
 			t.Errorf("the implementer has no next step here:\n%s", text)
 		}
 	})
-	next("", "task list", "design", "approve", v)
+	next("", "next", "design", "approve", v)
 	next("design", "design preview "+v, "design", "show", v)
 	next("design", "design preview "+v, "design", "wait", v)
 

@@ -1,0 +1,185 @@
+package handoffcli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+type nextReply struct {
+	Yours    []nextItem `json:"your_turn"`
+	Working  []nextItem `json:"in_progress"`
+	Finished []nextItem `json:"finished"`
+}
+
+// reviewWith runs "design review" with this input, as the user on a terminal unless the
+// test says otherwise. before is called when the design is shown.
+func reviewWith(t *testing.T, stdin string, before func()) (int, string) {
+	t.Helper()
+	onTerminal = func(invocation) bool { return true }
+	defer func() { onTerminal = hasTerminal }()
+	out := &prompted{before: before}
+	code := Run([]string{"design", "review"}, strings.NewReader(stdin), out, out)
+	return code, out.String()
+}
+
+type prompted struct {
+	bytes.Buffer
+	before func()
+}
+
+func (p *prompted) Write(b []byte) (int, error) {
+	n, err := p.Buffer.Write(b)
+	if p.before != nil && bytes.Contains(b, []byte("[y/N]")) {
+		p.before()
+	}
+	return n, err
+}
+
+func TestDesignReview(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	must[linkReply](t, "link", "create", "design", "impl")
+	isApproved := func(id string) bool {
+		return must[versionReply](t, "design", "show", id).Version.Approval != nil
+	}
+	review := func(want int, stdin string, before func(), texts ...string) {
+		t.Helper()
+		code, out := reviewWith(t, stdin, before)
+		for _, text := range texts {
+			if !strings.Contains(out, text) {
+				t.Errorf("%q lacks %q:\n%s", stdin, text, out)
+			}
+		}
+		if code != want {
+			t.Errorf("%q: exit %d, want %d:\n%s", stdin, code, want, out)
+		}
+	}
+	review(0, "y\n", nil, "No design waits")
+	old := mustSave(t, designText)
+	size := logSize(t)
+
+	// Only the user, on a terminal.
+	refuse(t, 2, "no --json", "design", "review")
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"design", "review"}, strings.NewReader("y\n"), &out, &errOut); code != 4 || !strings.Contains(errOut.String(), "there is none") {
+		t.Errorf("without a terminal: exit %d, %s%s", code, out.String(), errOut.String())
+	}
+	for _, session := range []string{"design", "impl"} {
+		s.as(session, func() { review(4, "y\n", nil, "only the user can review") })
+	}
+	was := startedBy
+	startedBy = func() (string, error) { return "codex", nil }
+	review(4, "y\n", nil, "started by codex")
+	startedBy = was
+
+	for _, no := range []string{"", "\n", "n\n", "y", "yess\n"} {
+		review(0, no, nil, old.ID+": end of the design", "Nothing was approved.")
+	}
+	fullDisk(t, func() { review(7, "y\n", nil) })
+	if logSize(t) != size || isApproved(old.ID) {
+		t.Error("something was stored without a yes")
+	}
+
+	// A newer version that arrives while the user reads.
+	var v string
+	review(6, "y\n", func() { v = mustSave(t, other("new"), old.ID).ID }, "nothing was approved", "design review")
+	if isApproved(old.ID) || isApproved(v) {
+		t.Error("a version was approved that the user has not seen")
+	}
+
+	second := mustSave(t, other("second")).ID
+	for _, none := range []string{"q\ny\n", "\ny\n", "3\ny\n", "0\ny\n"} {
+		review(0, none, nil, "[1-2, q]", "Nothing was approved.")
+	}
+	review(0, "2\nY\n", nil, "Approve version "+second, "Approved: "+second, "agent9s handoff next")
+	if !isApproved(second) || isApproved(v) {
+		t.Error("not exactly the chosen version was approved")
+	}
+}
+
+func TestNextTellsTheStatesApart(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s, _ := newProject(t)
+	if text := plain(t, "next"); !strings.Contains(text, "Nothing here yet") {
+		t.Errorf("got %s", text)
+	}
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
+	// find wants the item under one heading only, with this step.
+	find := func(id, where, step string) nextItem {
+		t.Helper()
+		size, unseen := logSize(t), unread(t, l.Implementer.Instance)
+		r := must[nextReply](t, "next")
+		if logSize(t) != size || unread(t, l.Implementer.Instance) != unseen {
+			t.Error("next wrote something")
+		}
+		var found nextItem
+		for name, items := range map[string][]nextItem{"YOUR TURN": r.Yours, "IN PROGRESS": r.Working, "LAST FINISHED": r.Finished} {
+			for _, item := range items {
+				if item.ID != id {
+					continue
+				}
+				if found = item; name != where || !strings.Contains(item.Step, step) {
+					t.Errorf("%s: got %+v under %s, want %q under %s", id, item, name, step, where)
+				}
+			}
+		}
+		if text := plain(t, "next"); found.ID == "" || !strings.Contains(text, where) || !strings.Contains(text, found.Step) {
+			t.Errorf("%s is not shown under %s:\n%s", id, where, text)
+		}
+		return found
+	}
+
+	v := mustSave(t, checkedDesign).ID
+	if item := find(v, "YOUR TURN", "approve it"); item.Command != "agent9s handoff design review" {
+		t.Errorf("got %+v", item)
+	}
+	s.as("design", func() {
+		if text := plain(t, "next"); strings.Contains(text, "design review") {
+			t.Errorf("a session cannot review:\n%s", text)
+		}
+	})
+	must[versionReply](t, "design", "approve", v)
+	find(v, "IN PROGRESS", "Codex sends it")
+	var task string
+	s.as("design", func() { task = must[taskReply](t, "design", "send", v).Task.ID })
+	find(task, "IN PROGRESS", "Claude accepts it, waiting for")
+	s.as("impl", func() { must[acceptReply](t, "task", "accept", task) })
+	find(task, "IN PROGRESS", "Claude works on it")
+	s.as("impl", func() { mustSay(t, "which?", "task", "ask", task) })
+	find(task, "IN PROGRESS", "Codex answers a question")
+	question := must[showReply](t, "task", "show", task).Task.Questions[0].ID
+	s.as("design", func() { mustSay(t, "this", "task", "answer", question) })
+	s.as("impl", func() { mustSay(t, "step\nneeded", "task", "block", task) })
+	find(task, "YOUR TURN", "look at what Claude needs")
+	s.as("impl", func() { mustSay(t, "done", "task", "resolve", task) })
+	result := s.submitted(task).ID
+	find(task, "IN PROGRESS", "Codex reviews the result")
+	s.as("design", func() { must[struct{}](t, "task", "approve", result) })
+	find(task, "LAST FINISHED", "commit them yourself")
+	if r := must[nextReply](t, "next"); len(r.Yours)+len(r.Working) != 0 {
+		t.Errorf("the design that is done still waits: %+v", r)
+	}
+
+	// Newest first, and not more than three.
+	var last string
+	for _, name := range []string{"a", "b", "c"} {
+		last = s.newTask(other(name)).ID
+		must[taskReply](t, "task", "cancel", last)
+	}
+	if r := must[nextReply](t, "next"); len(r.Finished) != recent || r.Finished[0].ID != last || len(r.Working) != 0 {
+		t.Errorf("got %+v", r)
+	}
+
+	going := s.started(other("going"))
+	must[linkReply](t, "link", "pause", l.ID)
+	find(l.ID, "YOUR TURN", "paused by the user")
+	must[linkReply](t, "link", "resume", l.ID)
+	s.tmux("kill-session", "-t", "=impl")
+	find(going, "YOUR TURN", "session impl has ended")
+	find(l.ID, "YOUR TURN", "session impl has ended")
+}

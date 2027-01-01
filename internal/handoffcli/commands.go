@@ -15,6 +15,8 @@ var commands = map[string]command{
 	"design show":    {args: "[<version>]", summary: "Show one version, or list all designs", run: runDesignShow},
 	"design diff":    {args: "<version> <version>", summary: "Show what changed between two versions", run: runDesignDiff},
 	"design approve": {args: "<version> [--told-by-user]", summary: "Approve exactly this version", run: runDesignApprove},
+	"design review":  {summary: "Read a design and approve what was shown; for the user, on a terminal", run: runDesignReview},
+	"next":           {summary: "Show what waits for you, what the agents do and what is finished", run: runNext},
 	"design wait":    {args: "<version> [--timeout <time>]", summary: "Wait until the user has approved this version; 90s by default", run: runDesignWait},
 	"design preview": {args: "<version> [<target>]", summary: "Show what would be sent to whom, send nothing", run: runDesignPreview},
 	"design send":    {args: "<version> [<target>]", summary: "Send an approved version as a task", run: runDesignSend},

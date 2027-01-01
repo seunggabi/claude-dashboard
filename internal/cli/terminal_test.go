@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/seunggabi/agent9s/internal/handoffcli"
 	"os"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestIsTerminalRejectsDevNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if isTerminal(f) {
+	if handoffcli.IsTerminal(f) {
 		t.Fatal("/dev/null must not count as a terminal")
 	}
 }
@@ -26,7 +27,7 @@ func TestIsTerminalRejectsPipesAndFiles(t *testing.T) {
 	}
 	defer r.Close()
 	defer w.Close()
-	if isTerminal(r) || isTerminal(w) {
+	if handoffcli.IsTerminal(r) || handoffcli.IsTerminal(w) {
 		t.Fatal("a pipe must not count as a terminal")
 	}
 
@@ -35,7 +36,7 @@ func TestIsTerminalRejectsPipesAndFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	if isTerminal(file) {
+	if handoffcli.IsTerminal(file) {
 		t.Fatal("a regular file must not count as a terminal")
 	}
 }

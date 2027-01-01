@@ -37,7 +37,7 @@ func fullDisk(t *testing.T, f func()) {
 
 // readOnly are the commands that store nothing. TestHostileTextInEveryCommand checks
 // that they do not.
-var readOnly = []string{"guide", "sessions", "whoami", "design template", "design show", "design diff", "design preview", "design wait",
+var readOnly = []string{"guide", "next", "sessions", "whoami", "design template", "design show", "design diff", "design preview", "design wait",
 	"task wait", "task list", "task show", "task history", "task template", "task compare", "task reviews", "inbox list", "inbox show", "inbox wait", "thread", "prune preview", "link status"}
 
 // commandName is the entry of the table that args call.
@@ -134,6 +134,7 @@ func TestEveryCommandOnAFullDisk(t *testing.T) {
 	step("", "", "link", "confirm", l)
 	step("", "", "link", "close", l)
 
+	tried["design review"] = true // it asks on a terminal: see TestDesignReview
 	for name := range commands {
 		if tried[name] == slices.Contains(readOnly, name) {
 			t.Errorf("%s: tried on a full disk: %v, writes nothing: %v", name, tried[name], !tried[name])
