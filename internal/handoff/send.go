@@ -35,9 +35,9 @@ func (s *State) TaskVersion(task string) (string, error) {
 	return data.Version, nil
 }
 
-// sentTask returns the task that a version was sent as, unless that was rejected
+// SentTask returns the task that a version was sent as, unless that was rejected
 // or cancelled. When a damaged record may be that task, it is an error.
-func (s *State) sentTask(version DesignVersion) (Task, bool, error) {
+func (s *State) SentTask(version DesignVersion) (Task, bool, error) {
 	for _, t := range s.Tasks() {
 		if id, err := s.TaskVersion(t.ID); err == nil && id == version.ID && t.State != StateRejected && t.State != StateCancelled {
 			return t, true, nil
@@ -76,7 +76,7 @@ func (s *Store) SendDesign(version, link, server string, from, to Party) (t Task
 		if err != nil {
 			return err
 		}
-		old, sent, err := st.sentTask(v)
+		old, sent, err := st.SentTask(v)
 		switch {
 		case err != nil:
 			return err

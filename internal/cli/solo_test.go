@@ -28,8 +28,8 @@ notify: false
 const soloGolden = "testdata/solo-v0.25.1.golden"
 
 // Without handoff, one claude and one codex session are created, attached to and
-// ended as in v0.25.1: the same output, tmux commands, agents and files. Only the command
-// that kills is a new one.
+// ended as in v0.25.1: the same output, tmux commands, agents and files. Only the commands
+// that kill and that list the panes of all sessions are new ones.
 //
 // The golden file is what v0.25.1 itself did here. To record it again:
 //
@@ -49,6 +49,8 @@ func TestSoloSessionsAreAsBefore(t *testing.T) {
 	// Two lines name the program: its version, and a command to run instead.
 	golden = bytes.ReplaceAll(golden, []byte("claude-dashboard v9.9.9"), []byte("agent9s v9.9.9"))
 	golden = bytes.ReplaceAll(golden, []byte("  claude-dashboard new "), []byte("  agent9s new "))
+	golden = regexp.MustCompile(`(?m)(^tmux \[-u\] \[list-panes\] \[-s\] \[-t\] \[\$\d\] .*\n)+`).ReplaceAllLiteral(golden,
+		[]byte("tmux [-u] [list-panes] [-a] [-F] [#{session_id} #{window_active} #{pane_pid} #{pane_current_command}]\n"))
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

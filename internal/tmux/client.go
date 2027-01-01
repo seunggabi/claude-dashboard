@@ -288,33 +288,54 @@ func orderPanePIDs(out string) []string {
 	return append(active, rest...)
 }
 
-// HasClaudeProcess checks if the session at target (a session ID or what Target
-// returns) has a claude process in its active window's process trees.
-// procChildren maps each PID to its children ProcEntry values. With an error it is
-// not known.
-func (c *Client) HasClaudeProcess(ctx context.Context, target string, procChildren map[string][]ProcEntry) (bool, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, c.tmuxPath, "list-panes", "-t", target, "-F", "#{pane_pid} #{pane_current_command}")
-	cmd.WaitDelay = pipeDelay
-	out, err := cmd.Output()
-	if err != nil {
-		return false, fmt.Errorf("list-panes: %w", err)
-	}
+// Pane is one pane of a session.
+type Pane struct {
+	PID     string
+	Command string // the program in front
+	Active  bool   // in the active window
+}
 
+// Panes returns the panes of the session with this ID, or of every session when it is "",
+// by session ID. The active window's panes come first, as in PanePIDs.
+func (c *Client) Panes(ctx context.Context, id string) (map[string][]Pane, error) {
+	which := []string{"-a"}
+	if id != "" {
+		which = []string{"-s", "-t", id}
+	}
+	out, err := c.query(ctx, append(append([]string{"list-panes"}, which...), "-F", "#{session_id} #{window_active} #{pane_pid} #{pane_current_command}")...)
+	if err != nil {
+		return nil, err
+	}
+	panes := map[string][]Pane{}
+	for _, flag := range []string{"1", "0"} {
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.SplitN(line, " ", 4) // a command may have spaces
+			if len(f) == 4 && f[1] == flag && f[2] != "" {
+				panes[f[0]] = append(panes[f[0]], Pane{PID: f[2], Command: f[3], Active: flag == "1"})
+			}
+		}
+	}
+	return panes, nil
+}
+
+// HasClaudeProcess checks if the active window of a session with these panes has a
+// claude process. procChildren maps each PID to its children ProcEntry values.
+func HasClaudeProcess(panes []Pane, procChildren map[string][]ProcEntry) bool {
 	// Check pane current command first (fast path), then the process tree of
 	// the first pane.
 	firstPID := ""
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pid, command, _ := strings.Cut(line, " ")
-		if firstPID == "" {
-			firstPID = pid
+	for _, p := range panes {
+		if !p.Active {
+			continue
 		}
-		if strings.Contains(strings.ToLower(command), "claude") {
-			return true, nil
+		if firstPID == "" {
+			firstPID = p.PID
+		}
+		if strings.Contains(strings.ToLower(p.Command), "claude") {
+			return true
 		}
 	}
-	return hasClaudeDescendant(firstPID, procChildren), nil
+	return hasClaudeDescendant(firstPID, procChildren)
 }
 
 // BuildProcChildren converts a flat pid->ppid map into a children lookup.

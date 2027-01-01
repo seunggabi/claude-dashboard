@@ -144,7 +144,14 @@ func (f *flow) send() {
 	f.t.Helper()
 	var saved struct{ Version handoff.DesignVersion }
 	f.do(f.designer, &saved, flowDesign, "design", "save")
+	// Nobody tells the designer that the user has approved: its wait ends.
+	ready := make(chan reply, 1)
+	go func() { ready <- f.designer.handoff("", "design", "wait", saved.Version.ID, "--timeout", "5m") }()
 	f.do(f.user, nil, "", "design", "approve", saved.Version.ID)
+	next := "agent9s handoff design preview " + saved.Version.ID
+	if r := <-ready; r.Code != 0 || !strings.Contains(r.Stdout, next) {
+		f.t.Fatalf("the wait for the approval: %+v", r)
+	}
 	f.do(f.designer, nil, "", "design", "preview", saved.Version.ID)
 	waiting := f.wait()
 	f.do(f.designer, nil, "", "design", "send", saved.Version.ID)
@@ -295,6 +302,43 @@ func TestFlowFromDesignToApproval(t *testing.T) {
 	end := f.finish(result)
 	if got := kinds(end.Events); !slices.Equal(got, []string{"task", "accept", "submit", "approve"}) || len(end.Results) != 1 || end.Results[0].Summary != "Prints hello." {
 		t.Errorf("got %q, %+v", got, end.Results)
+	}
+
+	// The last step of the implementer: only what told it that this task is done is read.
+	guide := f.implementer.handoff("", "guide", "implementer").Stdout
+	_, over, _ := strings.Cut(guide, "## 6. After the review")
+	over, _, _ = strings.Cut(over, "\n## ")
+	for _, want := range []string{"handoff inbox list", "`task.approve`", "handoff inbox show", "handoff inbox ack", "Leave every other record"} {
+		if !strings.Contains(over, want) {
+			t.Errorf("the guide lacks %q:\n%s", want, over)
+		}
+	}
+	// Another task comes in meanwhile.
+	var saved struct{ Version handoff.DesignVersion }
+	var sent struct{ Task struct{ ID string } }
+	f.do(f.designer, &saved, flowDesign, "design", "save")
+	f.do(f.user, nil, "", "design", "approve", saved.Version.ID)
+	f.do(f.designer, &sent, "", "design", "send", saved.Version.ID)
+	unread := func() (out []string) {
+		var inbox struct {
+			Records []struct{ ID, Kind, Task string }
+		}
+		f.do(f.implementer, &inbox, "", "inbox", "list")
+		for _, r := range inbox.Records {
+			out = append(out, r.Kind+" "+r.Task)
+			if r.Kind == handoff.KindTaskApprove && r.Task == f.task {
+				f.do(f.implementer, nil, "", "inbox", "show", r.ID)
+				f.do(f.implementer, nil, "", "inbox", "ack", r.ID)
+			}
+		}
+		return out
+	}
+	next := handoff.KindTask + " " + sent.Task.ID
+	if got := unread(); !slices.Equal(got, []string{handoff.KindTaskApprove + " " + f.task, next}) {
+		t.Errorf("unread before: %q", got)
+	}
+	if got := unread(); !slices.Equal(got, []string{next}) {
+		t.Errorf("unread after: %q", got)
 	}
 }
 

@@ -106,7 +106,12 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	do("", "", "design", "show", v.ID)
 	do("", "", "design", "diff", v.ID, next.ID)
 	do("", "", "design", "preview", next.ID, "impl")
+	onTerminal = func(invocation) bool { return true }
+	t.Cleanup(func() { onTerminal = hasTerminal })
+	do("", "n\n", "design", "review")
+	do("", "", "next")
 	do("", "", "design", "approve", next.ID)
+	do("design", "", "design", "wait", next.ID, "--timeout", "0s")
 	do("design", "", "design", "send", next.ID, "impl")
 	st, err := projectStore(t).State()
 	if err != nil {
@@ -119,6 +124,7 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 		for _, session := range sessions {
 			do(session, "", "task", "show", task)
 			do(session, "", "task", "list")
+			do(session, "", "next")
 			do(session, "", "task", "history", task)
 			do(session, "", "thread", task)
 			do(session, "", "inbox", "list")

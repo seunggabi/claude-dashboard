@@ -54,7 +54,7 @@ func Main(v string) {
 	noteMissingCommand()
 	app.Version = version
 	session.SessionPrefix = config.Load().SessionPrefix
-	// Before the drain and first-run setup: handoff may read text on stdin.
+	// Before the first-run setup: handoff may read text on stdin.
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(handoffcli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -74,7 +74,6 @@ func Main(v string) {
 		}
 		os.Exit(0)
 	}
-	app.DrainStdin()
 
 	// A dry run changes nothing, so it skips the startup chores as well.
 	dryRun := false
@@ -209,7 +208,7 @@ func checkArgs(args []string) (help bool, err error) {
 			}
 		case command == "new" || !strings.HasPrefix(a, "-"):
 		case i == 0 && (a == "--version" || a == "-v"):
-		case (command == "setup" || command == "pair") && a == "--dry-run":
+		case (command == "setup" || command == "pair") && a == "--dry-run" || command == "pair" && a == "--detach":
 		case unknown == "":
 			unknown = a
 		}
@@ -224,7 +223,7 @@ func checkArgs(args []string) (help bool, err error) {
 		return false, fmt.Errorf("mcp takes no argument %q", args[1])
 	}
 	if command == "pair" {
-		_, _, err := parsePairArgs(args[1:])
+		_, _, _, err := parsePairArgs(args[1:])
 		return false, err
 	}
 	if command == "setup" {
@@ -369,21 +368,7 @@ func defaultSessionName(path, homeDir string) string {
 // isInteractive reports whether both stdin and stdout are terminals, i.e.
 // whether there is a person who can answer a prompt.
 func isInteractive() bool {
-	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
-}
-
-// isTerminal reports whether f is a terminal a person could be typing at.
-// /dev/null is a character device too, but a script run with </dev/null has
-// nobody to ask, so it does not count.
-func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
-		return false
-	}
-	return true
+	return handoffcli.IsTerminal(os.Stdin) && handoffcli.IsTerminal(os.Stdout)
 }
 
 // runAutoSetup offers first-time tmux setup. It never changes anything
@@ -397,6 +382,7 @@ func runAutoSetup() {
 	if !isInteractive() {
 		return
 	}
+	app.DrainStdin() // what the terminal sent is no answer to the question
 
 	fmt.Println("📦 First run: agent9s can integrate with tmux (optional).")
 	fmt.Println()
@@ -431,6 +417,7 @@ Usage:
                                               (--dry-run only shows what would change)
   agent9s new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
   agent9s pair [--dry-run] [-- TASK]          Open Codex and Claude for this directory, linked for a handoff
+                                              (--detach starts them and stays in the terminal)
   agent9s attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   agent9s status                              Print waiting/active counts for the tmux status bar
   agent9s hook STATE                          Record active/waiting/idle from a Claude Code hook

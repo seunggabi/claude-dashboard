@@ -42,28 +42,30 @@ func pairPrompts(task string) (designer, implementer string) {
 
 // parsePairArgs reads what follows "pair". The task comes after "--" only, so that a
 // mistyped option is not sent to an agent.
-func parsePairArgs(args []string) (task string, dryRun bool, err error) {
+func parsePairArgs(args []string) (task string, dryRun, detach bool, err error) {
 	for i, a := range args {
 		switch {
 		case a == "--":
-			return strings.Join(args[i+1:], " "), dryRun, nil
+			return strings.Join(args[i+1:], " "), dryRun, detach, nil
 		case a == "--dry-run":
 			dryRun = true
+		case a == "--detach":
+			detach = true
 		case strings.HasPrefix(a, "-"):
-			return "", false, fmt.Errorf("unknown option %q", a)
+			return "", false, false, fmt.Errorf("unknown option %q", a)
 		default:
-			return "", false, fmt.Errorf("pair takes no argument %q: put the task after --, as in: agent9s pair -- \"Add a --json option\"", a)
+			return "", false, false, fmt.Errorf("pair takes no argument %q: put the task after --, as in: agent9s pair -- \"Add a --json option\"", a)
 		}
 	}
-	return "", dryRun, nil
+	return "", dryRun, detach, nil
 }
 
 // runPair starts a Codex and a Claude session for the current directory, or takes the
-// ones that run, links them and opens the one of Codex. Every step looks at what is
+// ones that run, links them and opens the one of Codex, unless it is to stay in the terminal. Every step looks at what is
 // there already, so that a second run goes on where the first one failed. It types
 // nothing into a session: a new one gets its instruction as the prompt it starts with.
 func runPair(args []string) error {
-	task, dryRun, err := parsePairArgs(args)
+	task, dryRun, detach, err := parsePairArgs(args)
 	if err != nil {
 		return err
 	}
@@ -103,12 +105,16 @@ func runPair(args []string) error {
 	for _, e := range ends {
 		what := "running already"
 		if !e.plan.Exists {
-			what = "new: " + e.plan.Command
+			what = "new:\n  " + e.plan.Command // on its own line, to be copied
 		}
 		fmt.Printf("%-9s %s (%s), %s\n", strings.ToUpper(e.cli[:1])+e.cli[1:]+":", e.plan.SessionName(), e.role, what)
 	}
 	if dryRun {
-		fmt.Printf("Then the two are linked and %s opens. Nothing was changed.\n", ends[0].plan.SessionName())
+		opens := ends[0].plan.SessionName() + " opens"
+		if detach {
+			opens = "this terminal stays as it is"
+		}
+		fmt.Printf("Then the two are linked and %s. Nothing was changed.\n", opens)
 		return nil
 	}
 
@@ -144,8 +150,9 @@ func runPair(args []string) error {
 	}
 	open := ends[0].plan.SessionName()
 	fmt.Printf("\nClaude is in the other session: agent9s attach %s\n", ends[1].plan.SessionName())
-	if !isInteractive() {
+	if detach || !isInteractive() {
 		fmt.Printf("Open Codex with: agent9s attach %s\n", open)
+		fmt.Println("This shows when the design is there, and all that follows: agent9s handoff next")
 		return nil
 	}
 	if toRead { // the session would cover it

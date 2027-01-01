@@ -60,16 +60,18 @@ func TestParsePairArgs(t *testing.T) {
 		args   []string
 		task   string
 		dryRun bool
+		detach bool
 		fails  string
 	}{
-		{nil, "", false, ""},
-		{[]string{"--dry-run"}, "", true, ""},
-		{[]string{"--dry-run", "--", "--dry-run", "x"}, "--dry-run x", true, ""},
-		{[]string{"add it"}, "", false, "after --"},
-		{[]string{"--nope", "--", "x"}, "", false, "--nope"},
+		{nil, "", false, false, ""},
+		{[]string{"--dry-run"}, "", true, false, ""},
+		{[]string{"--detach", "--", "--dry-run", "x"}, "--dry-run x", false, true, ""},
+		{[]string{"--dry-run", "--", "--detach", "x"}, "--detach x", true, false, ""},
+		{[]string{"add it"}, "", false, false, "after --"},
+		{[]string{"--nope", "--", "x"}, "", false, false, "--nope"},
 	} {
-		task, dryRun, err := parsePairArgs(tt.args)
-		if (err != nil) != (tt.fails != "") || err != nil && !strings.Contains(err.Error(), tt.fails) || task != tt.task || dryRun != tt.dryRun {
+		task, dryRun, detach, err := parsePairArgs(tt.args)
+		if (err != nil) != (tt.fails != "") || err != nil && !strings.Contains(err.Error(), tt.fails) || task != tt.task || dryRun != tt.dryRun || detach != tt.detach {
 			t.Errorf("%q: %q, %v, %v", tt.args, task, dryRun, err)
 		}
 	}
@@ -77,7 +79,7 @@ func TestParsePairArgs(t *testing.T) {
 
 func TestPair_dryRunChangesNothing(t *testing.T) {
 	s := pairSandbox(t)
-	s.says(0, []string{"pair", "--dry-run", "--", "add it"}, "Handoff:  off", "Codex:    cd-app-codex (designer), new: codex 'Run `agent9s", "add it", "Claude:   cd-app (implementer), new: claude", "Nothing was changed")
+	s.says(0, []string{"pair", "--dry-run", "--", "add it"}, "Handoff:  off", "Codex:    cd-app-codex (designer), new:\n  codex 'Run `agent9s", "add it'\n", "Claude:   cd-app (implementer), new:\n  claude '", "Nothing was changed")
 	if got := s.sessions(); len(got) != 0 {
 		t.Errorf("sessions %v", got)
 	}
@@ -280,10 +282,13 @@ func TestPair_asksOnATerminal(t *testing.T) {
 		until("no "+text, func() bool { return strings.Contains(terminal("capture-pane", "-p"), text) })
 	}
 	run := "unset TMUX TMUX_PANE; " + session.ShellQuote(filepath.Join(s.bin, "agent9s")) + " pair; echo exit $?; "
-	terminal("new-session", "-d", "-x", "150", "-y", "40", "-c", s.work, run+"read next; "+run+"read end")
+	terminal("new-session", "-d", "-x", "150", "-y", "40", "-c", s.work,
+		"stty cols 60; "+strings.Replace(run, " pair;", " pair --dry-run;", 1)+"stty cols 150; "+run+"read next; "+run+"read end")
 	terminal("run-shell", "-b", "-d", "120", "-C", "kill-server")
 
 	shows("Turn it on for this project? [y/N]")
+	// Whole, also where the terminal is narrower, so that it can be copied.
+	shows("  codex 'Run `agent9s handoff guide designer` and follow it. Then ask me what to design.'\n")
 	terminal("send-keys", "n", "Enter")
 	shows("nothing was changed")
 	shows("exit 1")
@@ -297,12 +302,32 @@ func TestPair_asksOnATerminal(t *testing.T) {
 		return strings.Count(screen, "[y/N]") == 2
 	})
 	terminal("send-keys", "y", "Enter")
-	until("codex is not opened", func() bool {
-		out, _ := s.tmux("list-clients", "-F", "#{session_name}")
-		return out == "cd-app-codex"
-	})
+	opened := func() {
+		t.Helper()
+		until("codex is not opened", func() bool {
+			out, _ := s.tmux("list-clients", "-F", "#{session_name}")
+			return out == "cd-app-codex"
+		})
+	}
+	opened()
 	s.waitForAgents(askPrompt, waitPrompt)
 	s.wantLinks(1)
+
+	// With --detach the terminal stays where it is.
+	terminal("respawn-pane", "-k", "-c", s.work, strings.Replace(run, " pair;", " pair --detach;", 1)+"read end")
+	shows("Open Codex with: agent9s attach cd-app-codex")
+	shows("exit 0")
+	if out, _ := s.tmux("list-clients", "-F", "#{session_name}"); out != "" {
+		t.Errorf("--detach opened %q", out)
+	}
+
+	// The user reads and approves a design without its ID.
+	s.seat("cd-app-codex").must(t, nil, pairDesign, "design", "save")
+	terminal("respawn-pane", "-k", "-c", s.work, strings.Replace(run, " pair;", " handoff design review;", 1)+"read end")
+	shows("? [y/N]")
+	terminal("send-keys", "y", "Enter")
+	shows("Approved: ")
+	shows("exit 0")
 
 	// A notice is not covered by the session, also when both sessions are new.
 	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {
@@ -315,4 +340,8 @@ func TestPair_asksOnATerminal(t *testing.T) {
 	terminal("respawn-pane", "-k", "-c", s.work, run+"read end")
 	shows("Another link is open")
 	shows("Press Enter to open cd-app-codex.")
+	// Nothing may still be starting when the cleanup removes HOME.
+	terminal("send-keys", "Enter")
+	opened()
+	s.waitForAgents(askPrompt, waitPrompt, waitPrompt, askPrompt, waitPrompt)
 }

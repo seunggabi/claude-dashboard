@@ -18,12 +18,12 @@ func wrongCommands(text string) (wrong []string, n int) {
 		line := m[0]
 		words := strings.Fields(m[1])
 		if len(words) > 0 && words[0] == "pair" {
-			// It takes one option, and any text after "--".
+			// It takes two options, and any text after "--".
 			for _, w := range words[1:] {
 				if w == "--" {
 					break
 				}
-				if w != "--dry-run" {
+				if w != "--dry-run" && w != "--detach" {
 					wrong = append(wrong, line)
 				}
 			}

@@ -81,6 +81,12 @@ func (m *Manager) List(ctx context.Context) ([]Session, error) {
 	return m.detector.Detect(ctx)
 }
 
+// ListBrief is List without what takes extra work and a count by status does not need:
+// branches, CPU, memory and the directories of sessions outside tmux.
+func (m *Manager) ListBrief(ctx context.Context) ([]Session, error) {
+	return (&Detector{client: m.client, brief: true}).Detect(ctx)
+}
+
 // ListAnswered is List that also tells whether a tmux server answered. Without one the
 // list has only sessions outside tmux, and a busy tmux can look like none.
 func (m *Manager) ListAnswered(ctx context.Context) (sessions []Session, answered bool, err error) {
