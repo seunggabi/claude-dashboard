@@ -61,13 +61,13 @@ setup_shell_and_path() {
     case ":$PATH:" in
         *":$INSTALL_DIR:"*) ;;
         *)
-            if [ -z "$shell_config" ]; then
-                print_warn "$INSTALL_DIR is not in PATH: add it in the configuration of your shell"
-            elif ! grep -qF -e "$INSTALL_DIR" -e '$HOME/.local/bin' "$shell_config" 2>/dev/null; then
-                echo "" >> "$shell_config"
-                echo "# Added by agent9s installer" >> "$shell_config"
-                echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >> "$shell_config"
+            if [ -n "$shell_config" ] && grep -v '^[[:space:]]*#' "$shell_config" 2>/dev/null |
+                grep -qF -e "$INSTALL_DIR" -e '$HOME/.local/bin'; then
+                : # it is there, for the next terminal
+            elif [ -n "$shell_config" ] && printf '\n# Added by agent9s installer\nexport PATH="$HOME/.local/bin:$PATH"\n' 2>/dev/null >> "$shell_config"; then
                 print_info "Added $INSTALL_DIR to PATH in $shell_config"
+            else
+                print_warn "$INSTALL_DIR is not in PATH: add it in the configuration of your shell"
             fi
             ;;
     esac

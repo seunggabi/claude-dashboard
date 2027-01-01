@@ -150,6 +150,20 @@ func TestInstallScriptInstallsBothNames(t *testing.T) {
 	}
 }
 
+// A file that cannot be written, as some tools for dotfiles make it, does not stop the installation.
+func TestInstallScriptGoesOnWithoutTheShellFile(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".zshrc"), 0o755); err != nil { // root could write a read-only file
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", ". ../../install.sh && setup_shell_and_path && echo goes on")
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/zsh", "CLAUDE_DASHBOARD_INSTALL_SOURCED=1"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "goes on") || !strings.Contains(string(out), "is not in PATH") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 // Each upgrade runs install.sh again: the line that is there is not added a second time.
 func TestInstallScriptAddsThePathOnce(t *testing.T) {
 	const line = `export PATH="$HOME/.local/bin:$PATH"` + "\n"
@@ -163,6 +177,7 @@ func TestInstallScriptAddsThePathOnce(t *testing.T) {
 		{"bash with a profile only", "/bin/bash", ".bash_profile", "# mine\n", false, 1},
 		{"its own line", "/bin/zsh", ".zshrc", line, false, 1},
 		{"the whole path", "/bin/zsh", ".zshrc", "export PATH=HOME/.local/bin:$PATH\n", false, 1},
+		{"a comment only", "/bin/zsh", ".zshrc", "# " + line, false, 2},
 		{"in PATH already", "/bin/zsh", ".zshrc", "# mine\n", true, 0},
 		{"a shell it does not know", "/usr/bin/fish", ".zshrc", "# mine\n", false, 0},
 	} {
