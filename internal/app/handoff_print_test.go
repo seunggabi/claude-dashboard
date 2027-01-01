@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/seunggabi/agent9s/internal/config"
 	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/session"
 	"github.com/seunggabi/agent9s/internal/ui"
 )
 
@@ -23,7 +25,7 @@ func (o *office) state() *handoff.State {
 	if len(msg.Handoff.Notices) > 0 {
 		o.t.Fatalf("notices: %q", msg.Handoff.Notices)
 	}
-	return o.loader.last[o.store.ProjectID()].state
+	return o.loader.projects[0].State
 }
 
 func TestLogIsReadAgainOnlyAfterAChange(t *testing.T) {
@@ -79,6 +81,59 @@ func TestLogIsReadAgainOnlyAfterAChange(t *testing.T) {
 	}
 }
 
+// The times of files are trusted when they are more than 3 seconds from now.
+func TestAgeOfATrustedLog(t *testing.T) {
+	o := newOffice(t)
+	o.link(o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer))
+	for by, trusted := range map[time.Duration]bool{time.Second: false, 4 * time.Second: true, -time.Hour: true} {
+		ageBy(t, o.root, by)
+		first := o.state()
+		if same := o.state() == first; same != trusted {
+			t.Errorf("files that are %v old: read once is %v, want %v", by, same, trusted)
+		}
+	}
+}
+
+// Each project comes once, where its first session is. A session outside tmux, without
+// a directory or with one that is gone has none.
+func TestProjectsComeInTheOrderOfTheSessions(t *testing.T) {
+	w := newBenchWorld(t, 3, 100)
+	l := w.loader()
+	ids := func(sessions []session.Session) (got []string) {
+		t.Helper()
+		if msg := l.load(context.Background(), sessions); msg.Err != nil {
+			t.Fatal(msg.Err)
+		}
+		for _, p := range l.projects {
+			got = append(got, p.ID)
+		}
+		return got
+	}
+	var want []string
+	for _, s := range w.stores {
+		want = append(want, s.ProjectID())
+	}
+	sessions := slices.Clone(w.sessions)
+	slices.SortStableFunc(sessions, func(a, b session.Session) int { return strings.Compare(a.Path, b.Path) })
+	byPath := ids(sessions)
+	if len(byPath) != 3 || !slices.Equal(slices.Sorted(slices.Values(byPath)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("projects %q, want each of %q once", byPath, want)
+	}
+	slices.Reverse(sessions)
+	back := ids(sessions)
+	slices.Reverse(back)
+	if !slices.Equal(back, byPath) {
+		t.Errorf("sessions the other way round: %q, want %q", back, byPath)
+	}
+	first := sessions[0]
+	outside, none, gone := first, first, first
+	outside.Managed, none.Path, gone.Path = false, "", first.Path+"-gone"
+	last := sessions[len(sessions)-1]
+	if got := ids([]session.Session{outside, none, gone, last}); !slices.Equal(got, byPath[:1]) {
+		t.Errorf("projects %q, want only %q", got, byPath[:1])
+	}
+}
+
 // Why a file cannot be read may pass without a trace in the directory.
 func TestUnreadableFileIsTriedAgain(t *testing.T) {
 	o := newOffice(t)
@@ -90,7 +145,7 @@ func TestUnreadableFileIsTriedAgain(t *testing.T) {
 	age(t, o.root)
 	look := func() *handoff.State {
 		o.loader.load(context.Background(), o.sessions)
-		return o.loader.last[o.store.ProjectID()].state
+		return o.loader.projects[0].State
 	}
 	first := look()
 	if len(first.Damaged) != 1 || first.Damaged[0].Reason != "cannot be read" {

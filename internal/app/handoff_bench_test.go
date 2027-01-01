@@ -172,7 +172,12 @@ func BenchmarkHandoff(b *testing.B) {
 // age makes the files older than the time in which a change could go unseen.
 func age(tb testing.TB, root string) {
 	tb.Helper()
-	old := time.Now().Add(-time.Hour)
+	ageBy(tb, root, time.Hour)
+}
+
+func ageBy(tb testing.TB, root string, by time.Duration) {
+	tb.Helper()
+	old := time.Now().Add(-by)
 	err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
 			return err
