@@ -11,9 +11,10 @@ Require tmux
 Require jq
 
 Set Shell bash
-Set FontSize 14
-Set Width 1400
-Set Height 700
+Set FontSize 20
+Set LetterSpacing 0
+Set Width 1430
+Set Height 810
 Set Padding 16
 Set TypingSpeed 80ms
 
@@ -25,7 +26,7 @@ Sleep 500ms
 Show
 
 # List: two linked sessions with role, partner and the state of the task
-Type "agent9s" Sleep 500ms Enter
+Type "a9" Sleep 500ms Enter
 Wait+Screen@15s /PARTNER/
 Sleep 4s
 Screenshot demo/shots/h1-list.png

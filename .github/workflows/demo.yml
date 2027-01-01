@@ -1,7 +1,7 @@
 name: Demo
 
-# Records demo/demo.gif and demo/handoff.gif with VHS and uploads them as an artifact.
-# Download the artifact and commit the two files to update the README demo.
+# Records demo/demo.gif, demo/pair.gif and demo/handoff.gif with VHS and uploads them as
+# an artifact. Download the artifact and commit the three files to update the README demo.
 
 on:
   workflow_dispatch:
@@ -63,6 +63,11 @@ jobs:
         with:
           path: demo/demo.tape
 
+      - name: Record pair
+        uses: charmbracelet/vhs-action@v2
+        with:
+          path: demo/pair.tape
+
       - name: Record handoff
         uses: charmbracelet/vhs-action@v2
         with:
@@ -75,5 +80,6 @@ jobs:
           name: demo
           path: |
             demo/demo.gif
+            demo/pair.gif
             demo/handoff.gif
             demo/shots/

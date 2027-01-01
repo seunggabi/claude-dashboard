@@ -4,7 +4,7 @@
 # It turns handoff on in a new repository below its temporary HOME. Only the user may do
 # that, so this works in a terminal or on GitHub, but not when an agent runs it.
 
-. demo/env.sh || return 1
+. demo/env.sh && demo_columns 124 || return 1
 
 shop="$HOME/code/shop"
 mkdir -p "$shop/cart" "$shop/checkout" "$HOME/code/docs"
