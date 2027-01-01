@@ -57,7 +57,7 @@ Screenshot demo/shots/p5-approved.png
 # Codex has sent the design by itself. Claude builds it, Codex reviews the result
 Type "a9 attach cd-app-codex" Sleep 300ms Enter
 Wait+Screen@60s /The result is approved/
-Sleep 1500ms
+Sleep 2500ms
 Screenshot demo/shots/p6-codex.png
 Ctrl+B Sleep 200ms
 Type "d"

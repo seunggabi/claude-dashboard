@@ -86,6 +86,7 @@ implementer() {
     task="$(printf '%s\n' "$out" | sed -n 's/^Task \([a-z0-9]*\) from .*/\1/p')"
     ran 12 agent9s handoff task show "$task" || stuck
     ran 2 agent9s handoff task accept "$task" || stuck
+    sleep 1
     cat > status <<'END'
 #!/bin/sh
 # Prints the state of the app.
