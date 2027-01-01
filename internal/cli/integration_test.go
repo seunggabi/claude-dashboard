@@ -98,6 +98,7 @@ func TestAliasesInZsh(t *testing.T) {
 		line, words string // words are joined with "|"
 		want        app.NewOptions
 	}{
+		{"a9 status", "status", app.NewOptions{}},
 		{"cdn k2", "new|k2", app.NewOptions{Name: "k2"}},
 		{"cxn", "new|--cli|codex", app.NewOptions{Agent: "codex"}},
 		{"cxn k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
@@ -133,19 +134,22 @@ func TestAliasUpdate(t *testing.T) {
 		oldCxn = "alias cxn='claude-dashboard new --cli codex'\n"
 		newCdn = "alias cdn='agent9s new'\n"
 		newCxn = "alias cxn='agent9s new --cli codex'\n"
-		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\n"
+		newA9  = "alias a9='agent9s'\n"
+		oldA9  = "alias a9='claude-dashboard'\n"
+		a9p    = "alias a9p='agent9s pair'\n" // must not pass for a9
+		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\nalias a9='ls'\n"
 	)
 	tests := []struct {
 		name, shell, rc, command, before, after string
 	}{
-		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + "b=2\n", "a=1\n" + newCdn + newCxn + "b=2\n"},
-		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn, newCdn + "\n" + newCxn},
-		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn},
-		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn},
+		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + oldA9 + "b=2\n", "a=1\n" + newCdn + newCxn + newA9 + "b=2\n"},
+		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn + a9p, newCdn + a9p + "\n" + newCxn + "\n" + newA9},
+		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + oldA9},
+		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + newA9},
 		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom},
 		{"fish", "fish", ".config/fish/config.fish", "agent9s",
 			"alias cdn 'claude-dashboard new'\nalias cxn 'claude-dashboard new --cli codex'\n",
-			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n"},
+			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n\nalias a9 'agent9s'\n"},
 	}
 	// README has people source it, in zsh as well as in bash, where their own
 	// aliases and options apply to it.
@@ -185,7 +189,7 @@ func TestAliasUpdate(t *testing.T) {
 					if err != nil || strings.HasSuffix(how, "source") && !strings.Contains(string(out), "alive") {
 						t.Fatalf("run %d: %v\n%s", run, err, out)
 					}
-					if updates := run == 1 && tt.before != tt.after; strings.Contains(string(out), "Updated") != updates {
+					if updates := run == 1 && strings.Contains(tt.before, "new'\n") && tt.command == "agent9s"; strings.Contains(string(out), "Updated") != updates {
 						t.Errorf("run %d: says updated: %v, want %v\n%s", run, !updates, updates, out)
 					}
 					got, err := os.ReadFile(target)

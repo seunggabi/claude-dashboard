@@ -28,9 +28,9 @@ if [ ! -f "$RC_FILE" ]; then
   touch "$RC_FILE"
 fi
 
-# cdn starts claude, cxn starts codex. Each is checked on its own, so a rerun
-# adds cxn for someone who already has cdn. A line this script wrote before the
-# rename is updated to agent9s; an alias of your own is left alone.
+# cdn starts claude, cxn starts codex, a9 opens the dashboard. Each is checked on
+# its own, so a rerun adds a9 for someone who already has cdn. A line this script
+# wrote before the rename is updated to agent9s; an alias of your own is left alone.
 #
 #   cxn                      codex in the current directory
 #   cxn k2                   the same, in a session named k2
@@ -43,12 +43,12 @@ if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/nul
 fi
 
 WRITE_FAILED=
-for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
+for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
   ALIAS_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "${ALIAS_DEF#*|}")"
   # shellcheck disable=SC2059
-  OLD_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "claude-dashboard ${ALIAS_DEF#*|"$COMMAND" }")"
+  OLD_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "claude-dashboard${ALIAS_DEF#*|"$COMMAND"}")"
 
   # Without agent9s the old line is the one that works, so it stays.
   if command -v agent9s >/dev/null 2>&1 && grep -qxF "$OLD_LINE" "$RC_FILE" 2>/dev/null; then
@@ -67,7 +67,7 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
       WRITE_FAILED=1
       break
     fi
-  elif grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
+  elif grep -q "alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
   else
     echo "" >> "$RC_FILE"
@@ -80,5 +80,5 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
   eval "$ALIAS_LINE" 2>/dev/null || true
 done
 if [ -z "$WRITE_FAILED" ]; then
-  echo "cdn (claude) and cxn (codex) are ready to use!"
+  echo "cdn (claude), cxn (codex) and a9 (dashboard) are ready to use!"
 fi

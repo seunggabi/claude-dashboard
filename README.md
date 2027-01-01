@@ -84,7 +84,7 @@ To preview the changes without applying them, run `agent9s setup --dry-run`. To 
 Type just **`cdn`** instead of `agent9s new`:
 
 ```bash
-# One-line setup (adds cdn, and cxn for codex, to your shell rc file)
+# One-line setup (adds cdn, cxn for codex and a9 for the dashboard to your shell rc file)
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/alias.sh)
 ```
 
@@ -101,6 +101,7 @@ cxn                                    # Same as cdn, but runs codex
 cxn k2                                 # codex session named k2
 cxn k2 --path ~/code/foo --model o3    # Name first, then other options
 cxn k2 -- "fix the bug"                # Name, then a prompt for codex
+a9                                     # The dashboard, same as agent9s
 ```
 
 ### 🔄 Upgrade
@@ -530,7 +531,7 @@ agent9s/
 ├── demo/                   # VHS tapes and stand-ins for recording the demos
 ├── .github/                # CI, release, and the check for the compiler bug
 ├── install.sh              # Install script
-├── alias.sh                # Adds the cdn and cxn aliases
+├── alias.sh                # Adds the cdn, cxn and a9 aliases
 ├── Makefile                # Build, test and the compiler flag
 └── .goreleaser.yml         # Release automation
 ```
