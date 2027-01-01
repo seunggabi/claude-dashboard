@@ -47,6 +47,22 @@ git config --global user.name demo && git config --global user.email demo@exampl
 demo_socket="$demo_home/tmux-$(id -u)/default"
 unset -f agent9s
 
+# a9, a9c and the others, as a user gets them: into the rc file of this HOME, and here.
+SHELL="$BASH" . ./alias.sh > /dev/null || return 1
+
+# demo_columns N: the tables lose columns on a narrower terminal.
+demo_columns() {
+  local now
+  now="$(stty size | cut -d ' ' -f 2)"
+  [ "$now" -ge "$1" ] || { echo "the recording has $now columns and needs $1" >&2; return 1; }
+}
+
+# demo_tmux: the tmux settings of agent9s, with room for the name of a session.
+demo_tmux() {
+  echo 'set -g status-left-length 30' > "$HOME/.tmux.conf"
+  agent9s setup > /dev/null 2>&1
+}
+
 # demo_repo DIR BRANCH: a repository with the files that are in DIR as its only commit.
 demo_repo() {
   git init -q -b "$2" "$1"

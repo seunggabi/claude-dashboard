@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stand-in for the claude and codex CLIs, used only to record the GIFs in demo/.
 # demo/stub/codex is a link to this file. The argument picks what the session looks
-# like: working | waiting | idle | seat.
+# like: working | waiting | idle | seat. Without one it waits for a prompt and works on
+# it. With an instruction of "agent9s pair" it takes that role, see demo/pair-roles.sh.
 
 # The dashboard knows an agent by the name of its process, so run under that name.
 name="$(basename "$0")"
@@ -9,9 +10,13 @@ if [ -z "$DEMO_STUB" ]; then
     DEMO_STUB=1 exec -a "$name" bash "$0" "$@"
 fi
 
-case "${1:-idle}" in
-working)
-    if [ "$name" = codex ]; then
+case "$1" in
+working | "")
+    if [ -z "$1" ]; then
+        printf '%s (demo stub)\n\n> ' "$name"
+        read -r _ || exit 0
+        step="● Read(internal/auth/login.go)"
+    elif [ "$name" = codex ]; then
         echo "> add retry logic to the payment client"
         step="• Edited internal/payment/client.go"
     else
@@ -25,6 +30,14 @@ working)
         echo "$step  step $i"
         sleep 1
     done
+    ;;
+*"handoff guide "*)
+    . "$(dirname "$0")/../pair-roles.sh"
+    printf '%s (demo stub)\n\n> %s\n' "$name" "$1"
+    case "$1" in
+    *"guide designer"*) designer "${1##*write a design for: }" ;;
+    *) implementer ;;
+    esac
     ;;
 waiting)
     printf '> run the database migration\n\n● Bash(make migrate)\n\nDo you want to proceed? (y/n)\n'
