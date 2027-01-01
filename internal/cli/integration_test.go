@@ -88,6 +88,12 @@ func TestAliasesInZsh(t *testing.T) {
 	}
 	env := []string{"HOME=" + home, "ZDOTDIR=" + home, "SHELL=" + zsh, "PATH=" + bin + ":" + os.Getenv("PATH")}
 
+	// The lines of an earlier setup, which must still work after the update.
+	old := "alias cdn='claude-dashboard new'\nalias cxn='claude-dashboard new --cli codex'\n"
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	setup := exec.Command("bash", "../../alias.sh")
 	setup.Env = env
 	if out, err := setup.CombinedOutput(); err != nil {
@@ -99,6 +105,8 @@ func TestAliasesInZsh(t *testing.T) {
 		want        app.NewOptions
 	}{
 		{"a9 status", "status", app.NewOptions{}},
+		{"cdn k2", "new|k2", app.NewOptions{Name: "k2"}},
+		{"cxn k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
 		{"a9c", "new|--cli|claude", app.NewOptions{Agent: "claude"}},
 		{"a9c k2", "new|--cli|claude|k2", app.NewOptions{Agent: "claude", Name: "k2"}},
 		{"a9x", "new|--cli|codex", app.NewOptions{Agent: "codex"}},

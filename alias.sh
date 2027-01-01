@@ -80,7 +80,7 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"
     continue
   elif [ "$ALIAS_NAME" = cdn ] || [ "$ALIAS_NAME" = cxn ] ||
     [ "$ALIAS_NAME $COMMAND" = "a9p claude-dashboard" ]; then
-    # claude-dashboard has no "pair".
+    # cdn and cxn are not added any more, and claude-dashboard has no "pair".
     continue
   else
     printf '\n%s\n' "$ALIAS_LINE" >> "$RC_FILE" || {
