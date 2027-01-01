@@ -22,7 +22,7 @@ func Login(w http.ResponseWriter, r *http.Request) {
 }
 END
 demo_repo "$HOME/api" feat/rate-limit
-demo_repo "$HOME/web" feat/settings-forms
+demo_repo "$HOME/web" feat/settings
 demo_repo "$HOME/pay" fix/retry
 
 # Uncommitted work for the git changes view (g): a changed file and a new one.

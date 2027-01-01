@@ -12,7 +12,7 @@ Require tmux
 Set Shell bash
 Set FontSize 22
 Set LetterSpacing 0
-Set Width 1565
+Set Width 1580
 Set Height 830
 Set Padding 16
 Set Framerate 25
