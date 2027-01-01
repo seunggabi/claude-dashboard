@@ -11,10 +11,10 @@ Require tmux
 Require jq
 
 Set Shell bash
-Set FontSize 22
+Set FontSize 20
 Set LetterSpacing 0
-Set Width 1650
-Set Height 860
+Set Width 1430
+Set Height 810
 Set Padding 16
 Set TypingSpeed 80ms
 

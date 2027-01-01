@@ -5,7 +5,7 @@
 # name column is 10 wide then, so the names are short.
 . demo/env.sh && demo_columns 134 && demo_tmux || return 1
 
-mkdir -p "$HOME/api/internal/auth" "$HOME/web" "$HOME/infra" "$HOME/pay"
+mkdir -p "$HOME/api/internal/auth" "$HOME/web" "$HOME/pay"
 cat > "$HOME/api/internal/auth/login.go" <<'END'
 package auth
 
@@ -23,7 +23,6 @@ func Login(w http.ResponseWriter, r *http.Request) {
 END
 demo_repo "$HOME/api" feat/rate-limit
 demo_repo "$HOME/web" feat/settings-forms
-demo_repo "$HOME/infra" main
 demo_repo "$HOME/pay" fix/retry
 
 # Uncommitted work for the git changes view (g): a changed file and a new one.
@@ -49,7 +48,6 @@ END
 printf 'package auth\n' > "$HOME/api/internal/auth/limit.go"
 
 tmux new-session -d -s cd-web -c "$HOME/web" "claude waiting"
-tmux new-session -d -s cd-infra -c "$HOME/infra" "claude idle"
 tmux new-session -d -s cd-pay -c "$HOME/pay" "codex working"
 
 # Conversation logs for the overview view (o). Claude Code names the log

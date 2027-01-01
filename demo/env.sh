@@ -57,9 +57,10 @@ demo_columns() {
   [ "$now" -ge "$1" ] || { echo "the recording has $now columns and needs $1" >&2; return 1; }
 }
 
-# demo_tmux: the tmux settings of agent9s, with room for the name of a session.
+# demo_tmux: the tmux settings of agent9s, with room for the name of a session and a
+# status bar on which its colors can be read.
 demo_tmux() {
-  echo 'set -g status-left-length 30' > "$HOME/.tmux.conf"
+  printf 'set -g %s\n' 'status-left-length 30' 'status-style bg=colour236,fg=colour252' > "$HOME/.tmux.conf"
   agent9s setup > /dev/null 2>&1
 }
 

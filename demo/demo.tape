@@ -12,8 +12,8 @@ Require tmux
 Set Shell bash
 Set FontSize 20
 Set LetterSpacing 0
-Set Width 1640
-Set Height 720
+Set Width 1550
+Set Height 660
 Set Padding 16
 Set TypingSpeed 45ms
 
@@ -64,7 +64,6 @@ Screenshot demo/shots/5-overview.png
 Escape Sleep 600ms
 
 # Attach to the session that waits for an answer
-Down Sleep 250ms
 Down Sleep 250ms
 Down Sleep 250ms
 Down Sleep 600ms

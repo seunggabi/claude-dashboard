@@ -12,7 +12,7 @@ Require tmux
 Set Shell bash
 Set FontSize 22
 Set LetterSpacing 0
-Set Width 1340
+Set Width 1380
 Set Height 800
 Set Padding 16
 Set TypingSpeed 45ms
