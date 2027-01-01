@@ -75,7 +75,8 @@ func CurrentCaller(ctx context.Context, self int) (Caller, error) {
 	}
 	// A table without the tmux server is that of a container: it cannot show the parents,
 	// and $TMUX_PANE counts as before, so that a session in there can go on.
-	_, whole := table[pid]
+	// An unrelated process in there may have the pid of the server.
+	whole := strings.Contains(table[pid].Args, "tmux")
 	if whole && !hasAncestorIn(strconv.Itoa(self), table, map[string]bool{panePID: true}) {
 		return Caller{}, fmt.Errorf("%w (%s); %s", ErrOtherPane, pane, wayOut)
 	}

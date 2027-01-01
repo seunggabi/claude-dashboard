@@ -32,7 +32,7 @@ With `notify: true` in the [configuration](../README.md#configuration) you get a
 
 ## Codex sessions
 
-- Newer versions of Codex run their commands in a shared background server, with the `$TMUX_PANE` of the session that started it first. So agent9s starts Codex with `--no-daemon` when `codex --help` lists that option, except for subcommands such as `resume` and with `--remote` or `--cloud`. For a handoff, write it yourself there: `a9x -- resume --no-daemon --last`.
+- Newer versions of Codex run their commands in a shared background server, with the `$TMUX_PANE` of the session that started it first. So agent9s starts Codex with `--no-daemon` when `codex --help` lists that option, also for `a9x -- resume --last`, but not with `--remote`, `--cloud`, `queue` or `remote-control`.
 - The CLI column and the session detail view (`d`) show which agent a session runs.
 - Status comes from the screen check above; the hooks are Claude Code only.
 - The overview (`o`) and the conversation history of terminal sessions read Claude Code logs, so they are empty for `codex` sessions.

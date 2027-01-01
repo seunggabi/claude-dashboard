@@ -65,11 +65,6 @@ func TestCommandFromOutsideItsPane(t *testing.T) {
 
 const codexHelpText = `Codex CLI
 
-Commands:
-  exec    Run Codex non-interactively [aliases: e]
-  resume  Resume a previous session (picker by default; use --last to continue
-          the most recent)
-
 Options:
       --no-daemon
           Run without the shared background server
@@ -90,7 +85,7 @@ func TestCodexStartsWithoutItsDaemon(t *testing.T) {
 	s.waitForAgents(prompt, waitPrompt)
 	s.says(0, []string{"new", "--cli", "codex", "k", "--dry-run", "--", "fix it"}, "Command: codex --no-daemon 'fix it'\n")
 	s.run("new", "--cli", "codex", "k", "--", "resume", "--last")
-	s.waitForAgents(prompt, waitPrompt, `codex ["resume" "--last"]`)
+	s.waitForAgents(prompt, waitPrompt, `codex ["--no-daemon" "resume" "--last"]`)
 
 	s.says(0, []string{"handoff", "next"}, "Codex writes the first design", "Trust this folder?", "\n  agent9s attach cd-app-codex\n  agent9s attach cd-app\n")
 	s.seat("cd-app-codex").must(t, nil, pairDesign, "design", "save")
