@@ -13,14 +13,5 @@ chmod +x "$HOME/app/status"
 demo_repo "$HOME/app" main
 cd "$HOME/app"
 
-# The ID of a design is random. Ctrl+Y types the one that Codex shows on its screen, as a
-# person would copy and paste it.
-copy_id() {
-  local id
-  id="$(tmux capture-pane -p -t '=cd-app-codex:' 2> /dev/null |
-    sed -n 's/^ *agent9s handoff design approve \([a-z0-9]*\) *$/\1/p' | tail -n 1)"
-  bind "\"\\C-y\": \"$id\""
-}
-PROMPT_COMMAND=copy_id
 PS1='$ '
 echo "demo ready"
