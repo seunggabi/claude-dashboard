@@ -44,27 +44,33 @@ setup_shell_and_path() {
     # Create .local/bin if it doesn't exist
     mkdir -p "$INSTALL_DIR"
 
-    # Detect shell
+    # $SHELL is the shell of the user. With "curl | bash" the one that runs this is always bash.
     local shell_config=""
-    if [ -n "$ZSH_VERSION" ]; then
-        shell_config="$HOME/.zshrc"
-    elif [ -n "$BASH_VERSION" ]; then
-        if [ -f "$HOME/.bashrc" ]; then
-            shell_config="$HOME/.bashrc"
-        elif [ -f "$HOME/.bash_profile" ]; then
-            shell_config="$HOME/.bash_profile"
-        fi
-    fi
+    case "${SHELL##*/}" in
+        zsh) shell_config="$HOME/.zshrc" ;;
+        bash)
+            if [ -f "$HOME/.bashrc" ] || [ ! -f "$HOME/.bash_profile" ]; then
+                shell_config="$HOME/.bashrc"
+            else
+                shell_config="$HOME/.bash_profile"
+            fi
+            ;;
+    esac
 
-    # Add to PATH if not already there
-    if [ -n "$shell_config" ]; then
-        if ! grep -q "$INSTALL_DIR" "$shell_config" 2>/dev/null; then
-            echo "" >> "$shell_config"
-            echo "# Added by agent9s installer" >> "$shell_config"
-            echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >> "$shell_config"
-            print_info "Added $INSTALL_DIR to PATH in $shell_config"
-        fi
-    fi
+    # Add to PATH if not already there, as the whole path or as the line below
+    case ":$PATH:" in
+        *":$INSTALL_DIR:"*) ;;
+        *)
+            if [ -n "$shell_config" ] && grep -v '^[[:space:]]*#' "$shell_config" 2>/dev/null |
+                grep -qF -e "$INSTALL_DIR" -e '$HOME/.local/bin'; then
+                : # it is there, for the next terminal
+            elif [ -n "$shell_config" ] && printf '\n# Added by agent9s installer\nexport PATH="$HOME/.local/bin:$PATH"\n' 2>/dev/null >> "$shell_config"; then
+                print_info "Added $INSTALL_DIR to PATH in $shell_config"
+            else
+                print_warn "$INSTALL_DIR is not in PATH: add it in the configuration of your shell"
+            fi
+            ;;
+    esac
 
     # Add to current session PATH
     export PATH="$INSTALL_DIR:$PATH"

@@ -149,3 +149,65 @@ func TestInstallScriptInstallsBothNames(t *testing.T) {
 		}
 	}
 }
+
+// A file that cannot be written, as some tools for dotfiles make it, does not stop the installation.
+func TestInstallScriptGoesOnWithoutTheShellFile(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".zshrc"), 0o755); err != nil { // root could write a read-only file
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", ". ../../install.sh && setup_shell_and_path && echo goes on")
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/zsh", "CLAUDE_DASHBOARD_INSTALL_SOURCED=1"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "goes on") || !strings.Contains(string(out), "is not in PATH") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// Each upgrade runs install.sh again: the line that is there is not added a second time.
+func TestInstallScriptAddsThePathOnce(t *testing.T) {
+	const line = `export PATH="$HOME/.local/bin:$PATH"` + "\n"
+	for _, tt := range []struct {
+		name, shell, file, before string
+		inPath                    bool
+		want                      int // how often the directory is in the file after two runs
+	}{
+		{"zsh", "/bin/zsh", ".zshrc", "", false, 1},
+		{"bash", "/bin/bash", ".bashrc", "# mine\n", false, 1},
+		{"bash with a profile only", "/bin/bash", ".bash_profile", "# mine\n", false, 1},
+		{"its own line", "/bin/zsh", ".zshrc", line, false, 1},
+		{"the whole path", "/bin/zsh", ".zshrc", "export PATH=HOME/.local/bin:$PATH\n", false, 1},
+		{"a comment only", "/bin/zsh", ".zshrc", "# " + line, false, 2},
+		{"in PATH already", "/bin/zsh", ".zshrc", "# mine\n", true, 0},
+		{"a shell it does not know", "/usr/bin/fish", ".zshrc", "# mine\n", false, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			bin, file := filepath.Join(home, ".local", "bin"), filepath.Join(home, tt.file)
+			if tt.before != "" {
+				before := strings.ReplaceAll(tt.before, "=HOME/", "="+home+"/")
+				if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := "/usr/bin:/bin"
+			if tt.inPath {
+				path = bin + ":" + path
+			}
+			for range 2 {
+				cmd := exec.Command("bash", "-c", ". ../../install.sh && setup_shell_and_path")
+				cmd.Env = []string{"HOME=" + home, "PATH=" + path, "SHELL=" + tt.shell, "CLAUDE_DASHBOARD_INSTALL_SOURCED=1"}
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(data), ".local/bin"); got != tt.want {
+				t.Errorf("%d times in %s, want %d:\n%s", got, tt.file, tt.want, data)
+			}
+		})
+	}
+}
