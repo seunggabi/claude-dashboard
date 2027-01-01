@@ -16,7 +16,7 @@ When the install finishes in a terminal, the script offers once to star this rep
 
 ## Setup
 
-On the first run in a terminal, agent9s offers to set up its tmux integration. It shows exactly what would change and asks `[y/N]`. **Nothing is modified unless you answer `y`.** If you decline, you are not asked again; run `agent9s setup` whenever you want it.
+The first time you run the dashboard, `agent9s new` or `agent9s attach` in a terminal, agent9s offers to set up its tmux integration. It shows exactly what would change and asks `[y/N]`. **Nothing is modified unless you answer `y`.** The other commands, such as `pair`, `handoff` and `mcp`, do not ask. If you decline, you are not asked again; run `agent9s setup` whenever you want it.
 
 Setup:
 
@@ -31,6 +31,8 @@ To preview the changes without applying them, run `agent9s setup --dry-run`. To 
 ```bash
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/alias.sh)
 ```
+
+The bash 3.2 that comes with macOS reads nothing from `source <(...)` and gives no error. There, use `eval "$(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/alias.sh)"`.
 
 This adds the aliases to the rc file of your shell, such as `~/.zshrc`. An alias of your own with one of these names is left alone.
 

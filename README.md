@@ -21,7 +21,7 @@ brew install seunggabi/tap/agent9s
 
 You need tmux, and Claude Code or Codex CLI. [Other ways to install](#other-ways-to-install)
 
-Then the short commands, once:
+Optional: the short commands, set up once. The full commands always work too.
 
 ```bash
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/alias.sh)
@@ -35,7 +35,7 @@ source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/ali
 | `a9p` | `agent9s pair` | the **p**air: Codex designs, Claude builds |
 | `a9h` | `agent9s handoff` | the **h**andoff commands, such as approving a design |
 
-The first start offers to set up tmux and the Claude Code hooks. It shows what would change, and **nothing is changed unless you answer `y`** ([what it does](docs/install.md#setup)).
+The first time you open the dashboard or start a session with `a9c` or `a9x`, it offers to set up tmux and the Claude Code hooks; `a9p` and `a9h` do not ask. It shows what would change, and **nothing is changed unless you answer `y`** ([what it does](docs/install.md#setup)).
 
 > **This was `claude-dashboard` up to v0.27.1.** What you have keeps working: see [Coming from claude-dashboard](#coming-from-claude-dashboard).
 
@@ -49,7 +49,7 @@ cd ~/web && a9x      # Codex in another project; Ctrl+B d
 a9                   # both in one list
 ```
 
-You see one row for each session, with its branch, CPU, memory and status: `● active`, `◎ waiting` or `○ idle`. Press `enter` to open the one that waits, and `Ctrl+B d` to come back to the list. `/` and then `waiting` shows only those.
+You see one row for each session, with its branch, CPU, memory and status: `● active`, `◎ waiting` or `○ idle`. Look for the amber `◎ waiting`: `enter` opens that session, and `Ctrl+B d` brings you back to the list. `/` searches names, projects, paths, branches, statuses and CLIs.
 
 Agents that you started without agent9s are listed too. Those outside tmux can be viewed, but not opened or ended.
 
@@ -57,7 +57,7 @@ Agents that you started without agent9s are listed too. Those outside tmux can b
 
 ### Codex designs, Claude builds, Codex reviews
 
-One command opens both, linked. Run it in your git repository, in a terminal **outside tmux**; inside a session it is refused.
+One command opens both, linked. It needs `git`, `codex` and `claude`. Run it in your git repository, in a terminal **outside tmux**; inside a session it is refused.
 
 ```bash
 cd ~/app
@@ -80,21 +80,28 @@ flowchart LR
 
 The yellow steps are yours:
 
-1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one.
-2. **Approve.** Codex tells you the ID of its design. Leave it with `Ctrl+B d` and run, outside tmux again:
+1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one. If one of the two sessions was running already, `a9p` prints an instruction: write it to that session yourself.
+2. **Approve.** Codex tells you the ID of its design. Leave it with `Ctrl+B d` and run, outside tmux again, with your ID in place of this example:
 
    ```bash
-   a9h design show <design>
-   a9h design approve <design>
+   a9h design show 6rcca7bmz55kpzsm
+   a9h design approve 6rcca7bmz55kpzsm
    ```
 
    Open Codex again (`enter` in `a9`) and tell it that the design is approved. It sends the task to Claude.
-3. **Commit.** Follow the task with `a9h task list` and `a9h task show <task>`. When it is `done`, the changes are in your checkout. Look at them and commit them yourself.
+3. **Commit.** `a9h task list` shows the open tasks with their IDs. Note the ID: a finished task is not in that list any more, but `task show` still finds it (again an example ID):
+
+   ```bash
+   a9h task list
+   a9h task show 4yhum2p2lm7niw6a
+   ```
+
+   When it says `done`, the changes are in your checkout. Look at them and commit them yourself.
 
 Good to know:
 
 - The handoff is **off by default**, and only you can turn it on. Nothing is merged or committed for you.
-- The sessions pass their messages through local files. Nothing is typed into a running session: `a9p` prints what to write to it.
+- The sessions pass their messages through local files. Nothing is typed into a running session.
 - To see both at once, open a second terminal window and run the `agent9s attach` command that `a9p` prints.
 - If something fails, run `a9p` again: it goes on with what is there. `a9p --dry-run` only shows the plan.
 - `a9h disable` turns it off and keeps the records.
@@ -138,7 +145,7 @@ Each has its own session, and the same command opens it again. They share the fi
 
 ### See what an agent changed
 
-Select a session in `a9` and press `g`: `git status` and `git diff` of its directory, without opening the session. `l` shows its output.
+Select a session in `a9` and press `g`: `git status` and `git diff HEAD` of its directory, so staged changes too, without opening the session. `l` shows its output.
 
 ### Be told when an agent needs you
 
