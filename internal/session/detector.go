@@ -33,6 +33,7 @@ var (
 // Detector discovers Claude Code sessions from tmux.
 type Detector struct {
 	client *tmux.Client
+	brief  bool // see Manager.ListBrief
 
 	// What was seen last, for the times when ps or tmux does not answer.
 	mu       sync.Mutex
@@ -182,14 +183,14 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 		}
 	}
 	if psErr == nil {
-		terminal = terminalSessions(ctx, procTable, panePIDs)
+		terminal = terminalSessions(ctx, procTable, panePIDs, d.brief)
 	}
 	for _, s := range terminal {
 		s.NoProcess = psErr != nil
 		sessions = append(sessions, s)
 	}
 
-	for i := range sessions {
+	for i := 0; !d.brief && i < len(sessions); i++ {
 		sessions[i].Branch = gitBranch(sessions[i].Path)
 		if sessions[i].PID != "" {
 			info := monitor.GetChildProcessInfo(sessions[i].PID, procTable)
@@ -212,8 +213,8 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 }
 
 // terminalSessions finds Claude processes running outside the tmux sessions
-// identified by panePIDs.
-func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs map[string]bool) []Session {
+// identified by panePIDs, without their directories when brief.
+func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs map[string]bool, brief bool) []Session {
 	var sessions []Session
 	for _, p := range table {
 		agent := agentOf(p.Args)
@@ -238,8 +239,10 @@ func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs 
 		}
 
 		// Get working directory via lsof
-		cwd := getProcessCWD(ctx, p.PID)
-		project := ""
+		cwd, project := "", ""
+		if !brief {
+			cwd = getProcessCWD(ctx, p.PID)
+		}
 		if cwd != "" {
 			project = path.Base(cwd)
 		}

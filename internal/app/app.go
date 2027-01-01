@@ -1280,7 +1280,7 @@ func computeStatusSummary() string {
 	// The other status lines wait for this one, see StatusSummary.
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
-	sessions, err := session.NewManager(client).List(ctx)
+	sessions, err := session.NewManager(client).ListBrief(ctx)
 	if err != nil && !errors.Is(err, session.ErrNoProcesses) {
 		return ""
 	}
