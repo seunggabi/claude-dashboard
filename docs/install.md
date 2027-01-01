@@ -44,18 +44,7 @@ This adds the aliases to the rc file of your shell, such as `~/.zshrc`. An alias
 | `a9p` | `agent9s pair` |
 | `a9h` | `agent9s handoff` |
 
-Everything that [`agent9s new`](commands.md#create-a-session) takes can follow `a9c` and `a9x`:
-
-```bash
-a9c my-project --path ~/code/foo       # name and directory
-a9c -r                                 # resume, with the picker of claude
-a9c -c                                 # continue the most recent conversation
-a9c my-project -r                      # resume in a session with this name
-a9x                                    # codex in this directory
-a9x k2                                 # codex session named k2
-a9x k2 --path ~/code/foo --model o3    # name first, then other options
-a9x k2 -- "fix the bug"                # name, then a prompt for codex
-```
+Everything that [`agent9s new`](commands.md#create-a-session) takes can follow `a9c` and `a9x`. [Examples](../README.md#install)
 
 ### The older cdn and cxn
 

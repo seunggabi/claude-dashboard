@@ -35,6 +35,19 @@ source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/ali
 | `a9p` | `agent9s pair` | the **p**air: Codex designs, Claude builds |
 | `a9h` | `agent9s handoff` | the **h**andoff commands, such as approving a design |
 
+```bash
+a9                                     # the dashboard
+a9c                                    # Claude in this directory; again: back to it
+a9c -c                                 # continue the most recent conversation
+a9c -r                                 # pick a conversation to resume
+a9c my-project --path ~/code/foo       # a name and another directory
+a9x                                    # Codex in this directory
+a9x k2 --path ~/code/foo --model o3    # the name first, then other options
+a9x k2 -- "fix the bug"                # the name, then a first prompt
+a9p -- "Add a --json option"           # Codex designs it, Claude builds it
+a9h task list                          # open tasks of the two
+```
+
 The first time you open the dashboard or start a session with `a9c` or `a9x`, it offers to set up tmux and the Claude Code hooks; `a9p` and `a9h` do not ask. It shows what would change, and **nothing is changed unless you answer `y`** ([what it does](docs/install.md#setup)).
 
 > **This was `claude-dashboard` up to v0.27.1.** What you have keeps working: see [Coming from claude-dashboard](#coming-from-claude-dashboard).
