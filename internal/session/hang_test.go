@@ -23,7 +23,7 @@ func TestACallThatHangsEndsTheAsking(t *testing.T) {
 		"tmux": `echo "$*" >> "$DIR/calls"
 mode=$(cat "$DIR/mode")
 case "$mode $*" in
-"panes "*list-panes*|"screen "*capture-pane*) exec sleep 60 ;;
+"panes "*list-panes*|"screen "*capture-pane*|"one "*'capture-pane -t $0 '*) exec sleep 60 ;;
 "gone "*'list-panes -a'*|"gone "*'list-panes -s -t $0'*) exit 1 ;;
 esac
 case "$*" in
@@ -80,6 +80,8 @@ esac
 		{"answered again", "", good, 1, 3},
 		{"an error at once", "gone", good, 4, 3},
 		{"no screen", "screen", kept, 1, 1},
+		// The one that hung is asked last, so the others are read. The order stays.
+		{"one stuck screen", "one", "work:codex:100:waiting (not read) named:claude:300:waiting cd-a:codex:400:waiting ", 1, 3},
 		{"answered once more", "", good, 1, 3},
 	} {
 		got, panes, screens, err := look(d, step.mode)

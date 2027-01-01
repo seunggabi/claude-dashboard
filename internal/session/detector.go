@@ -48,6 +48,7 @@ type seen struct {
 	agent  string   // "" when it was not in the list
 	guess  bool     // agent is one, see Session.NoAgent
 	status Status
+	hung   bool // the last call for it did not end
 }
 
 // ErrNoProcesses comes with a list that was made without ps: a session outside tmux
@@ -114,7 +115,18 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 		// A call for one session that does not end: no more are made in this refresh,
 		// as each would take the same time.
 		var hung error
+		// Those that hung are asked last, so that they do not keep the others from
+		// being read in every refresh.
+		var order, late []tmux.RawSession
 		for _, raw := range raws {
+			if last[sessionKey(raw)].hung {
+				late = append(late, raw)
+			} else {
+				order = append(order, raw)
+			}
+		}
+		for _, raw := range append(order, late...) {
+			before := hung
 			// A call that fails says nothing about the session: it stays what it
 			// was. If it ended just now, the next list does not have it.
 			key := sessionKey(raw)
@@ -134,7 +146,8 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 			if !listed {
 				panePIDs = known.panes
 			}
-			now := seen{panes: panePIDs}
+			// One that is not asked keeps its mark.
+			now := seen{panes: panePIDs, hung: hung != nil && (before == nil || known.hung)}
 			found[key] = now
 			agent := panesAgent(panePIDs, procTable, procChildren)
 			guess := false
@@ -169,6 +182,7 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 				status = known.status // not idle: idle sessions can be killed all at once
 			}
 			now.agent, now.guess, now.status = agent, guess, status
+			now.hung = hung != nil && (before == nil || known.hung)
 			found[key] = now
 
 			s := Session{
@@ -192,6 +206,12 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 			}
 			sessions = append(sessions, s)
 		}
+		// Back to the order of tmux.
+		at := map[string]int{}
+		for i, raw := range raws {
+			at[raw.ID] = i
+		}
+		slices.SortStableFunc(sessions, func(a, b Session) int { return cmp.Compare(at[a.ID], at[b.ID]) })
 	}
 
 	// Pane PIDs of the tmux sessions above, so their processes are not listed twice.
