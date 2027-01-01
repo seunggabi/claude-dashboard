@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 const flowDesign = "# Greeting\n\n## Goal\n\nThe program prints a greeting.\n\n## Out of scope\n\nNone\n\n" +

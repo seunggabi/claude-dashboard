@@ -9,7 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // designActor returns who writes or approves a design: the user, or a session

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // Without an answer from the right tmux server a session is not taken for gone.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // ---------------------------------------------------------------------------

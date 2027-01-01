@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // oldConfig sets everything that v0.25.1 knows.

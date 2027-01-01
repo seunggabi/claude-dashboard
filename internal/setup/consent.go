@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/brand"
+	"github.com/seunggabi/agent9s/internal/brand"
 )
 
 // declinedMarker returns the file that records that the user declined the

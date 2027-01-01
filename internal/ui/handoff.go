@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // Handoff is what the dashboard shows of the collaboration between sessions. It

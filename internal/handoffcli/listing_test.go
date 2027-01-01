@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // "cd-p " and "cd-p" are different sessions, as are "dir " and "dir".

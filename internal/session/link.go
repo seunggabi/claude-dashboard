@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // Linkable is a tmux session in which an agent is running now.

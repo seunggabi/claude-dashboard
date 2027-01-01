@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/seunggabi/claude-dashboard/internal/gitfilter"
+	"github.com/seunggabi/agent9s/internal/gitfilter"
 )
 
 // ChangeState is how a file differs from the commit that is checked out.

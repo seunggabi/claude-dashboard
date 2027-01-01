@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // Text that changes a terminal or its clipboard when it is printed raw, and runs

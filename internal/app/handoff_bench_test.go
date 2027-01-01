@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/config"
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/ui"
+	"github.com/seunggabi/agent9s/internal/config"
+	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/ui"
 )
 
 // benchWorld is a number of projects with two linked sessions each.

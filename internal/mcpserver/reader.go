@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // Variables for the tests.

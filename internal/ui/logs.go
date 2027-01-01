@@ -6,7 +6,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/viewport"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 // LogView holds the log viewer state.

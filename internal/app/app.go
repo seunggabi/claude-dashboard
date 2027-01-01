@@ -19,14 +19,14 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/seunggabi/claude-dashboard/internal/brand"
-	"github.com/seunggabi/claude-dashboard/internal/config"
-	"github.com/seunggabi/claude-dashboard/internal/conversation"
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
-	"github.com/seunggabi/claude-dashboard/internal/ui"
+	"github.com/seunggabi/agent9s/internal/brand"
+	"github.com/seunggabi/agent9s/internal/config"
+	"github.com/seunggabi/agent9s/internal/conversation"
+	"github.com/seunggabi/agent9s/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/styles"
+	"github.com/seunggabi/agent9s/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/ui"
 )
 
 // validSessionName matches only safe tmux session name characters.

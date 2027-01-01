@@ -5,7 +5,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // runThread shows a record with all replies to it to its sender, its receiver and

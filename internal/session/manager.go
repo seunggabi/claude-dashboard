@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/conversation"
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/conversation"
+	"github.com/seunggabi/agent9s/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // ResolvePath expands ~ and makes the path absolute and clean. It keeps symlinks.

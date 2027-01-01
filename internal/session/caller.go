@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // Caller is who runs a command: a session, or someone without a tmux pane, who

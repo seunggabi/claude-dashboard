@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/brand"
+	"github.com/seunggabi/agent9s/internal/brand"
 )
 
 // hookCall finds a hook command that already calls this program, by either name.

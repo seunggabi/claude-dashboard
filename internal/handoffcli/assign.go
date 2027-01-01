@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 func runTaskAssign(in invocation) (result, error) {

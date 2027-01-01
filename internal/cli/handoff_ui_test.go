@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // viewer is a terminal of its own size with the dashboard in it. It is a second

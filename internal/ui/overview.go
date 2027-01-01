@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/seunggabi/claude-dashboard/internal/conversation"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/conversation"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 // RenderOverview renders one block per session: name and status, title,

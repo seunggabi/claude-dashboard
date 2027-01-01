@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/monitor"
 )
 
 // ---------------------------------------------------------------------------

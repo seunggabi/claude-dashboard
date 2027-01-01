@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // guides are the instructions for the two agents, one file for each role.

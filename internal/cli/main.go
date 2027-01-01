@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/app"
-	"github.com/seunggabi/claude-dashboard/internal/brand"
-	"github.com/seunggabi/claude-dashboard/internal/config"
-	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
-	"github.com/seunggabi/claude-dashboard/internal/mcpserver"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/setup"
+	"github.com/seunggabi/agent9s/internal/app"
+	"github.com/seunggabi/agent9s/internal/brand"
+	"github.com/seunggabi/agent9s/internal/config"
+	"github.com/seunggabi/agent9s/internal/handoffcli"
+	"github.com/seunggabi/agent9s/internal/mcpserver"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/setup"
 )
 
 var version = "dev"

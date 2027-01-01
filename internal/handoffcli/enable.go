@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/seunggabi/claude-dashboard/internal/brand"
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/brand"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // openHere opens the mailbox of the current directory.

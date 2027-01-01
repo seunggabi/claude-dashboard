@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // A dashboard refresh must not ask tmux more often because of the names the

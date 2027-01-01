@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // Exit codes, as fixed in docs/handoff.md.

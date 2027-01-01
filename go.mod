@@ -1,4 +1,4 @@
-module github.com/seunggabi/claude-dashboard
+module github.com/seunggabi/agent9s
 
 go 1.25.0
 
