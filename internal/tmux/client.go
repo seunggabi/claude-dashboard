@@ -247,6 +247,9 @@ func (c *Client) CaptureTarget(ctx context.Context, target string, historyLines 
 	cmd.WaitDelay = pipeDelay
 	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrHangs, err)
+		}
 		return "", fmt.Errorf("capture-pane failed: %w", err)
 	}
 	return string(out), nil
