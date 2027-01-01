@@ -41,6 +41,9 @@ Leave it with `Ctrl+B d`; it keeps running. Go on with [step 5](#5-read-and-appr
 - The sessions have the names that `agent9s new` gives them. A new one gets its first
   instruction as its start prompt. One that runs already is used, and nothing is typed
   into it: `a9p` prints the instruction for you to copy.
+- In a directory that is new to them, Codex and Claude first ask whether you trust it, and
+  nothing goes on before you answer in each session. `a9h next` names the commands that
+  open them while there is no design.
 - When a session does not start, `a9p` says what is running. Run it again after you
   solved that.
 
@@ -224,6 +227,11 @@ Cancelled by the user at 2026-12-31 03:06:04.
 That its implementer had ended is what the user said: tmux could not tell.
 What is left of the work is not known: the implementer did not report it.
 ```
+
+**A command of Codex says `this command does not run in the pane that $TMUX_PANE names`,**
+or `no such tmux pane`. This Codex uses its shared background server, which runs the
+commands of all its sessions with the pane of the first one. End the session and start it
+again with `a9p` or `a9x`, which add `--no-daemon`, or as `codex --no-daemon`.
 
 **A command says `tmux does not answer: try again`,** or names a tmux command and
 `signal: killed`. Run it again after a moment.

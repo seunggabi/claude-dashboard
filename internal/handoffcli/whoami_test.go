@@ -134,3 +134,32 @@ func TestWhoamiAsksTheServerInTMUX(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// What is known about the parents decides, and never makes a session external.
+func TestWhoamiWithoutTheParents(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	s := newServer(t)
+	s.tmux("new-session", "-d", "-s", "k2", s.agent("codex"))
+	pid := s.tmux("display-message", "-p", "#{pid}")
+	env := s.tmux("display-message", "-p", "#{socket_path},#{pid},0")
+	pane := s.tmux("list-panes", "-t", "=k2:", "-F", "#{pane_id}")
+	t.Setenv("TMUX", env)
+	t.Setenv("TMUX_PANE", pane)
+	ownPID = os.Getpid // not in the pane
+
+	const table = "echo PID PPID TTY CPU MEM ARGS; echo 1 0 x 0 0 init; "
+	shadow(t, "ps", table+"echo "+pid+" 1 x 0 0 tmux")
+	if code, r := runJSON(t, "whoami"); code != 4 || r.OK || !strings.Contains(r.Error.Message, "does not run in the pane") {
+		t.Errorf("readable: exit %d, %+v", code, r)
+	}
+	shadow(t, "ps", table)
+	if got := whoami(t); got.External || got.Name != "k2" {
+		t.Errorf("in a container: %+v", got)
+	}
+	shadow(t, "ps", "exit 1")
+	if code, r := runJSON(t, "whoami"); code == 0 || r.OK {
+		t.Errorf("without ps: exit %d, %+v", code, r)
+	}
+}

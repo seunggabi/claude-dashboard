@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ exec '`+real+`' "$@"
 		for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
 			b := s.prepare(tc.args...)
 			s.as(tc.session, func() {
-				b.cmd.Env = append(os.Environ(), runEnv+"=1", "HANG="+n)
+				b.cmd.Env = append(os.Environ(), runEnv+"="+strconv.Itoa(ownPID()), "HANG="+n)
 				if err := b.cmd.Start(); err != nil {
 					t.Fatal(err)
 				}

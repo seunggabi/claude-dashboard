@@ -47,7 +47,7 @@ func main() {
 `
 
 // runEnv makes the test binary run one handoff command and exit, for tests that
-// need a real process.
+// need a real process. It is the pid that the command takes for its own, or 1 for its real one.
 const runEnv = "HANDOFFCLI_TEST_RUN"
 
 // aloneEnv holds the directory of the fake agents in a process started by alone.
@@ -96,7 +96,10 @@ func alone(t *testing.T) bool {
 
 // TestMain removes what buildAgents left behind.
 func TestMain(m *testing.M) {
-	if os.Getenv(runEnv) != "" {
+	if pid, _ := strconv.Atoi(os.Getenv(runEnv)); pid != 0 {
+		if pid > 1 {
+			ownPID = func() int { return pid }
+		}
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	code := m.Run()
@@ -169,7 +172,24 @@ func newServer(t *testing.T) *testServer {
 	// Whoever runs the tests may be an agent.
 	real := startedBy
 	startedBy = func() (string, error) { return "", nil }
-	t.Cleanup(func() { startedBy = real })
+	realPID := ownPID
+	// The test stands for a process in the pane that it sets.
+	tmuxPath, _ := exec.LookPath("tmux") // a test may put its own before it
+	ownPID = func() int {
+		env := strings.Split(os.Getenv("TMUX"), ",")
+		if len(env) < 3 {
+			return realPID()
+		}
+		out, _ := exec.Command(tmuxPath, "-S", strings.Join(env[:len(env)-2], ","), "list-panes", "-a", "-F", "#{pane_id} #{pane_pid}").Output()
+		for _, line := range strings.Split(string(out), "\n") {
+			if pane, pid, _ := strings.Cut(line, " "); pane == os.Getenv("TMUX_PANE") {
+				n, _ := strconv.Atoi(pid)
+				return n
+			}
+		}
+		return realPID()
+	}
+	t.Cleanup(func() { startedBy, ownPID = real, realPID })
 	for _, name := range []string{"TMUX", "TMUX_PANE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)

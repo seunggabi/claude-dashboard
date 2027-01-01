@@ -323,3 +323,26 @@ func TestKill_anyName(t *testing.T) {
 		t.Errorf("tmux got %q", call)
 	}
 }
+
+func TestWithoutDaemon(t *testing.T) {
+	const help = "Usage: codex\n\nCommands:\n  exec    Run it [aliases: e]\n  resume  Go on with\n          one\n  exec-server  Run\n\nOptions:\n      --no-daemon\n          Run without\n"
+	for _, tt := range []struct {
+		help, command string
+		words         []string
+		want          string
+	}{
+		{help, "codex", nil, "codex --no-daemon"},
+		{help, "codex -m o3 'resume it'", []string{"-m", "o3", "resume it"}, "codex --no-daemon -m o3 'resume it'"},
+		{help, "codex --no-daemon", []string{"--no-daemon"}, "codex --no-daemon"},
+		{help, "codex -m o3 resume", []string{"-m", "o3", "resume"}, "codex -m o3 resume"},
+		{help, "codex e x", []string{"e", "x"}, "codex e x"},
+		{help, "codex exec-server", []string{"exec-server"}, "codex exec-server"},
+		{help, "codex --remote=unix://", []string{"--remote=unix://"}, "codex --remote=unix://"},
+		{"", "codex", nil, "codex"},
+		{strings.Replace(help, "--no-daemon", "--other", 1), "codex", nil, "codex"},
+	} {
+		if got := withoutDaemon(tt.command, tt.help, tt.words); got != tt.want {
+			t.Errorf("%q: %q, want %q", tt.command, got, tt.want)
+		}
+	}
+}
