@@ -2,6 +2,8 @@ package handoffcli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -90,6 +92,38 @@ func TestDesignReview(t *testing.T) {
 		t.Error("a version was approved that the user has not seen")
 	}
 
+	// The same version, with another text or another file than the one that was shown.
+	if err := os.WriteFile("note.md", []byte("harmless"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := mustSave(t, designText, "--attach", "note.md").ID
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", "*", "log", "*-"+changed+"-*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%v, %v", files, err)
+	}
+	stored, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"한글", "harmless"} {
+		review(6, "2\ny\n", func() {
+			edited := bytes.ReplaceAll(stored, []byte(word), []byte("EDITED"))
+			if bytes.Equal(edited, stored) {
+				t.Fatalf("%q is not in the record", word)
+			}
+			if err := os.WriteFile(files[0], edited, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, word, "not what was shown", "nothing was approved")
+		if isApproved(changed) {
+			t.Errorf("%q was changed after it was shown, and approved", word)
+		}
+		if err := os.WriteFile(files[0], stored, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review(0, "2\ny\n", nil, "Approved: "+changed)
+
 	second := mustSave(t, other("second")).ID
 	for _, none := range []string{"q\ny\n", "\ny\n", "3\ny\n", "0\ny\n"} {
 		review(0, none, nil, "[1-2, q]", "Nothing was approved.")
@@ -104,7 +138,7 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	if alone(t) {
 		return
 	}
-	s, _ := newProject(t)
+	s, repo := newProject(t)
 	if text := plain(t, "next"); !strings.Contains(text, "Nothing here yet") {
 		t.Errorf("got %s", text)
 	}
@@ -145,6 +179,14 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	})
 	must[versionReply](t, "design", "approve", v)
 	find(v, "IN PROGRESS", "Codex sends it")
+	must[linkReply](t, "link", "pause", l.ID)
+	find(v, "YOUR TURN", "before a link delivers")
+	must[linkReply](t, "link", "resume", l.ID)
+	s.session("two", "claude", repo)
+	l2 := must[linkReply](t, "link", "create", "design", "two").Link
+	find(v, "YOUR TURN", "which session it is for")
+	must[linkReply](t, "link", "close", l2.ID)
+	s.tmux("kill-session", "-t", "=two")
 	var task string
 	s.as("design", func() { task = must[taskReply](t, "design", "send", v).Task.ID })
 	find(task, "IN PROGRESS", "Claude accepts it, waiting for")
@@ -161,6 +203,15 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	find(task, "IN PROGRESS", "Codex reviews the result")
 	s.as("design", func() { must[struct{}](t, "task", "approve", result) })
 	find(task, "LAST FINISHED", "commit them yourself")
+	done := task
+	must[linkReply](t, "link", "close", l.ID)
+	unsent := approved(t, other("unsent")).ID
+	if item := find(unsent, "YOUR TURN", "no sessions are linked"); item.Command != "agent9s pair" {
+		t.Errorf("got %+v", item)
+	}
+	l = must[linkReply](t, "link", "create", "design", "impl").Link
+	s.as("design", func() { task = must[taskReply](t, "design", "send", unsent).Task.ID })
+	must[taskReply](t, "task", "cancel", task)
 	if r := must[nextReply](t, "next"); len(r.Yours)+len(r.Working) != 0 {
 		t.Errorf("the design that is done still waits: %+v", r)
 	}
@@ -182,4 +233,77 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	s.tmux("kill-session", "-t", "=impl")
 	find(going, "YOUR TURN", "session impl has ended")
 	find(l.ID, "YOUR TURN", "session impl has ended")
+
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := st.Task(done)
+	damage(t, finished.Events[2].ID) // between the start and the end, which can be read
+	if item := find(done, "YOUR TURN", "damaged"); item.State != "done" || !strings.Contains(item.Command, "task history") || strings.Contains(item.Step, "commit") {
+		t.Errorf("got %+v", item)
+	}
+	version, err := st.TaskVersion(done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := plain(t, "design", "show", version)
+	if _, step, _ := strings.Cut(text, ": end of the design\n"); !strings.Contains(step, "a record is damaged") || !strings.Contains(step, "agent9s handoff task history "+done) || strings.Contains(step, "is done") {
+		t.Errorf("design show hides the damage:\n%s", step)
+	}
+}
+
+// The project is shown as the directory that the user knows. Its key and JSON stay.
+func TestProjectIsShownAsADirectory(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	_, repo := newProject(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(repo)
+	worktree, bare := filepath.Join(dir, "linked"), filepath.Join(dir, "bare.git")
+	gitRun(t, repo, "worktree", "add", "-q", worktree)
+	gitRun(t, dir, "clone", "-q", "--bare", repo, bare)
+	fromBare := filepath.Join(dir, "from-bare")
+	// Bare ones with the name that a checkout gives its git directory.
+	for _, name := range []string{"repos", "moved"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, dir, "clone", "-q", "--bare", repo, filepath.Join(dir, name, ".git"))
+	}
+	dotBare, moved := filepath.Join(dir, "repos", ".git"), filepath.Join(dir, "moved", ".git")
+	gitRun(t, dotBare, "worktree", "add", "-q", filepath.Join(dir, "from-dot"), "-b", "other")
+	// Git moves core.bare there when worktrees get a configuration of their own.
+	gitRun(t, moved, "config", "--unset", "core.bare")
+	if err := os.WriteFile(filepath.Join(moved, "config.worktree"), []byte("[core]\n\tbare = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, moved, "config", "core.repositoryformatversion", "1")
+	gitRun(t, moved, "config", "extensions.worktreeConfig", "true")
+	gitRun(t, moved, "worktree", "add", "-q", filepath.Join(dir, "from-moved"), "-b", "other")
+	gitRun(t, bare, "worktree", "add", "-q", fromBare, "-b", "other")
+	for _, tt := range []struct{ in, shown, stored string }{
+		{repo, repo, filepath.Join(repo, ".git")},
+		{worktree, repo, filepath.Join(repo, ".git")},
+		{fromBare, bare, bare},
+		{filepath.Join(dir, "from-dot"), dotBare, dotBare},
+		{filepath.Join(dir, "from-moved"), moved, moved},
+		{dir, dir, dir},
+	} {
+		t.Chdir(tt.in)
+		must[any](t, "enable")
+		if text := plain(t, "next"); !strings.HasPrefix(text, "Project: "+tt.shown+"\n") {
+			t.Errorf("%s: want %s:\n%s", tt.in, tt.shown, text)
+		}
+		if got := must[struct{ Project string }](t, "next").Project; got != tt.stored {
+			t.Errorf("%s: JSON has %s, want %s", tt.in, got, tt.stored)
+		}
+		if path, _, err := Project(); err != nil || path != tt.shown {
+			t.Errorf("%s: pair shows %s, %v, want %s", tt.in, path, err, tt.shown)
+		}
+	}
 }

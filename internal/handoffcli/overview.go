@@ -39,12 +39,15 @@ func runNext(in invocation) (result, error) {
 	}
 	yours, working, finished := []nextItem{}, []nextItem{}, []nextItem{}
 
+	open, delivering := 0, 0
 	for _, l := range st.Links() {
 		if l.Closed {
 			continue
 		}
+		open++
 		why := cmp.Or(now.blocked(l, l.Designer), now.blocked(l, l.Implementer))
 		if why == "" {
+			delivering++
 			continue
 		}
 		item := nextItem{Kind: "link", ID: l.ID, State: string(l.State(now.server)), Step: "delivers nothing: " + why}
@@ -54,10 +57,10 @@ func runNext(in invocation) (result, error) {
 		yours = append(yours, item)
 	}
 
-	review := viewer(in, st) == handoff.RoleUser
+	_, role := viewer(in, st)
 	for _, v := range unapproved(st) {
 		item := nextItem{Kind: "design", ID: v.ID, State: "not_approved", Title: v.Title, Step: "read it, and approve it if you agree", Command: "agent9s handoff design show " + v.ID}
-		if review {
+		if role == handoff.RoleUser {
 			item.Command = "agent9s handoff design review"
 		}
 		yours = append(yours, item)
@@ -77,7 +80,7 @@ func runNext(in invocation) (result, error) {
 		if id, err := st.TaskVersion(t.ID); err == nil {
 			versions[id] = true
 		}
-		if t.State.Final() {
+		if t.State.Final() && !t.Damaged {
 			over = append(over, t)
 			continue
 		}
@@ -88,8 +91,8 @@ func runNext(in invocation) (result, error) {
 		}
 		needed := o.needsUser()
 		for _, p := range []handoff.Party{t.Designer, t.Assignee} {
-			// Nobody has to be there for a result that is only reviewed.
-			if p.ID == t.Assignee.ID && t.State == handoff.StateSubmitted || now.presence(st, p) != sessionEnded {
+			// Nobody has to be there for a task that is over, nor Claude for a review.
+			if t.State.Final() || p.ID == t.Assignee.ID && t.State == handoff.StateSubmitted || now.presence(st, p) != sessionEnded {
 				continue
 			}
 			needed, item.Step = true, "session "+now.name(p)+" has ended"
@@ -102,7 +105,21 @@ func runNext(in invocation) (result, error) {
 	}
 	for _, d := range st.Designs() {
 		if v := d.Newest(); v.Approval != nil && !versions[v.ID] {
-			working = append(working, nextItem{Kind: "design", ID: v.ID, State: "approved", Title: v.Title, Step: "Codex sends it; if it does not, tell it that the design is approved"})
+			item := nextItem{Kind: "design", ID: v.ID, State: "approved", Title: v.Title, Step: "Codex sends it; if it does not, tell it that the design is approved"}
+			switch {
+			case now.server == "": // nothing is known about the links
+			case open == 0:
+				item.Step, item.Command = "no sessions are linked that could send it", "agent9s pair"
+			case delivering == 0:
+				item.Step = "it cannot be sent before a link delivers"
+			case open > 1:
+				item.Step = "several links are open: tell Codex which session it is for"
+			}
+			if open == 1 && delivering == 1 || now.server == "" {
+				working = append(working, item)
+			} else {
+				yours = append(yours, item)
+			}
 		}
 	}
 	last := func(t handoff.Task) uint64 {
@@ -126,7 +143,7 @@ func runNext(in invocation) (result, error) {
 	return result{
 		data: map[string]any{"project": in.store.ProjectPath(), "your_turn": yours, "in_progress": working, "finished": finished},
 		text: func(w io.Writer) {
-			fmt.Fprintf(w, "Project: %s\n", cell(in.store.ProjectPath()))
+			fmt.Fprintf(w, "Project: %s\n", cell(in.store.ShownPath()))
 			if len(yours)+len(working)+len(finished) == 0 {
 				fmt.Fprintln(w, "\nNothing here yet. Codex writes the first design.")
 			}

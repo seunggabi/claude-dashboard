@@ -195,7 +195,7 @@ func CheckUser(ctx context.Context, what string) error {
 	return err
 }
 
-// Project returns the path of the project of the current directory, and whether handoff
+// Project returns the path of the project of the current directory to show, and whether handoff
 // is turned on for it. It writes nothing.
 func Project() (path string, on bool, err error) {
 	s, err := openHere()
@@ -203,5 +203,5 @@ func Project() (path string, on bool, err error) {
 		return "", false, err
 	}
 	on, err = s.Enabled()
-	return s.ProjectPath(), on, err
+	return s.ShownPath(), on, err
 }

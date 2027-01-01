@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -430,6 +431,22 @@ func (s *Store) designAccess(p Party) error {
 // told it to; told says so and is stored. A version that is approved already
 // stays as it is, and its approval is returned.
 func (s *Store) ApproveDesign(version string, by Party, told bool) (Approval, error) {
+	return s.approveDesign(version, by, told, func(DesignVersion) error { return nil })
+}
+
+// ApproveShown approves for the user the version as it was shown. When anything of it is
+// different in the log by now, that is a conflict, decided under the lock.
+func (s *Store) ApproveShown(shown DesignVersion) (Approval, error) {
+	return s.approveDesign(shown.ID, Party{Role: RoleUser}, false, func(v DesignVersion) error {
+		v.Approval, shown.Approval = nil, nil
+		if !reflect.DeepEqual(v, shown) {
+			return fmt.Errorf("%w: design version %s is not what was shown any more: its record was changed", ErrConflict, v.ID)
+		}
+		return nil
+	})
+}
+
+func (s *Store) approveDesign(version string, by Party, told bool, check func(DesignVersion) error) (Approval, error) {
 	if err := s.designAccess(by); err != nil {
 		return Approval{}, err
 	}
@@ -447,15 +464,21 @@ func (s *Store) ApproveDesign(version string, by Party, told bool) (Approval, er
 		return Approval{}, err
 	}
 	if v.Approval != nil {
-		return *v.Approval, nil
+		return *v.Approval, check(v)
 	}
 	raw, err := encode(approvalData{told})
 	if err != nil {
 		return Approval{}, err
 	}
 	if _, err := s.Append(Draft{Kind: KindApproval, From: by, ReplyTo: version, Data: raw}, func(st *State) error {
-		_, err := st.MustBeNewest(version)
-		return err
+		if _, err := st.MustBeNewest(version); err != nil {
+			return err
+		}
+		v, err := st.DesignVersion(version)
+		if err != nil {
+			return err
+		}
+		return check(v)
 	}); err != nil {
 		return Approval{}, err
 	}

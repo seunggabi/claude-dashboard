@@ -105,7 +105,7 @@ func runPair(args []string) error {
 	for _, e := range ends {
 		what := "running already"
 		if !e.plan.Exists {
-			what = "new: " + e.plan.Command
+			what = "new:\n  " + e.plan.Command // on its own line, to be copied
 		}
 		fmt.Printf("%-9s %s (%s), %s\n", strings.ToUpper(e.cli[:1])+e.cli[1:]+":", e.plan.SessionName(), e.role, what)
 	}
