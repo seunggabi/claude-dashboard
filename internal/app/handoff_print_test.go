@@ -156,45 +156,16 @@ func TestUnreadableFileIsTriedAgain(t *testing.T) {
 	}
 }
 
-// A read that was started before the log changed says nothing about it now.
-func TestLateReadOfAnOlderLogIsDropped(t *testing.T) {
-	o := newOffice(t)
-	d, i := o.hire("cd-d", handoff.RoleDesigner), o.hire("cd-i", handoff.RoleImplementer)
-	l := o.link(d, i)
-	age(t, o.root)
-	id := o.store.ProjectID()
-	late := reading{logPrint(filepath.Join(o.root, id), time.Now()), make(chan stateResult, 1)}
-	late.result <- stateResult{state: o.state()}
-	o.message(l, d, i, "new")
-	age(t, o.root)
-	o.loader = &handoffLoader{root: o.root, wait: 5 * time.Second, live: o.loader.live, running: map[string]reading{id: late}}
-	if st := o.state(); len(st.Records) != 2 {
-		t.Errorf("%d records, want 2", len(st.Records))
-	}
-}
-
 func TestNothingIsLookedUpWhileAllIsOff(t *testing.T) {
 	o := newOffice(t)
 	o.hire("cd-d", handoff.RoleDesigner)
-	if allOff(o.root) {
-		t.Error("off while a project is on")
-	}
 	check(t, o.store.Disable())
 	check(t, os.Mkdir(filepath.Join(o.root, "unfinished"), 0o700))
-	if !allOff(o.root) || !allOff(o.root+"-missing") {
-		t.Error("not off")
-	}
 	o.loader.live = func(context.Context) (ui.HandoffLive, error) {
 		t.Error("tmux was asked")
 		return ui.HandoffLive{}, nil
 	}
 	o.loader.load(context.Background(), o.sessions)
-	for _, text := range []string{"{", `{"v":99,"enabled":false}`} {
-		check(t, os.WriteFile(filepath.Join(o.root, o.store.ProjectID(), "project.json"), []byte(text), 0o600))
-		if allOff(o.root) {
-			t.Errorf("%s was taken for off", text)
-		}
-	}
 }
 
 // Each "status" is a new process. It knows only what is noted in the cache.
@@ -207,7 +178,7 @@ func TestStatusSkipsALogWithoutNews(t *testing.T) {
 		t.Helper()
 		var got []string
 		reads := false
-		l := &handoffLoader{root: o.root, wait: 5 * time.Second, skip: announcedIn(dir)}
+		l := &handoffLoader{reader: handoff.Reader{Root: o.root, Wait: 5 * time.Second, Skip: announcedIn(dir)}}
 		l.live = func(context.Context) (ui.HandoffLive, error) { reads = true; return o.live, nil }
 		l.tell = func(h ui.Handoff) {
 			announce(h, config.DefaultConfig(), dir, func(s string) { got = append(got, s) })

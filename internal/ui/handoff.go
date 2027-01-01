@@ -23,7 +23,7 @@ type Handoff struct {
 type HandoffNews struct {
 	Project string // ID
 	Last    uint64 // the last sequence in the log
-	Print   string // as in HandoffProject
+	Print   string // as in handoff.Snapshot
 	Events  []HandoffEvent
 }
 
@@ -144,16 +144,6 @@ func (i HandoffItem) word() string {
 // Key tells the items of a session apart, also after the next look.
 func (i HandoffItem) Key() string { return i.Link + i.Task }
 
-// HandoffProject is one mailbox as it was read.
-type HandoffProject struct {
-	ID    string
-	Path  string
-	State *handoff.State // the last one that could be read, or nil
-	Store *handoff.Store
-	Print string // tells this state of the log from later ones, "" if nothing does
-	Err   error  // why there is no newer one
-}
-
 // HandoffLive is what tmux looks like now.
 type HandoffLive struct {
 	Server   string
@@ -161,10 +151,10 @@ type HandoffLive struct {
 }
 
 // NewHandoff works out what to show.
-func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
+func NewHandoff(projects []handoff.Snapshot, live HandoffLive) Handoff {
 	h := Handoff{Rows: map[string]HandoffRow{}}
 	for _, p := range projects {
-		if why := p.trouble(); why != "" {
+		if why := trouble(p); why != "" {
 			name := filepath.Base(strings.TrimSuffix(p.Path, "/.git"))
 			h.Notices = append(h.Notices, fmt.Sprintf("Handoff in %s: %s", oneLine(name), why))
 		}
@@ -172,7 +162,7 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 			continue
 		}
 		if p.Err == nil {
-			h.News = append(h.News, p.news(live))
+			h.News = append(h.News, news(p, live))
 		}
 		links := p.State.Links()
 		versions := map[string]version{}
@@ -194,7 +184,7 @@ func NewHandoff(projects []HandoffProject, live HandoffLive) Handoff {
 	return h
 }
 
-func (p HandoffProject) news(live HandoffLive) HandoffNews {
+func news(p handoff.Snapshot, live HandoffLive) HandoffNews {
 	news := HandoffNews{Project: p.ID, Print: p.Print}
 	for _, r := range p.State.Records {
 		news.Last = max(news.Last, r.Seq)
@@ -221,7 +211,7 @@ func (p HandoffProject) news(live HandoffLive) HandoffNews {
 
 // trouble says in a few words what is wrong with the mailbox. The error itself
 // is not shown: it may hold the name of a file that someone else chose.
-func (p HandoffProject) trouble() string {
+func trouble(p handoff.Snapshot) string {
 	why := ""
 	switch {
 	case errors.Is(p.Err, handoff.ErrBusy):

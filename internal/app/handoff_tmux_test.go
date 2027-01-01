@@ -58,7 +58,7 @@ esac
 			client, err := tmux.NewClient()
 			check(t, err)
 			loader := newHandoffLoader(client)
-			loader.root = o.root
+			loader.reader.Root = o.root
 			var news []ui.HandoffNews
 			loader.tell = func(h ui.Handoff) { news = h.News }
 			start := o.model(120, 30).(Model)

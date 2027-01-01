@@ -27,7 +27,7 @@ type benchWorld struct {
 }
 
 func (w *benchWorld) loader() *handoffLoader {
-	return &handoffLoader{root: w.root, wait: time.Minute, live: func(context.Context) (ui.HandoffLive, error) { return w.live, nil }}
+	return &handoffLoader{reader: handoff.Reader{Root: w.root, Wait: time.Minute}, live: func(context.Context) (ui.HandoffLive, error) { return w.live, nil }}
 }
 
 // newBenchWorld fills each log with whole tasks: a design, its approval, the
@@ -193,6 +193,6 @@ func ageBy(tb testing.TB, root string, by time.Duration) {
 func statusLook(w *benchWorld, dir string) {
 	l := w.loader()
 	l.tell = func(h ui.Handoff) { announce(h, config.DefaultConfig(), dir, func(string) {}) }
-	l.skip = announcedIn(dir)
+	l.reader.Skip = announcedIn(dir)
 	l.load(context.Background(), w.sessions)
 }
