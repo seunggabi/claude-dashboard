@@ -57,14 +57,26 @@ To change a design, save the whole text again behind the ID of the version befor
 
 ## 2. Let the user approve it
 
-Show the user the design and its ID, and wait. The user approves in their own terminal:
+Show the user the design and its ID, with the command to approve it. The user runs that in
+their own terminal:
 
 ```sh
 agent9s handoff design approve 6rcca7bmz55kpzsm
 ```
 
-Only if the user tells you in this conversation to approve this version, run the same
-command with `--told-by-user`.
+Then wait for it yourself. The user does not come back to tell you:
+
+```sh
+agent9s handoff design wait 6rcca7bmz55kpzsm
+```
+
+It waits for 90 seconds. Exit code 3 means that it is not approved yet: run it again. When
+it prints `Approved: 6rcca7bmz55kpzsm`, go on with step 3 at once. Exit code 6 means that
+there is a newer version, which the message names: only that one can be approved. If the user
+asks for a change instead, save a new version and wait for that one.
+
+Only if the user tells you in this conversation to approve this version, run `design approve`
+yourself with `--told-by-user`.
 
 ## 3. Send it
 

@@ -84,7 +84,7 @@ a9p -- "Add a --json option to status"   # the task comes after --
 ```mermaid
 flowchart LR
     A["You: a9p with the task"] --> B["Codex writes a design"]
-    B --> C["You: read and approve it"]
+    B --> C["You: a9h design review"]
     C --> D["Claude does the work"]
     D --> E["Codex reviews"]
     E -->|asks for changes| D
@@ -96,22 +96,20 @@ flowchart LR
 The yellow steps are yours:
 
 1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one. If one of the two sessions was running already, `a9p` prints an instruction: write it to that session yourself.
-2. **Approve.** Codex tells you the ID of its design. Leave it with `Ctrl+B d` and run, outside tmux again, with your ID in place of this example:
+2. **Approve.** When the design is there, leave Codex with `Ctrl+B d` (`a9p --detach` does not open it at all) and run, outside tmux again:
 
    ```bash
-   a9h design show 6rcca7bmz55kpzsm
-   a9h design approve 6rcca7bmz55kpzsm
+   a9h design review
    ```
 
-   Open Codex again (`enter` in `a9`) and tell it that the design is approved. It sends the task to Claude.
-3. **Commit.** `a9h task list` shows the open tasks with their IDs. Note the ID: a finished task is not in that list any more, but `task show` still finds it (again an example ID):
+   It shows the whole design and asks; only `y` approves. That is all: Codex waits for your approval and sends the task to Claude.
+3. **Commit.** This shows at any time what waits for you, what the agents do and what is finished:
 
    ```bash
-   a9h task list
-   a9h task show 4yhum2p2lm7niw6a
+   a9h next
    ```
 
-   When it says `done`, the changes are in your checkout. Look at them and commit them yourself.
+   When the task is `done`, the changes are in your checkout. Look at them and commit them yourself.
 
 Good to know:
 

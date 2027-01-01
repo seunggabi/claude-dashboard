@@ -377,6 +377,11 @@ task, whose ID both sides use.
   tasks), at most a second late even if the mailbox is locked; with 130 on Ctrl-C;
   and with 4 when handoff is turned off or the last open link of the session is
   closed.
+- **Waiting for an approval:** a designer session waits with `design wait` until one version
+  is approved. Like the other waits it only reads, and has their time limit and exit codes:
+  approving and sending stay commands of their own. It ends with exit code 6 when the
+  version is not approved and a newer one exists, and with 4 when handoff is turned off or
+  the last open link of the session is closed.
 - **Accepting:** the implementer starts a task with a record of kind `task.accept`,
   over an active link, while the task is `sent` or `interrupted`. That is decided
   under the lock: of several processes, also of one session, one starts and the
@@ -679,6 +684,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   | `design template`, `show [<version>]`, `diff <old> <new>` | yes | yes | yes |
   | `design save [<previous>] [--attach <file>]... [--key <key>]`, text on stdin | yes | yes | no |
   | `design approve <version>` | yes | with `--told-by-user` | no |
+  | `design review` | yes, on a terminal | no | no |
+  | `design wait <version> [--timeout <time>]` | no | yes | no |
   | `design preview <version> [<target>]` | yes | yes | no |
   | `design send <version> [<target>]` | no | yes | no |
 
@@ -687,6 +694,22 @@ setup and before stdin is drained, because designs may arrive on stdin.
   `approve` and `preview` print the number of done conditions
   (`condition_count`): compare it with the text, because a code block outside a list
   that is not closed can hide some.
+- **Next step:** the text of `design show`, `design approve`, `design review`, `design wait` and `task list`
+  ends with the command that follows. A command that only the other role can run is not
+  shown to the user. It is made of fixed words and IDs, comes after a line with the
+  version ID that ends the design, and is not in the JSON output.
+  A session that cannot act gets none. The designer is given the preview only over links that
+  deliver, with the ID of each when several are open, and otherwise the reason.
+- **Review:** `design review` lists the designs whose newest version is not approved, shows
+  the whole text of one and asks. It needs a terminal and has no `--json`. Only a typed `y` or
+  `yes` approves, and exactly the version that was shown: whether it is still the newest one
+  is decided under the lock, as for `design approve`. Enter, the end of the input and
+  everything else approve nothing.
+- **Overview:** `next` is for every caller. It shows what needs the user (designs that are not
+  approved, tasks that are blocked, stopped or damaged, links that deliver nothing and
+  sessions that have ended), what the agents do, and the last three finished tasks. It writes
+  nothing and marks nothing as read. When tmux does not answer, no session is taken for
+  ended.
 - **Tasks:**
 
   | Command | User | Implementer | Others |

@@ -144,7 +144,7 @@ func TestAliasesInZsh(t *testing.T) {
 		}
 		switch words[0] {
 		case "pair":
-			task, dryRun, err := parsePairArgs(words[1:])
+			task, dryRun, _, err := parsePairArgs(words[1:])
 			if err != nil || task != strings.Join(tt.want.Rest, " ") || dryRun != tt.want.DryRun {
 				t.Errorf("%s: task %q, dry run %v, %v", tt.line, task, dryRun, err)
 			}

@@ -52,6 +52,8 @@ exec '`+real+`' "$@"
 	}{
 		{"", "", []string{"sessions"}, nil},
 		{"impl", "", []string{"whoami"}, nil},
+		{"", "", []string{"next"}, nil},
+		{"design", "", []string{"next"}, nil},
 		{"loose", "", []string{"inbox", "list"}, nil},
 		{"impl", "", []string{"inbox", "list"}, nil},
 		{"impl", "a\nb", []string{"task", "progress", going}, nil},
