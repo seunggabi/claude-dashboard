@@ -89,9 +89,6 @@ func runNext(in invocation) (result, error) {
 		if o.WaitingSince != nil {
 			item.Step += ", waiting for " + max(0, time.Since(*o.WaitingSince)).Truncate(time.Second).String()
 		}
-		if t.State.Final() {
-			item.Step = "a record is damaged: see what is missing before you use the changes"
-		}
 		needed := o.needsUser()
 		for _, p := range []handoff.Party{t.Designer, t.Assignee} {
 			// Nobody has to be there for a task that is over, nor Claude for a review.

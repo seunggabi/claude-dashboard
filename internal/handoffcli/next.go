@@ -59,6 +59,10 @@ func writeDesignStep(w io.Writer, in invocation, st *handoff.State, v handoff.De
 		return
 	}
 	if t, sent, err := st.SentTask(v); err == nil && sent {
+		if o := newOpenTask(t); t.Damaged {
+			fmt.Fprintf(w, "It was sent as task %s, but %s:\n  %s\n", t.ID, o.step(), o.lookAt())
+			return
+		}
 		step(fmt.Sprintf("It was sent as task %s, which is %s", t.ID, t.State), "task show ", t.ID)
 		return
 	}
@@ -104,7 +108,10 @@ func writeSendStep(w io.Writer, in invocation, st *handoff.State, who actor, id 
 
 // step says who does what next on the task.
 func (t openTask) step() string {
-	if t.Damaged {
+	switch {
+	case t.Damaged && t.State.Final():
+		return "a record is damaged: see what is missing before you use the changes"
+	case t.Damaged:
 		return "a record is damaged: it cannot go on"
 	}
 	if t.WaitingSince != nil {

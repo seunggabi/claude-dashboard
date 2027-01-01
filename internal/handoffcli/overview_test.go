@@ -243,6 +243,14 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	if item := find(done, "YOUR TURN", "damaged"); item.State != "done" || !strings.Contains(item.Command, "task history") || strings.Contains(item.Step, "commit") {
 		t.Errorf("got %+v", item)
 	}
+	version, err := st.TaskVersion(done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := plain(t, "design", "show", version)
+	if _, step, _ := strings.Cut(text, ": end of the design\n"); !strings.Contains(step, "a record is damaged") || !strings.Contains(step, "agent9s handoff task history "+done) || strings.Contains(step, "is done") {
+		t.Errorf("design show hides the damage:\n%s", step)
+	}
 }
 
 // The project is shown as the directory that the user knows. Its key and JSON stay.
