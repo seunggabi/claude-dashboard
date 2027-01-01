@@ -473,20 +473,12 @@ func buildProcChildren(table monitor.ProcessTable) map[string][]tmux.ProcEntry {
 	return tmux.BuildProcChildren(entries)
 }
 
-// extractProject derives project name from session name or path.
+// extractProject returns the name of the directory of the session, or, when that is
+// not known, the session name without its prefix.
 func extractProject(name, path string) string {
-	// If session has cd- prefix, use the rest as project name
-	if strings.HasPrefix(name, SessionPrefix) {
-		return strings.TrimPrefix(name, SessionPrefix)
+	parts := strings.Split(strings.TrimRight(path, "/"), "/")
+	if dir := parts[len(parts)-1]; dir != "" {
+		return dir
 	}
-
-	// Use last directory component of path
-	if path != "" {
-		parts := strings.Split(strings.TrimRight(path, "/"), "/")
-		if len(parts) > 0 {
-			return parts[len(parts)-1]
-		}
-	}
-
-	return name
+	return strings.TrimPrefix(name, SessionPrefix)
 }

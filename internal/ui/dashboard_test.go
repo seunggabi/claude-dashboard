@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // ---------------------------------------------------------------------------
@@ -183,5 +185,25 @@ func TestTruncatePathTableDriven(t *testing.T) {
 				t.Errorf("truncatePath(%q, %d): %s, got %q", tc.input, tc.maxLen, tc.desc, got)
 			}
 		})
+	}
+}
+
+// A finished task is left out of the list, but not that one of its records is damaged,
+// also when another task or a link without one stands for the row.
+func TestTaskCellNamesDamageOfAFinishedTask(t *testing.T) {
+	damaged := HandoffItem{Link: "a", Task: "1", State: handoff.StateDone, Damaged: true}
+	for name, items := range map[string][]HandoffItem{
+		"alone":             {damaged},
+		"behind a finished": {{Link: "a", Task: "2", State: handoff.StateRejected}, damaged},
+		"behind a link":     {{Link: "b"}, damaged},
+	} {
+		if got := (HandoffRow{Items: items}).task(AllTasks); got != "damaged" {
+			t.Errorf("%s: TASK is %q", name, got)
+		}
+	}
+	// Work that goes on still comes first.
+	items := []HandoffItem{{Link: "a", Task: "2", State: handoff.StateAccepted}, damaged}
+	if got := (HandoffRow{Items: items}).task(AllTasks); got != "working" {
+		t.Errorf("TASK is %q", got)
 	}
 }

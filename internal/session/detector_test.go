@@ -13,17 +13,18 @@ import (
 // extractProject — pure function, no external dependencies
 // ---------------------------------------------------------------------------
 
-func TestExtractProject_sessionWithCdPrefixReturnsTrimmedName(t *testing.T) {
-	result := extractProject("cd-myproject", "/some/path")
+func TestExtractProject_unknownDirectoryUsesNameWithoutPrefix(t *testing.T) {
+	result := extractProject("cd-myproject", "")
 	if result != "myproject" {
 		t.Errorf("expected %q, got %q", "myproject", result)
 	}
 }
 
-func TestExtractProject_cdPrefixTakesPriorityOverPath(t *testing.T) {
-	result := extractProject("cd-frontend", "/home/user/backend")
-	if result != "frontend" {
-		t.Errorf("expected %q (from name), got %q", "frontend", result)
+// ~/api with a session cd-review belongs to api, not to review.
+func TestExtractProject_directoryTakesPriorityOverName(t *testing.T) {
+	result := extractProject("cd-review", "/home/user/api")
+	if result != "api" {
+		t.Errorf("expected %q (from the directory), got %q", "api", result)
 	}
 }
 
@@ -49,14 +50,10 @@ func TestExtractProject_emptyPathFallsBackToName(t *testing.T) {
 }
 
 func TestExtractProject_rootPathFallsBackToName(t *testing.T) {
-	// strings.Split("/", "/") gives ["", ""] — len > 0 but last component is ""
-	// The function should still return something meaningful.
 	result := extractProject("root-session", "/")
-	// "/" -> TrimRight -> "" -> Split by "/" -> [""] -> last = ""
-	// So result will be "" which falls to name? No — the function checks `path != ""`
-	// and path "/" is not empty. The trimmed path is "" from TrimRight, so Split gives [""].
-	// last element is "" which is returned. This is edge-case behaviour we document via test.
-	_ = result // behaviour depends on empty string being returned; just ensure no panic
+	if result != "root-session" {
+		t.Errorf("expected the name, got %q", result)
+	}
 }
 
 func TestExtractProject_deepNestedPath(t *testing.T) {
@@ -68,7 +65,7 @@ func TestExtractProject_deepNestedPath(t *testing.T) {
 
 func TestExtractProject_cdPrefixOnlyReturnsEmptyString(t *testing.T) {
 	// "cd-" prefix with no suffix after trimming
-	result := extractProject("cd-", "/some/path")
+	result := extractProject("cd-", "")
 	if result != "" {
 		t.Errorf("expected empty string for 'cd-' with nothing after prefix, got %q", result)
 	}
@@ -87,7 +84,7 @@ func TestExtractProject_tableTestCases(t *testing.T) {
 		path     string
 		expected string
 	}{
-		{"cd prefix simple", "cd-app", "/x/y", "app"},
+		{"cd prefix simple", "cd-app", "/x/y", "y"},
 		{"cd prefix deep path", "cd-dashboard", "/home/user/projects/dashboard", "dashboard"},
 		{"no prefix with path", "mysession", "/var/www/html", "html"},
 		{"no prefix empty path", "fallback", "", "fallback"},

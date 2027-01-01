@@ -92,12 +92,19 @@ func (r HandoffRow) partner(filter TaskFilter) string {
 }
 
 // task is the state of the most urgent task, or of the one that the list is
-// filtered by. Tasks that are over are only in the detail view.
+// filtered by. Tasks that are over are only in the detail view, but damage to one
+// of them is named here too.
 func (r HandoffRow) task(filter TaskFilter) string {
-	if len(r.Items) == 0 || r.First(filter).State.Final() {
+	if len(r.Items) == 0 {
 		return ""
 	}
-	return r.First(filter).word()
+	if first := r.First(filter); !first.State.Final() && first.word() != "" {
+		return first.word()
+	}
+	if slices.ContainsFunc(r.Items, func(i HandoffItem) bool { return i.Damaged }) {
+		return "damaged"
+	}
+	return ""
 }
 
 func (r HandoffRow) unread() string {

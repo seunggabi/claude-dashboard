@@ -136,28 +136,44 @@ func readSmall(path string) (string, error) {
 // isBare reports whether the configuration of a git directory says that it has no
 // checkout. With extensions.worktreeConfig, git keeps that in config.worktree.
 func isBare(gitDir string) bool {
-	value := ""
-	for _, name := range []string{"config", "config.worktree"} {
-		if config, err := readSmall(filepath.Join(gitDir, name)); err == nil {
-			value = cmp.Or(coreValue(config, "bare"), value)
+	isTrue := func(value string) bool {
+		// A comment may follow the value.
+		if i := strings.IndexAny(value, "#;"); i >= 0 {
+			value = strings.TrimSpace(value[:i])
+		}
+		return slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+	}
+	config, err := readSmall(filepath.Join(gitDir, "config"))
+	if err != nil {
+		config = ""
+	}
+	value := coreValue(config, "bare")
+	if isTrue(configValue(config, "extensions", "worktreeConfig")) {
+		if worktree, err := readSmall(filepath.Join(gitDir, "config.worktree")); err == nil {
+			value = cmp.Or(coreValue(worktree, "bare"), value)
 		}
 	}
-	return slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+	return isTrue(value)
 }
 
 // coreValue returns a value of the section core of a git configuration, or "".
 // Includes are not followed.
 func coreValue(config, name string) string {
+	return configValue(config, "core", name)
+}
+
+// configValue is coreValue for any section without a subsection.
+func configValue(config, section, name string) string {
 	var value string
-	inCore := false
+	inSection := false
 	for _, line := range strings.Split(config, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			inCore = strings.EqualFold(line, "[core]")
+			inSection = strings.EqualFold(line, "["+section+"]")
 			continue
 		}
 		key, raw, ok := strings.Cut(line, "=")
-		if inCore && ok && strings.EqualFold(strings.TrimSpace(key), name) {
+		if inSection && ok && strings.EqualFold(strings.TrimSpace(key), name) {
 			value = unquote(strings.TrimSpace(raw))
 		}
 	}
