@@ -1,10 +1,12 @@
 # Prepares a throwaway environment for recording demo/demo.gif.
 # Sourced by demo.tape from the repository root; not meant to be run directly.
 
-. demo/env.sh || return 1
+# 140, so that the popup has the 124 columns that the list needs to show the CLI. The name
+# column is 10 wide then, so the names are short.
+. demo/env.sh && demo_columns 140 && demo_tmux || return 1
 
-mkdir -p "$HOME/code/api-server/internal/auth" "$HOME/code/web-app" "$HOME/code/infra" "$HOME/code/payments"
-cat > "$HOME/code/api-server/internal/auth/login.go" <<'END'
+mkdir -p "$HOME/api/internal/auth" "$HOME/web" "$HOME/pay"
+cat > "$HOME/api/internal/auth/login.go" <<'END'
 package auth
 
 import "net/http"
@@ -19,13 +21,12 @@ func Login(w http.ResponseWriter, r *http.Request) {
 	start(w, user)
 }
 END
-demo_repo "$HOME/code/api-server" feat/rate-limit
-demo_repo "$HOME/code/web-app" feat/settings-forms
-demo_repo "$HOME/code/infra" main
-demo_repo "$HOME/code/payments" fix/retry
+demo_repo "$HOME/api" feat/rate-limit
+demo_repo "$HOME/web" feat/settings
+demo_repo "$HOME/pay" fix/retry
 
 # Uncommitted work for the git changes view (g): a changed file and a new one.
-cat > "$HOME/code/api-server/internal/auth/login.go" <<'END'
+cat > "$HOME/api/internal/auth/login.go" <<'END'
 package auth
 
 import "net/http"
@@ -44,14 +45,10 @@ func Login(w http.ResponseWriter, r *http.Request) {
 	start(w, user)
 }
 END
-printf 'package auth\n' > "$HOME/code/api-server/internal/auth/limit.go"
+printf 'package auth\n' > "$HOME/api/internal/auth/limit.go"
 
-tmux new-session -d -s cd-api-server -c "$HOME/code/api-server" "claude working"
-tmux new-session -d -s cd-web-app -c "$HOME/code/web-app" "claude waiting"
-tmux new-session -d -s cd-infra -c "$HOME/code/infra" "claude idle"
-tmux new-session -d -s cd-payments -c "$HOME/code/payments" "codex working"
-
-agent9s setup >/dev/null 2>&1
+tmux new-session -d -s cd-web -c "$HOME/web" "claude waiting"
+tmux new-session -d -s cd-pay -c "$HOME/pay" "codex working"
 
 # Conversation logs for the overview view (o). Claude Code names the log
 # directory after the working directory with every non-alphanumeric
@@ -61,15 +58,15 @@ demo_log() {
   mkdir -p "$dir"
   printf '%s\n' "${@:2}" > "$dir/demo.jsonl"
 }
-demo_log "$HOME/code/api-server" \
+demo_log "$HOME/api" \
   '{"type":"user","message":{"role":"user","content":"Add rate limiting to the login endpoint"}}' \
   '{"type":"ai-title","aiTitle":"Rate limit the login endpoint"}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read the auth middleware","status":"completed"},{"content":"Add a token bucket per IP","status":"in_progress"},{"content":"Write tests for 429 responses","status":"pending"}]}}]}}'
-demo_log "$HOME/code/web-app" \
+demo_log "$HOME/web" \
   '{"type":"user","message":{"role":"user","content":"Migrate the settings page to the new form library"}}' \
   '{"type":"ai-title","aiTitle":"Migrate settings page forms"}' \
   '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Replace the profile form","status":"completed"},{"content":"Replace the billing form","status":"completed"},{"content":"Remove the old form library","status":"pending"}]}}]}}'
 
-cd "$HOME/code"
+cd "$HOME/api"
 PS1='$ '
 echo "demo ready"
