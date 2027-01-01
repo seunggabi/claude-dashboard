@@ -51,8 +51,8 @@ The text without an option stays as it is.
 \`\`\`
 END
   version="$(printf '%s\n' "$out" | sed -n 's/^ID: \([a-z0-9]*\),.*/\1/p')"
-  printf '\nRead the design and approve it in your own terminal:\n\n  agent9s handoff design approve %s\n\nIs it approved?\n\n> ' "$version"
-  read -r _
+  printf '\nThe design %s is ready. Read and approve it in your own terminal:\n\n  agent9s handoff design approve %s\n' "$version" "$version"
+  until ran 1 agent9s handoff design wait "$version"; do [ $? = 3 ] || stuck; done
 
   ran 1 agent9s handoff design preview "$version" || stuck
   ran 1 agent9s handoff design send "$version" || stuck
@@ -86,7 +86,6 @@ implementer() {
     task="$(printf '%s\n' "$out" | sed -n 's/^Task \([a-z0-9]*\) from .*/\1/p')"
     ran 12 agent9s handoff task show "$task" || stuck
     ran 2 agent9s handoff task accept "$task" || stuck
-    sleep 1
     cat > status <<'END'
 #!/bin/sh
 # Prints the state of the app.
