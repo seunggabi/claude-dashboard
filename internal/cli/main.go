@@ -54,7 +54,7 @@ func Main(v string) {
 	noteMissingCommand()
 	app.Version = version
 	session.SessionPrefix = config.Load().SessionPrefix
-	// Before the drain and first-run setup: handoff may read text on stdin.
+	// Before the first-run setup: handoff may read text on stdin.
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(handoffcli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -74,7 +74,6 @@ func Main(v string) {
 		}
 		os.Exit(0)
 	}
-	app.DrainStdin()
 
 	// A dry run changes nothing, so it skips the startup chores as well.
 	dryRun := false
@@ -383,6 +382,7 @@ func runAutoSetup() {
 	if !isInteractive() {
 		return
 	}
+	app.DrainStdin() // what the terminal sent is no answer to the question
 
 	fmt.Println("📦 First run: agent9s can integrate with tmux (optional).")
 	fmt.Println()

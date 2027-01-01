@@ -1105,7 +1105,7 @@ func cleanDA1(target string) {
 }
 
 // DrainStdin reads and discards any pending data on stdin (e.g. DA1 response).
-// Exported so main.go can call it at startup.
+// It waits for it, so call it only before a screen or a question.
 func DrainStdin() {
 	fd := int(os.Stdin.Fd())
 	_ = syscall.SetNonblock(fd, true)
@@ -1280,7 +1280,7 @@ func computeStatusSummary() string {
 	// The other status lines wait for this one, see StatusSummary.
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
-	sessions, err := session.NewManager(client).List(ctx)
+	sessions, err := session.NewManager(client).ListBrief(ctx)
 	if err != nil && !errors.Is(err, session.ErrNoProcesses) {
 		return ""
 	}

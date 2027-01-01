@@ -49,7 +49,7 @@ case "$*" in
 *@cd_instance*) cat "$BIN/ids" ;;
 *list-sessions*) cat "$BIN/raw" ;;
 *display-message*) echo ` + testServer + ` ;;
-*list-panes*) echo '1 999999' ;;
+*list-panes*) printf '$0 1 999999 zsh\n$1 1 999999 zsh\n' ;;
 esac
 `,
 			} {
@@ -83,7 +83,7 @@ esac
 			refresh()
 			calls, err := os.ReadFile(filepath.Join(bin, "calls"))
 			check(t, err)
-			if n := strings.Count(string(calls), "\n"); n != 7 { // the sessions, the server, the IDs, and two for each session
+			if n := strings.Count(string(calls), "\n"); n != 6 { // the sessions, the panes, the server, the IDs, and one for each session
 				t.Errorf("%d calls for a refresh:\n%s", n, calls)
 			}
 
@@ -127,8 +127,7 @@ func TestTheSelectedSessionStaysTheOneToKill(t *testing.T) {
 	[ -e "$BIN/ended" ] || printf 'N|$0|work\n'
 	printf 'N|$1|cd-b\nN|$2|cd-c\n'
 	for n in 0 1 2; do printf 'S|$%s|1700000000|0|1|1700000000||/\n' $n; done ;;
-*list-panes*'$0'*) [ ! -e "$BIN/fail" ] || exit 1; echo '1 100' ;;
-*list-panes*) echo '1 999' ;;
+*list-panes*) [ ! -e "$BIN/fail" ] || exit 1; printf '$0 1 100 codex\n$1 1 999 zsh\n$2 1 999 zsh\n' ;;
 *kill-session*) echo "$*" >> "$BIN/killed"; echo killed ;;
 esac
 `,

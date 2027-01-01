@@ -26,9 +26,7 @@ echo 'PID PPID TTY %CPU %MEM ARGS
 		"tmux": `case "$*" in
 *list-sessions*) printf 'N|$0|work\nN|$1|cd-a\nN|$2|shell\n'
 	for n in 0 1 2; do printf 'S|$%s|1700000000|0|1|1700000000||/\n' $n; done ;;
-*pane_current_command*) echo '900 zsh' ;;
-*'list-panes -s -t $0'*) echo '1 100' ;;
-*list-panes*) echo '1 999' ;;
+*'list-panes -a'*) printf '$0 1 100 codex\n$1 1 999 zsh\n$2 1 999 zsh\n' ;;
 esac
 `,
 	} {

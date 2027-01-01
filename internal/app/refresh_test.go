@@ -32,7 +32,7 @@ func slowModel(t *testing.T, script string) (m Model, log string) {
 		"ps": script + "\necho 'PID PPID TTY %CPU %MEM ARGS'\n",
 		"tmux": `case "$*" in
 *list-sessions*) printf 'N|$0|cd-a\nS|$0|1700000000|0|1|1700000000||/\n' ;;
-*list-panes*) echo '1 999999' ;;
+*list-panes*) echo '$0 1 999999 zsh' ;;
 esac
 `,
 	} {

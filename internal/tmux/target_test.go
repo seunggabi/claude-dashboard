@@ -107,13 +107,6 @@ func TestShorterNameDoesNotReachLongerSession(t *testing.T) {
 	if got, err := c.PanePIDs(ctx, target("cd-k2")); err == nil || len(got) != 0 {
 		t.Errorf("pane PIDs of a missing session = %v", got)
 	}
-	children := map[string][]ProcEntry{pid: {{PID: "999999999", Args: "claude"}}}
-	if got, err := c.HasClaudeProcess(ctx, target("cd-k2"), children); got || err == nil {
-		t.Errorf("claude process of a missing session: %v, %v", got, err)
-	}
-	if got, err := c.HasClaudeProcess(ctx, target("cd-k22"), children); !got || err != nil {
-		t.Errorf("no claude process: %v, %v", got, err)
-	}
 	if got := names(run); !slices.Equal(got, []string{"cd-k22"}) {
 		t.Fatalf("sessions = %q", got)
 	}
@@ -346,5 +339,71 @@ exit 1
 	}
 	if err := (&Client{tmuxPath: fake}).KillSession(context.Background(), "$1", time.Unix(1700000000, 0), 0); !errors.Is(err, ErrSessionEnded) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// One call for all sessions says what a call for each of them says.
+func TestPanesOfAllSessions(t *testing.T) {
+	run := newServer(t)
+	c := testClient(t)
+	ctx := context.Background()
+	run("new-session", "-d", "-s", "two", "exec sleep 600")
+	run("split-window", "-d", "-t", "=two:", "exec sleep 601")
+	run("new-window", "-t", "=two:", "exec sleep 602") // the active one, listed last
+	run("split-window", "-t", "=two:", "exec sleep 603")
+	run("new-session", "-d", "-s", "grouped", "-t", "=two")
+	run("select-window", "-t", "=grouped:0")
+	run("new-session", "-d", "-s", "a b|c", "exec sleep 604")
+
+	// A new pane runs tmux and a shell for a moment.
+	for range 100 {
+		if strings.Count(run("list-panes", "-a", "-F", "#{pane_current_command}"), "sleep") == 9 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	all, err := c.Panes(ctx, "")
+	if err != nil || len(all) != 3 {
+		t.Fatalf("panes = %v, %v", all, err)
+	}
+	for id, panes := range all {
+		if one, err := c.Panes(ctx, id); err != nil || len(one) != 1 || !slices.Equal(one[id], panes) {
+			t.Errorf("%s: asked for alone %v, want %v, %v", id, one, panes, err)
+		}
+		var pids, active []string
+		for _, p := range panes {
+			pids = append(pids, p.PID)
+			if p.Active {
+				active = append(active, p.PID+" "+p.Command)
+			}
+		}
+		if want, err := c.PanePIDs(ctx, id); err != nil || !slices.Equal(pids, want) {
+			t.Errorf("%s: PIDs %v, want %v, %v", id, pids, want, err)
+		}
+		if want := run("list-panes", "-t", id, "-F", "#{pane_pid} #{pane_current_command}"); strings.Join(active, "\n") != want {
+			t.Errorf("%s: active window %q, want %q", id, active, want)
+		}
+	}
+	if slices.Equal(all["$0"], all["$1"]) {
+		t.Error("the grouped session has the active window of the other")
+	}
+}
+
+func TestHasClaudeProcess(t *testing.T) {
+	children := map[string][]ProcEntry{"1": {{PID: "9", Args: "claude"}}}
+	for _, tc := range []struct {
+		panes []Pane
+		want  bool
+	}{
+		{nil, false},
+		{[]Pane{{"1", "zsh", true}}, true},
+		{[]Pane{{"1", "zsh", false}}, false},
+		{[]Pane{{"2", "zsh", true}, {"1", "zsh", true}}, false}, // only the tree of the first
+		{[]Pane{{"2", "zsh", true}, {"3", "My Claude", true}}, true},
+		{[]Pane{{"2", "zsh", true}, {"3", "claude", false}}, false},
+	} {
+		if got := HasClaudeProcess(tc.panes, children); got != tc.want {
+			t.Errorf("%v: %v", tc.panes, got)
+		}
 	}
 }
