@@ -102,7 +102,7 @@ The yellow steps are yours:
    a9h design review
    ```
 
-   It shows the whole design and asks; only `y` approves. That is all: Codex waits for your approval and sends the task to Claude.
+   It shows the whole design and asks; only `y` or `yes` approves. That is all: Codex waits for your approval and sends the task to Claude.
 3. **Commit.** This shows at any time what waits for you, what the agents do and what is finished:
 
    ```bash

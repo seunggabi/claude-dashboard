@@ -103,7 +103,7 @@ a9h design review
 ```
 
 It shows the whole design and asks `[y/N]`; with several designs you choose one first. Only
-`y` approves, and exactly the version that was shown. If a newer one arrived meanwhile,
+`y` or `yes` approves, and exactly the version that was shown. If a newer one arrived meanwhile,
 nothing is approved. The same by hand, with the ID that Codex tells you:
 
 ```sh
