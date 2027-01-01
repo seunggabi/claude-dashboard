@@ -299,10 +299,14 @@ func TestPair_asksOnATerminal(t *testing.T) {
 		return strings.Count(screen, "[y/N]") == 2
 	})
 	terminal("send-keys", "y", "Enter")
-	until("codex is not opened", func() bool {
-		out, _ := s.tmux("list-clients", "-F", "#{session_name}")
-		return out == "cd-app-codex"
-	})
+	opened := func() {
+		t.Helper()
+		until("codex is not opened", func() bool {
+			out, _ := s.tmux("list-clients", "-F", "#{session_name}")
+			return out == "cd-app-codex"
+		})
+	}
+	opened()
 	s.waitForAgents(askPrompt, waitPrompt)
 	s.wantLinks(1)
 
@@ -333,4 +337,8 @@ func TestPair_asksOnATerminal(t *testing.T) {
 	terminal("respawn-pane", "-k", "-c", s.work, run+"read end")
 	shows("Another link is open")
 	shows("Press Enter to open cd-app-codex.")
+	// Nothing may still be starting when the cleanup removes HOME.
+	terminal("send-keys", "Enter")
+	opened()
+	s.waitForAgents(askPrompt, waitPrompt, waitPrompt, askPrompt, waitPrompt)
 }
