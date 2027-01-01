@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -48,6 +49,19 @@ type seen struct {
 	agent  string   // "" when it was not in the list
 	guess  bool     // agent is one, see Session.NoAgent
 	status Status
+	hung   time.Time // when a call for it last did not end, zero when the last one did
+}
+
+// hungAt is seen.hung after the calls for a session, with the hang of the refresh as
+// it is now and as it was before them. One that is not asked keeps its time.
+func hungAt(hung, before error, last time.Time) time.Time {
+	switch {
+	case hung == nil:
+		return time.Time{}
+	case before == nil:
+		return time.Now()
+	}
+	return last
 }
 
 // ErrNoProcesses comes with a list that was made without ps: a session outside tmux
@@ -114,7 +128,14 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 		// A call for one session that does not end: no more are made in this refresh,
 		// as each would take the same time.
 		var hung error
-		for _, raw := range raws {
+		// Those that hung are asked last, the latest one at the end, so that they do
+		// not keep the others from being read in every refresh.
+		order := slices.Clone(raws)
+		slices.SortStableFunc(order, func(a, b tmux.RawSession) int {
+			return last[sessionKey(a)].hung.Compare(last[sessionKey(b)].hung)
+		})
+		for _, raw := range order {
+			before := hung
 			// A call that fails says nothing about the session: it stays what it
 			// was. If it ended just now, the next list does not have it.
 			key := sessionKey(raw)
@@ -134,7 +155,7 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 			if !listed {
 				panePIDs = known.panes
 			}
-			now := seen{panes: panePIDs}
+			now := seen{panes: panePIDs, hung: hungAt(hung, before, known.hung)}
 			found[key] = now
 			agent := panesAgent(panePIDs, procTable, procChildren)
 			guess := false
@@ -169,6 +190,7 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 				status = known.status // not idle: idle sessions can be killed all at once
 			}
 			now.agent, now.guess, now.status = agent, guess, status
+			now.hung = hungAt(hung, before, known.hung)
 			found[key] = now
 
 			s := Session{
@@ -192,6 +214,12 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 			}
 			sessions = append(sessions, s)
 		}
+		// Back to the order of tmux.
+		at := map[string]int{}
+		for i, raw := range raws {
+			at[raw.ID] = i
+		}
+		slices.SortStableFunc(sessions, func(a, b Session) int { return cmp.Compare(at[a.ID], at[b.ID]) })
 	}
 
 	// Pane PIDs of the tmux sessions above, so their processes are not listed twice.
@@ -492,12 +520,30 @@ func buildProcChildren(table monitor.ProcessTable) map[string][]tmux.ProcEntry {
 	return tmux.BuildProcChildren(entries)
 }
 
+// resolvedHomes keeps what each HOME resolves to, so that a refresh does not ask
+// the file system for every session.
+var resolvedHomes sync.Map
+
+// resolveHome returns home without symbolic links, or home if that fails.
+func resolveHome(home string) string {
+	if real, ok := resolvedHomes.Load(home); ok {
+		return real.(string)
+	}
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		real = home
+	}
+	resolvedHomes.Store(home, real)
+	return real
+}
+
 // extractProject returns the name of the directory of the session, or, when that is
 // not known, the session name without its prefix. The home directory is "~": its
 // name is the account name.
 func extractProject(name, path string) string {
 	trimmed := strings.TrimRight(path, "/")
-	if home, err := os.UserHomeDir(); err == nil && trimmed != "" && trimmed == strings.TrimRight(home, "/") {
+	if home, err := os.UserHomeDir(); err == nil && trimmed != "" &&
+		(trimmed == strings.TrimRight(home, "/") || trimmed == strings.TrimRight(resolveHome(home), "/")) {
 		return "~"
 	}
 	parts := strings.Split(trimmed, "/")

@@ -298,6 +298,39 @@ func TestNoAnswer(t *testing.T) {
 		}
 	})
 
+	// A list that lacks a session, or the status of one, is not given as if it did not.
+	t.Run("a session hangs", func(t *testing.T) {
+		f := newFake(t)
+		lookTimeout = 8 * time.Second // longer than tmux gets for one call
+		f.program("tmux", `case "$*" in
+*'list-panes -a'*) exit 1 ;;
+*'list-panes -s -t $1'*) exec sleep 60 ;;
+*list-panes*) echo '$0 1 100 zsh'; exit ;;
+esac
+`+fakeTmux)
+		f.write("list", listing(row{name: "cd-api", path: "/w/api"}, row{name: "own", path: "/w/own"}))
+		c := f.connect()
+		var wg sync.WaitGroup
+		for tool, args := range all {
+			wg.Go(func() {
+				if text, failed := call(t, c, tool, args, nil); !failed || !strings.Contains(text, "did not answer in time") {
+					t.Errorf("%s: %s", tool, text)
+				}
+			})
+		}
+		wg.Wait()
+	})
+
+	t.Run("no screen", func(t *testing.T) {
+		f := newFake(t)
+		f.program("tmux", strings.Replace(fakeTmux, `cat "$D/screen"`, "exit 1", 1))
+		f.write("list", listing(row{name: "cd-api", quiet: time.Hour, path: "/w/api"}))
+		var counts countOutput
+		if text, failed := call(t, f.connect(), "session_counts", nil, &counts); failed || counts.Unknown != 1 || counts.Idle != 0 || counts.Total != 1 {
+			t.Errorf("session_counts: %s", text)
+		}
+	})
+
 	t.Run("fails", func(t *testing.T) {
 		f := newFake(t)
 		f.program("tmux", `echo "protocol version mismatch" >&2; exit 1`)
