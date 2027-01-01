@@ -193,10 +193,11 @@ func TestTruncatePathTableDriven(t *testing.T) {
 func TestTaskCellNamesDamageOfAFinishedTask(t *testing.T) {
 	damaged := HandoffItem{Link: "a", Task: "1", State: handoff.StateDone, Damaged: true}
 	for name, items := range map[string][]HandoffItem{
-		"alone":             {damaged},
-		"behind a finished": {{Link: "a", Task: "2", State: handoff.StateRejected}, damaged},
-		"behind a link":     {{Link: "b"}, damaged},
-		"behind a gone one": {{Link: "b", Trouble: "gone"}, damaged},
+		"alone":              {damaged},
+		"behind a finished":  {{Link: "a", Task: "2", State: handoff.StateRejected}, damaged},
+		"behind a link":      {{Link: "b"}, damaged},
+		"behind a gone one":  {{Link: "b", Trouble: "gone"}, damaged},
+		"behind a stateless": {{Link: "a", Task: "2"}, damaged},
 	} {
 		if got := (HandoffRow{Items: items}).task(AllTasks); got != "damaged" {
 			t.Errorf("%s: TASK is %q", name, got)

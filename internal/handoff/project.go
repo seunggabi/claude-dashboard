@@ -136,7 +136,7 @@ func readSmall(path string) (string, error) {
 
 // git takes a boolean written without a value as true. Only for isBare: a path
 // such as core.worktree stays unset then.
-var valueless = regexp.MustCompile(`(?im)^([ \t]*(?:bare|worktreeConfig))[ \t\r]*(?:[#;].*)?$`)
+var valueless = regexp.MustCompile(`(?im)^([ \t]*(?:bare|worktreeConfig))[ \t\r]*$`)
 
 // isBare reports whether the configuration of a git directory says that it has no
 // checkout. With extensions.worktreeConfig, git keeps that in config.worktree.

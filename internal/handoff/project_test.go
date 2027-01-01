@@ -273,7 +273,8 @@ func TestIsBareWithoutAValue(t *testing.T) {
 		want             bool
 	}{
 		"bare":                 {config: "[core]\n\tbare\n", want: true},
-		"with comment":         {config: "[core]\r\n\tBare # yes\r\n", want: true},
+		"with comment":         {config: "[core]\r\n\tBare # yes\r\n"},
+		"CRLF and case":        {config: "[core]\r\n\tBare\r\n", want: true},
 		"last line wins":       {config: "[core]\n\tbare\n\tbare = false\n"},
 		"other section":        {config: "[other]\n\tbare\n"},
 		"worktreeConfig":       {config: "[extensions]\n\tworktreeConfig\n", worktree: "[core]\n\tbare = true\n", want: true},
