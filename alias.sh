@@ -28,14 +28,15 @@ if [ ! -f "$RC_FILE" ]; then
   touch "$RC_FILE"
 fi
 
-# cdn starts claude, cxn starts codex, a9 opens the dashboard. Each is checked on
-# its own, so a rerun adds a9 for someone who already has cdn. A line this script
-# wrote before the rename is updated to agent9s; an alias of your own is left alone.
+# a9 opens the dashboard, a9c starts claude, a9x codex, a9p a linked pair and a9h
+# runs the handoff commands. Each is checked on its own, so a rerun adds the
+# missing ones. A line this script wrote before the rename is updated to agent9s;
+# an alias of your own is left alone. cdn and cxn are only updated, never added.
 #
-#   cxn                      codex in the current directory
-#   cxn k2                   the same, in a session named k2
-#   cxn k2 --path ~/foo      the name first, then other options
-#   cxn k2 -- "fix the bug"  the name, then a prompt for codex
+#   a9x                      codex in the current directory
+#   a9x k2                   the same, in a session named k2
+#   a9x k2 --path ~/foo      the name first, then other options
+#   a9x k2 -- "fix the bug"  the name, then a prompt for codex
 # Up to v0.27.1 the command is claude-dashboard. Later versions have both.
 COMMAND=agent9s
 if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/null 2>&1; then
@@ -43,7 +44,10 @@ if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/nul
 fi
 
 WRITE_FAILED=
-for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"; do
+READY=
+for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND" \
+  "a9c|$COMMAND new --cli claude" "a9x|$COMMAND new --cli codex" \
+  "a9p|$COMMAND pair" "a9h|$COMMAND handoff"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
   ALIAS_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "${ALIAS_DEF#*|}")"
@@ -72,6 +76,11 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"
     fi
   elif grep -qE "(^|[^[:alnum:]_])alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
+    grep -qxF "$ALIAS_LINE" "$RC_FILE" && READY="$READY $ALIAS_NAME"
+    continue
+  elif [ "$ALIAS_NAME" = cdn ] || [ "$ALIAS_NAME" = cxn ] ||
+    [ "$ALIAS_NAME $COMMAND" = "a9p claude-dashboard" ]; then
+    # claude-dashboard has no "pair".
     continue
   else
     printf '\n%s\n' "$ALIAS_LINE" >> "$RC_FILE" || {
@@ -82,9 +91,10 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"
     echo "Added $ALIAS_NAME alias to $RC_FILE"
   fi
 
+  READY="$READY $ALIAS_NAME"
   # Apply alias to current shell. The fish form is not valid here.
   eval "$ALIAS_LINE" 2>/dev/null || true
 done
-if [ -z "$WRITE_FAILED" ]; then
-  echo "cdn (claude), cxn (codex) and a9 (dashboard) are ready to use!"
+if [ -z "$WRITE_FAILED" ] && [ -n "$READY" ]; then
+  echo "Ready to use:$READY"
 fi

@@ -99,13 +99,16 @@ func TestAliasesInZsh(t *testing.T) {
 		want        app.NewOptions
 	}{
 		{"a9 status", "status", app.NewOptions{}},
-		{"cdn k2", "new|k2", app.NewOptions{Name: "k2"}},
-		{"cxn", "new|--cli|codex", app.NewOptions{Agent: "codex"}},
-		{"cxn k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
-		{"cxn k2 --path /tmp/x --model o3", "new|--cli|codex|k2|--path|/tmp/x|--model|o3",
+		{"a9c", "new|--cli|claude", app.NewOptions{Agent: "claude"}},
+		{"a9c k2", "new|--cli|claude|k2", app.NewOptions{Agent: "claude", Name: "k2"}},
+		{"a9x", "new|--cli|codex", app.NewOptions{Agent: "codex"}},
+		{"a9x k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
+		{"a9x k2 --path /tmp/x --model o3", "new|--cli|codex|k2|--path|/tmp/x|--model|o3",
 			app.NewOptions{Agent: "codex", Name: "k2", Path: "/tmp/x", Args: "--model o3"}},
-		{"cxn --name k2 -- 'fix the bug'", "new|--cli|codex|--name|k2|--|fix the bug",
+		{"a9x --name k2 -- 'fix the bug'", "new|--cli|codex|--name|k2|--|fix the bug",
 			app.NewOptions{Agent: "codex", Name: "k2", Rest: []string{"fix the bug"}}},
+		{"a9p -- 'add a flag'", "pair|--|add a flag", app.NewOptions{}},
+		{"a9h design show D1", "handoff|design|show|D1", app.NewOptions{}},
 	}
 	for _, tt := range tests {
 		// eval: zsh expands aliases while it reads a line, so the line must be
@@ -118,6 +121,16 @@ func TestAliasesInZsh(t *testing.T) {
 			t.Errorf("%s: got %q, %v; want %q", tt.line, words, err, tt.words)
 			continue
 		}
+		switch words[0] {
+		case "pair":
+			if task, _, err := parsePairArgs(words[1:]); err != nil || task != "add a flag" {
+				t.Errorf("%s: task %q, %v", tt.line, task, err)
+			}
+			continue
+		case "new":
+		default:
+			continue
+		}
 		got, err := parseNewArgs(words[1:])
 		if err != nil || got.Agent != tt.want.Agent || got.Name != tt.want.Name || got.Path != tt.want.Path ||
 			got.Args != tt.want.Args || strings.Join(got.Rest, "|") != strings.Join(tt.want.Rest, "|") {
@@ -126,30 +139,50 @@ func TestAliasesInZsh(t *testing.T) {
 	}
 }
 
-// alias.sh updates the lines it wrote before the rename, and only those. The rc
-// file is a symlink here, as in many dotfiles setups, and must stay one.
+// alias.sh adds the a9 aliases and updates the lines it wrote before the rename,
+// and only those. The rc file is a symlink here, as in many dotfiles setups, and
+// must stay one.
 func TestAliasUpdate(t *testing.T) {
 	const (
 		oldCdn = "alias cdn='claude-dashboard new'\n"
 		oldCxn = "alias cxn='claude-dashboard new --cli codex'\n"
 		newCdn = "alias cdn='agent9s new'\n"
 		newCxn = "alias cxn='agent9s new --cli codex'\n"
-		newA9  = "alias a9='agent9s'\n"
 		oldA9  = "alias a9='claude-dashboard'\n"
-		a9p    = "alias a9p='agent9s pair'\n" // must not pass for a9
-		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\nalias a9='ls'\n"
+		newA9  = "alias a9='agent9s'\n"
+		newA9c = "alias a9c='agent9s new --cli claude'\n"
+		newA9x = "alias a9x='agent9s new --cli codex'\n"
+		newA9p = "alias a9p='agent9s pair'\n"
+		newA9h = "alias a9h='agent9s handoff'\n"
+		other  = "alias a9z='ls'\n" // must not pass for a9
+		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\n" +
+			"alias a9='ls'\nalias a9c='ls'\nalias a9x='ls'\nalias a9p='ls'\nalias a9h='ls'\n"
+		fishA9s = "\nalias a9 'agent9s'\n\nalias a9c 'agent9s new --cli claude'\n\nalias a9x 'agent9s new --cli codex'\n" +
+			"\nalias a9p 'agent9s pair'\n\nalias a9h 'agent9s handoff'\n"
+		all = " a9 a9c a9x a9p a9h"
 	)
+	// What alias.sh appends: each line after an empty one.
+	added := func(lines ...string) string { return "\n" + strings.Join(lines, "\n") }
+	five := added(newA9, newA9c, newA9x, newA9p, newA9h)
+	fallback := strings.ReplaceAll(added(newA9, newA9c, newA9x, newA9h), "agent9s", "claude-dashboard")
 	tests := []struct {
-		name, shell, rc, command, before, after string
+		name, shell, rc, command, before, after, ready string
 	}{
-		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + oldA9 + "b=2\n", "a=1\n" + newCdn + newCxn + newA9 + "b=2\n"},
-		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn + a9p, newCdn + a9p + "\n" + newCxn + "\n" + newA9},
-		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + oldA9},
-		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + newA9},
-		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom},
+		{"new user zsh", "zsh", ".zshrc", "agent9s", "", five, all},
+		{"new user bash", "bash", ".bashrc", "agent9s", "", five, all},
+		{"new user fish", "fish", ".config/fish/config.fish", "agent9s", "", fishA9s, all},
+		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + oldA9 + "b=2\n",
+			"a=1\n" + newCdn + newCxn + newA9 + "b=2\n" + added(newA9c, newA9x, newA9p, newA9h), " cdn cxn" + all},
+		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn + other, newCdn + other + five, " cdn" + all},
+		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn,
+			oldCdn + oldCxn + fallback, " cdn cxn a9 a9c a9x a9h"},
+		{"agent9s installed later", "zsh", ".zshrc", "agent9s", oldCdn + fallback,
+			newCdn + added(newA9, newA9c, newA9x, newA9h, newA9p), " cdn a9 a9c a9x a9p a9h"},
+		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn + five, all},
+		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom, ""},
 		{"fish", "fish", ".config/fish/config.fish", "agent9s",
 			"alias cdn 'claude-dashboard new'\nalias cxn 'claude-dashboard new --cli codex'\n",
-			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n\nalias a9 'agent9s'\n"},
+			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n" + fishA9s, " cdn cxn" + all},
 	}
 	// README has people source it, in zsh as well as in bash, where their own
 	// aliases and options apply to it.
@@ -191,6 +224,10 @@ func TestAliasUpdate(t *testing.T) {
 					}
 					if updates := run == 1 && strings.Contains(tt.before, "new'\n") && tt.command == "agent9s"; strings.Contains(string(out), "Updated") != updates {
 						t.Errorf("run %d: says updated: %v, want %v\n%s", run, !updates, updates, out)
+					}
+					_, ready, _ := strings.Cut(string(out), "Ready to use:")
+					if ready, _, _ = strings.Cut(ready, "\n"); ready != tt.ready {
+						t.Errorf("run %d: ready %q, want %q\n%s", run, ready, tt.ready, out)
 					}
 					got, err := os.ReadFile(target)
 					if err != nil || string(got) != tt.after {
