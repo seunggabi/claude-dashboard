@@ -22,12 +22,7 @@ func TestAFailedCallChangesNoSession(t *testing.T) {
 		empty bool   // tmux cannot tell this from a server that has ended
 	}{
 		"the sessions":               {call: "tmux -u list-sessions", empty: true},
-		"the panes of a free name":   {call: "tmux -u list-panes -s -t $0"},
-		"the panes of a claude":      {call: "tmux -u list-panes -s -t $1"},
-		"the panes of cd-a":          {call: "tmux -u list-panes -s -t $2"},
-		"the panes of a shell":       {call: "tmux -u list-panes -s -t $3"},
-		"the commands of a claude":   {call: "tmux list-panes -t $1"},
-		"the commands of a shell":    {call: "tmux list-panes -t $3"},
+		"the panes":                  {call: "tmux -u list-panes -a"},
 		"the text of a free name":    {call: "tmux capture-pane -t $0"},
 		"the text of cd-a":           {call: "tmux capture-pane -t $2"},
 		"the processes":              {call: "ps ", err: ErrNoProcesses},
@@ -58,12 +53,7 @@ esac
 					"tmux": `case "$*" in
 *list-sessions*) printf 'N|$0|work\nN|$1|named\nN|$2|cd-a\nN|$3|shell\n'
 	for n in 0 1 2 3; do printf 'S|$%s|1700000000|0|1|1700000000||/\n' $n; done ;;
-*'list-panes -s -t $0'*) echo '1 100' ;;
-*'list-panes -s -t $1'*) echo '1 300' ;;
-*'list-panes -s -t $2'*) echo '1 400' ;;
-*'list-panes -s -t $3'*) echo '1 500' ;;
-*'list-panes -t $1'*) echo '300 my-claude' ;;
-*'list-panes'*) echo '500 zsh' ;;
+*'list-panes -a'*) printf '$0 1 100 codex\n$1 1 300 my-claude\n$2 1 400 codex\n$3 1 500 zsh\n' ;;
 *capture-pane*) echo 'Go on?' ;;
 esac
 `,
@@ -98,7 +88,7 @@ esac
 				if got, err := look(); err != nil || got != want {
 					t.Fatalf("before: %q, %v", got, err)
 				}
-				if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); lines(calls) != 1+1+4+2+3+1 {
+				if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); lines(calls) != 1+1+1+3+1 {
 					t.Errorf("a refresh makes %d calls:\n%s", lines(calls), calls)
 				}
 

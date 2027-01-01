@@ -104,21 +104,27 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 	}
 	if listErr == nil && len(raws) > 0 {
 		procChildren := buildProcChildren(procTable)
+		// When this call fails, no session has panes.
+		sessionPanes, _ := d.client.Panes(ctx)
 
 		for _, raw := range raws {
 			// A call that fails says nothing about the session: it stays what it
 			// was. If it ended just now, the next list does not have it.
 			key := sessionKey(raw)
 			known := last[key]
-			panePIDs, err := d.client.PanePIDs(ctx, raw.ID)
-			if err != nil {
+			panes, listed := sessionPanes[raw.ID]
+			var panePIDs []string
+			for _, p := range panes {
+				panePIDs = append(panePIDs, p.PID)
+			}
+			if !listed {
 				panePIDs = known.panes
 			}
 			now := seen{panes: panePIDs}
 			found[key] = now
 			agent := panesAgent(panePIDs, procTable, procChildren)
 			guess := false
-			if psErr != nil || err != nil && agent == "" {
+			if psErr != nil || !listed && agent == "" {
 				agent, guess = known.agent, known.guess
 			}
 			if agent == "" {
@@ -126,8 +132,8 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 				// always had (managed prefix, "claude" in the name or in a command).
 				isNameMatch := strings.HasPrefix(raw.Name, SessionPrefix) || strings.Contains(strings.ToLower(raw.Name), "claude")
 				if !isNameMatch {
-					claude, err := d.client.HasClaudeProcess(ctx, raw.ID, procChildren)
-					if err != nil {
+					claude := tmux.HasClaudeProcess(panes, procChildren)
+					if !listed {
 						claude = known.agent != ""
 					}
 					if !claude {
