@@ -146,7 +146,7 @@ func runNext(in invocation) (result, error) {
 	return result{
 		data: map[string]any{"project": in.store.ProjectPath(), "your_turn": yours, "in_progress": working, "finished": finished},
 		text: func(w io.Writer) {
-			fmt.Fprintf(w, "Project: %s\n", cell(in.store.ProjectPath()))
+			fmt.Fprintf(w, "Project: %s\n", cell(shownProject(in.store.ProjectPath())))
 			if len(yours)+len(working)+len(finished) == 0 {
 				fmt.Fprintln(w, "\nNothing here yet. Codex writes the first design.")
 			}

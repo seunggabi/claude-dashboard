@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+
 	"github.com/seunggabi/agent9s/internal/app"
 	"github.com/seunggabi/agent9s/internal/handoffcli"
 	"github.com/seunggabi/agent9s/internal/session"
@@ -58,6 +61,31 @@ func parsePairArgs(args []string) (task string, dryRun, detach bool, err error) 
 		}
 	}
 	return "", dryRun, detach, nil
+}
+
+// wrapAtSpaces breaks a line before the words that do not fit into width, and indents what
+// follows. Nothing else of the text changes. With the width 0 it stays one line.
+func wrapAtSpaces(line string, width int, indent string) string {
+	if width <= 0 {
+		return line
+	}
+	var b strings.Builder
+	used := 0
+	for i, word := range strings.Split(line, " ") {
+		n := ansi.StringWidth(word)
+		switch {
+		case i == 0:
+		case used+1+n > width:
+			b.WriteString("\n" + indent)
+			used = len(indent)
+		default:
+			b.WriteString(" ")
+			used++
+		}
+		b.WriteString(word)
+		used += n
+	}
+	return b.String()
 }
 
 // runPair starts a Codex and a Claude session for the current directory, or takes the
@@ -107,7 +135,12 @@ func runPair(args []string) error {
 		if !e.plan.Exists {
 			what = "new: " + e.plan.Command
 		}
-		fmt.Printf("%-9s %s (%s), %s\n", strings.ToUpper(e.cli[:1])+e.cli[1:]+":", e.plan.SessionName(), e.role, what)
+		line := fmt.Sprintf("%-9s %s (%s), %s", strings.ToUpper(e.cli[:1])+e.cli[1:]+":", e.plan.SessionName(), e.role, what)
+		width, _, err := term.GetSize(os.Stdout.Fd())
+		if err != nil {
+			width = 0 // no terminal
+		}
+		fmt.Println(wrapAtSpaces(line, width, strings.Repeat(" ", 10)))
 	}
 	if dryRun {
 		opens := ends[0].plan.SessionName() + " opens"

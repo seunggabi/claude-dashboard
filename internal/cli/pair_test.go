@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/seunggabi/agent9s/internal/session"
 )
 
@@ -73,6 +74,24 @@ func TestParsePairArgs(t *testing.T) {
 		task, dryRun, detach, err := parsePairArgs(tt.args)
 		if (err != nil) != (tt.fails != "") || err != nil && !strings.Contains(err.Error(), tt.fails) || task != tt.task || dryRun != tt.dryRun || detach != tt.detach {
 			t.Errorf("%q: %q, %v, %v", tt.args, task, dryRun, err)
+		}
+	}
+}
+
+func TestWrapAtSpaces(t *testing.T) {
+	const line = "Codex:    cd-app (designer), new: codex 'write a design for: add --json 한글 옵션'"
+	if got := wrapAtSpaces(line, 0, "  "); got != line {
+		t.Errorf("without a width: %q", got)
+	}
+	for width := 20; width < 90; width++ {
+		got := wrapAtSpaces(line, width, "  ")
+		if strings.ReplaceAll(got, "\n  ", " ") != line {
+			t.Errorf("width %d: a word was broken or lost:\n%s", width, got)
+		}
+		for _, l := range strings.Split(got, "\n") {
+			if ansi.StringWidth(l) > width {
+				t.Errorf("width %d: %q is longer", width, l)
+			}
 		}
 	}
 }

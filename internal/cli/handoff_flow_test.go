@@ -303,6 +303,23 @@ func TestFlowFromDesignToApproval(t *testing.T) {
 	if got := kinds(end.Events); !slices.Equal(got, []string{"task", "accept", "submit", "approve"}) || len(end.Results) != 1 || end.Results[0].Summary != "Prints hello." {
 		t.Errorf("got %q, %+v", got, end.Results)
 	}
+
+	// The last step of the implementer: what told it that the task is done is still new.
+	guide := f.implementer.handoff("", "guide", "implementer").Stdout
+	_, over, _ := strings.Cut(guide, "## 6. After the review")
+	if over, _, _ = strings.Cut(over, "\n## "); !strings.Contains(over, "handoff inbox list") || !strings.Contains(over, "handoff inbox ack") {
+		t.Errorf("the guide leaves it unread:\n%s", over)
+	}
+	var inbox struct{ Records []struct{ ID, Kind string } }
+	f.do(f.implementer, &inbox, "", "inbox", "list")
+	if len(inbox.Records) != 1 || inbox.Records[0].Kind != handoff.KindTaskApprove {
+		t.Fatalf("unread: %+v", inbox.Records)
+	}
+	f.do(f.implementer, nil, "", "inbox", "ack", inbox.Records[0].ID)
+	f.do(f.implementer, &inbox, "", "inbox", "list")
+	if len(inbox.Records) != 0 {
+		t.Errorf("still unread: %+v", inbox.Records)
+	}
 }
 
 // A question, a result that is sent back and a second one that is approved, with a

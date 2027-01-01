@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -195,7 +196,17 @@ func CheckUser(ctx context.Context, what string) error {
 	return err
 }
 
-// Project returns the path of the project of the current directory, and whether handoff
+// shownProject is the path of a project as a person knows it: of an ordinary checkout, and
+// of its linked worktrees, the directory that holds .git. Others, such as a bare
+// repository, have no such directory and keep their path.
+func shownProject(path string) string {
+	if filepath.Base(path) == ".git" {
+		return filepath.Dir(path)
+	}
+	return path
+}
+
+// Project returns the path of the project of the current directory to show, and whether handoff
 // is turned on for it. It writes nothing.
 func Project() (path string, on bool, err error) {
 	s, err := openHere()
@@ -203,5 +214,5 @@ func Project() (path string, on bool, err error) {
 		return "", false, err
 	}
 	on, err = s.Enabled()
-	return s.ProjectPath(), on, err
+	return shownProject(s.ProjectPath()), on, err
 }

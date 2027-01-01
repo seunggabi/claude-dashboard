@@ -244,3 +244,39 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 		t.Errorf("got %+v", item)
 	}
 }
+
+// The project is shown as the directory that the user knows. Its key and JSON stay.
+func TestProjectIsShownAsADirectory(t *testing.T) {
+	if alone(t) {
+		return
+	}
+	_, repo := newProject(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(repo)
+	worktree, bare := filepath.Join(dir, "linked"), filepath.Join(dir, "bare.git")
+	gitRun(t, repo, "worktree", "add", "-q", worktree)
+	gitRun(t, dir, "clone", "-q", "--bare", repo, bare)
+	fromBare := filepath.Join(dir, "from-bare")
+	gitRun(t, bare, "worktree", "add", "-q", fromBare, "-b", "other")
+	for _, tt := range []struct{ in, shown, stored string }{
+		{repo, repo, filepath.Join(repo, ".git")},
+		{worktree, repo, filepath.Join(repo, ".git")},
+		{fromBare, bare, bare},
+		{dir, dir, dir},
+	} {
+		t.Chdir(tt.in)
+		must[any](t, "enable")
+		if text := plain(t, "next"); !strings.HasPrefix(text, "Project: "+tt.shown+"\n") {
+			t.Errorf("%s: want %s:\n%s", tt.in, tt.shown, text)
+		}
+		if got := must[struct{ Project string }](t, "next").Project; got != tt.stored {
+			t.Errorf("%s: JSON has %s, want %s", tt.in, got, tt.stored)
+		}
+		if path, _, err := Project(); err != nil || path != tt.shown {
+			t.Errorf("%s: pair shows %s, %v, want %s", tt.in, path, err, tt.shown)
+		}
+	}
+}
