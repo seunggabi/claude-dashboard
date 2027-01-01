@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seunggabi/agent9s/internal/tmux"
 )
@@ -84,6 +85,14 @@ esac
 		{"one stuck screen", "one", "work:codex:100:waiting (not read) named:claude:300:waiting cd-a:codex:400:waiting ", 1, 3},
 		{"answered once more", "", good, 1, 3},
 	} {
+		if step.mode == "one" { // named hung once, before the last time that work did
+			for key, s := range d.last {
+				if strings.HasPrefix(key, "$1 ") {
+					s.hung = time.Unix(1, 0)
+					d.last[key] = s
+				}
+			}
+		}
 		got, panes, screens, err := look(d, step.mode)
 		if err != nil || got != step.want || panes != step.panes || screens != step.screens {
 			t.Errorf("%s: %q, %v, %d calls for panes, %d for screens", step.name, got, err, panes, screens)
