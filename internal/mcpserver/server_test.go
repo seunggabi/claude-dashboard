@@ -229,29 +229,32 @@ func TestTextOfAnotherSession(t *testing.T) {
 
 // The first answer of a fresh server has no earlier look to correct it.
 func TestFirstAnswer(t *testing.T) {
-	quiet := listing(row{name: "cd-api", quiet: 5 * time.Second, path: "/w/api"})
+	quiet := []row{{name: "cd-api", quiet: 5 * time.Second, path: "/w/api"}}
 	for _, tt := range []struct {
 		name          string
-		first, second string
+		first, second []row
 		screen        string // "" is a pane that cannot be read
 		want          string
 	}{
-		{"a short silence", quiet, listing(row{name: "cd-api", path: "/w/api"}), "x", "cd-api=active"},
-		{"silent only the second time", listing(row{name: "cd-api", path: "/w/api"}, row{name: "cd-b", quiet: 5 * time.Second}), listing(row{name: "cd-api", quiet: 3 * time.Second, path: "/w/api"}, row{name: "cd-b", quiet: 5 * time.Second}), "x", "cd-api=active cd-b=idle"},
+		// Written at the start: the output comes two seconds later, about when the second look is.
+		{"a short silence", quiet, []row{{name: "cd-api", quiet: -2 * time.Second, path: "/w/api"}}, "x", "cd-api=active"},
+		{"silent only the second time", []row{{name: "cd-api", quiet: -time.Second, path: "/w/api"}, {name: "cd-b", quiet: 5 * time.Second}}, []row{{name: "cd-api", quiet: 3 * time.Second, path: "/w/api"}, {name: "cd-b", quiet: 5 * time.Second}}, "x", "cd-api=active cd-b=idle"},
 		{"really idle", quiet, quiet, "x", "cd-api=idle"},
 		{"no pane", quiet, quiet, "", "cd-api=unknown"},
-		{"a busy tmux looks like none", "", quiet, "x", "cd-api=idle"},
-		{"no session in tmux", "", "", "x", "terminal/ttys900=terminal"},
+		{"a busy tmux looks like none", nil, quiet, "x", "cd-api=idle"},
+		{"no session in tmux", nil, nil, "x", "terminal/ttys900=terminal"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFake(t)
-			f.write("list.1", tt.first)
-			f.write("list.2", tt.second)
 			if tt.screen == "" {
 				f.program("tmux", strings.Replace(fakeTmux, `cat "$D/screen"`, "exit 1", 1))
 			}
+			c := f.connect()
+			// Only now: a session is active for two seconds from these times.
+			f.write("list.1", listing(tt.first...))
+			f.write("list.2", listing(tt.second...))
 			var got listOutput
-			text, failed := call(t, f.connect(), "list_sessions", nil, &got)
+			text, failed := call(t, c, "list_sessions", nil, &got)
 			if failed || names(got) != tt.want {
 				t.Errorf("got %s, want %q", text, tt.want)
 			}
