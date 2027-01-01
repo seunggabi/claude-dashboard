@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"slices"
@@ -248,7 +249,7 @@ func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs 
 			cwd = getProcessCWD(ctx, p.PID)
 		}
 		if cwd != "" {
-			project = path.Base(cwd)
+			project = extractProject(cwd, cwd)
 		}
 
 		sessions = append(sessions, Session{
@@ -474,9 +475,14 @@ func buildProcChildren(table monitor.ProcessTable) map[string][]tmux.ProcEntry {
 }
 
 // extractProject returns the name of the directory of the session, or, when that is
-// not known, the session name without its prefix.
+// not known, the session name without its prefix. The home directory is "~": its
+// name is the account name.
 func extractProject(name, path string) string {
-	parts := strings.Split(strings.TrimRight(path, "/"), "/")
+	trimmed := strings.TrimRight(path, "/")
+	if home, err := os.UserHomeDir(); err == nil && trimmed != "" && trimmed == strings.TrimRight(home, "/") {
+		return "~"
+	}
+	parts := strings.Split(trimmed, "/")
 	if dir := parts[len(parts)-1]; dir != "" {
 		return dir
 	}
