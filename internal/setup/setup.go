@@ -78,7 +78,7 @@ bind-key g display-popup -E -w 90% -h 80% COMMAND
 
 # agent9s: Status bar with session counts, version check and mouse status
 set -g status-right-length 120
-set -g status-right "#(COMMAND status)#(~/.local/bin/agent9s-status-bar) | [F12] #[fg=#{?mouse,green,red}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
+set -g status-right "#(COMMAND status)#(~/.local/bin/agent9s-status-bar) | [F12] #[fg=colour231,bg=#{?mouse,colour22,colour124}]Mouse:#{?mouse,ON,OFF}#[default] | %H:%M"
 set -g status-interval 30
 
 # agent9s: Enable mouse mode by default

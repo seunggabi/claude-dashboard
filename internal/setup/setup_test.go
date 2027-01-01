@@ -401,3 +401,13 @@ func TestUpdateVersionCacheReplacesTheFile(t *testing.T) {
 		t.Errorf("the cache has %q", got)
 	}
 }
+
+// The mouse state has its own colors: green text is lost on the green status bar that
+// tmux has by default.
+func TestMouseStateHasItsOwnBackground(t *testing.T) {
+	block := tmuxConfigBlock("agent9s")
+	want := "#[fg=colour231,bg=#{?mouse,colour22,colour124}]Mouse:#{?mouse,ON,OFF}#[default]"
+	if !strings.Contains(block, want) {
+		t.Errorf("no %q in\n%s", want, block)
+	}
+}
