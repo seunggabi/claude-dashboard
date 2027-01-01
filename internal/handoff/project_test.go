@@ -265,3 +265,29 @@ func TestLayoutsWithTwoMailboxes(t *testing.T) {
 		}
 	}
 }
+
+// git takes a boolean written without a value as true; other keys are not booleans.
+func TestIsBareWithoutAValue(t *testing.T) {
+	for name, c := range map[string]struct {
+		config, worktree string
+		want             bool
+	}{
+		"bare":                 {config: "[core]\n\tbare\n", want: true},
+		"with comment":         {config: "[core]\r\n\tBare # yes\r\n", want: true},
+		"last line wins":       {config: "[core]\n\tbare\n\tbare = false\n"},
+		"other section":        {config: "[other]\n\tbare\n"},
+		"worktreeConfig":       {config: "[extensions]\n\tworktreeConfig\n", worktree: "[core]\n\tbare = true\n", want: true},
+		"bare in the worktree": {config: "[extensions]\n\tworktreeConfig\n[core]\n\tbare = false\n", worktree: "[core]\n\tbare\n", want: true},
+	} {
+		dir := t.TempDir()
+		write(t, c.config, dir, "config")
+		write(t, c.worktree, dir, "config.worktree")
+		if got := isBare(dir); got != c.want {
+			t.Errorf("%s: isBare = %v", name, got)
+		}
+	}
+	// A path without a value stays unset: where the mailbox is must not change.
+	if got := coreValue("[core]\n\tworktree\n", "worktree"); got != "" {
+		t.Errorf("worktree = %q", got)
+	}
+}

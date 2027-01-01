@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -133,6 +134,10 @@ func readSmall(path string) (string, error) {
 	return string(data), err
 }
 
+// git takes a boolean written without a value as true. Only for isBare: a path
+// such as core.worktree stays unset then.
+var valueless = regexp.MustCompile(`(?im)^([ \t]*(?:bare|worktreeConfig))[ \t\r]*(?:[#;].*)?$`)
+
 // isBare reports whether the configuration of a git directory says that it has no
 // checkout. With extensions.worktreeConfig, git keeps that in config.worktree.
 func isBare(gitDir string) bool {
@@ -143,15 +148,17 @@ func isBare(gitDir string) bool {
 		}
 		return slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
 	}
-	config, err := readSmall(filepath.Join(gitDir, "config"))
-	if err != nil {
-		config = ""
+	read := func(name string) string {
+		config, err := readSmall(filepath.Join(gitDir, name))
+		if err != nil {
+			return ""
+		}
+		return valueless.ReplaceAllString(config, "$1 = true")
 	}
+	config := read("config")
 	value := coreValue(config, "bare")
 	if isTrue(configValue(config, "extensions", "worktreeConfig")) {
-		if worktree, err := readSmall(filepath.Join(gitDir, "config.worktree")); err == nil {
-			value = cmp.Or(coreValue(worktree, "bare"), value)
-		}
+		value = cmp.Or(coreValue(read("config.worktree"), "bare"), value)
 	}
 	return isTrue(value)
 }
