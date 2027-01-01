@@ -99,11 +99,11 @@ func (r HandoffRow) task(filter TaskFilter) string {
 		return ""
 	}
 	first := r.First(filter)
-	if first.Task != "" && !first.State.Final() {
+	if first.Task != "" && !first.State.Final() && first.word() != "" {
 		return first.word()
 	}
-	// Damage goes before the trouble of a link without a task: nothing else in
-	// this list shows it.
+	// Damage goes before the trouble of a link without a task: the detail view
+	// still says that trouble.
 	if slices.ContainsFunc(r.Items, func(i HandoffItem) bool { return i.Damaged }) {
 		return "damaged"
 	}

@@ -85,6 +85,12 @@ func TestExtractProject_homeBehindASymlinkIsTilde(t *testing.T) {
 				t.Errorf("extractProject(%q) = %q", path, got)
 			}
 		}
+		if err := os.Remove(link); err != nil { // HOME is resolved only once
+			t.Fatal(err)
+		}
+		if got := extractProject("cd-x", real); got != "~" {
+			t.Errorf("without the link: %q", got)
+		}
 	}
 }
 
