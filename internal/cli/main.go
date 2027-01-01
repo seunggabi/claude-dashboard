@@ -186,7 +186,7 @@ func noteMissingCommand() {
 		return
 	}
 	if brand.Installed() == brand.Old {
-		fmt.Fprintf(os.Stderr, "Note: %s is called %s now, but there is no %s in PATH. Where a text says %s, use %s, or install both: https://github.com/seunggabi/claude-dashboard#go\n",
+		fmt.Fprintf(os.Stderr, "Note: %s is called %s now, but there is no %s in PATH. Where a text says %s, use %s, or install both: https://github.com/seunggabi/agent9s#go\n",
 			brand.Old, brand.Command, brand.Command, brand.Command, brand.Old)
 	}
 }
@@ -471,7 +471,7 @@ Handoff (Codex designs and reviews, Claude does the work):
   Start both:    agent9s pair -- "what to build"
   All commands:  agent9s handoff --help
   How to start:
-  https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md
+  https://github.com/seunggabi/agent9s/blob/main/docs/handoff-start.md
 
 Requirements:
   - tmux must be installed

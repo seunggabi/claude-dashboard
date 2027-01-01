@@ -26,7 +26,7 @@ if [ $((CURRENT_TIME - LAST_CHECK)) -gt 3600 ]; then
     fi
 
     # Get latest version from GitHub (-L: the repository may have been renamed)
-    LATEST=$(curl -sL https://api.github.com/repos/seunggabi/claude-dashboard/releases/latest | grep -oE '"tag_name": "v[0-9]+\.[0-9]+\.[0-9]+"' | cut -d'"' -f4 || echo "")
+    LATEST=$(curl -sL https://api.github.com/repos/seunggabi/agent9s/releases/latest | grep -oE '"tag_name": "v[0-9]+\.[0-9]+\.[0-9]+"' | cut -d'"' -f4 || echo "")
 
     if [ -n "$LATEST" ]; then
         echo "$LATEST" > "$VERSION_FILE"
