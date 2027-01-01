@@ -240,6 +240,50 @@ func TestAliasUpdateWriteFails(t *testing.T) {
 	}
 }
 
+// Sourcing alias.sh must leave the shell of the user as it was: open when the rc
+// file is read-only, without set -e, and with an a9 of their own.
+func TestAliasSourced(t *testing.T) {
+	const own = "alias cdn='x'\nalias cxn='x'\n"
+	tests := []struct {
+		name, rc string
+		mode     os.FileMode
+		want     string
+	}{
+		{"read-only", own, 0o400, "Could not write"},
+		{"read-only, old line", "alias cdn='claude-dashboard new'\n", 0o400, "Could not write"},
+		{"own a9", own + "alias a9='my own'\n", 0o600, "a9='my own'"},
+		{"unalias is no alias", own + "unalias a9 2>/dev/null\n", 0o600, "Added a9"},
+	}
+	shells := map[string][]string{
+		"zsh":  {requireTool(t, "zsh"), "-f", "-c"},
+		"bash": {"bash", "-O", "expand_aliases", "-c"},
+	}
+	for _, tt := range tests {
+		for shell, args := range shells {
+			t.Run(tt.name+"/"+shell, func(t *testing.T) {
+				home := t.TempDir()
+				rc := filepath.Join(home, ".zshrc")
+				if err := os.WriteFile(rc, []byte(tt.rc), tt.mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "agent9s"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				line := `. "$HOME/.zshrc"; source ../../alias.sh; false; alias a9; echo alive`
+				cmd := exec.Command(args[0], append(args[1:], line)...)
+				cmd.Env = []string{"HOME=" + home, "SHELL=/bin/zsh", "PATH=" + home + ":/usr/bin:/bin"}
+				out, err := cmd.CombinedOutput()
+				if err != nil || !strings.HasSuffix(string(out), "alive\n") || !strings.Contains(string(out), tt.want) {
+					t.Errorf("%v\n%s\nwant %q and a shell that goes on", err, out, tt.want)
+				}
+				if got, err := os.ReadFile(rc); tt.mode == 0o400 && (err != nil || string(got) != tt.rc) {
+					t.Errorf("read-only file changed: %q, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
 // sandbox is a tmux server of its own, with fake agents. Nothing in it can
 // reach the tmux server of the person who runs the tests.
 type sandbox struct {
