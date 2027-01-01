@@ -98,6 +98,7 @@ func TestAliasesInZsh(t *testing.T) {
 		line, words string // words are joined with "|"
 		want        app.NewOptions
 	}{
+		{"a9 status", "status", app.NewOptions{}},
 		{"cdn k2", "new|k2", app.NewOptions{Name: "k2"}},
 		{"cxn", "new|--cli|codex", app.NewOptions{Agent: "codex"}},
 		{"cxn k2", "new|--cli|codex|k2", app.NewOptions{Agent: "codex", Name: "k2"}},
@@ -121,6 +122,164 @@ func TestAliasesInZsh(t *testing.T) {
 		if err != nil || got.Agent != tt.want.Agent || got.Name != tt.want.Name || got.Path != tt.want.Path ||
 			got.Args != tt.want.Args || strings.Join(got.Rest, "|") != strings.Join(tt.want.Rest, "|") {
 			t.Errorf("%s: parsed as %+v, %v; want %+v", tt.line, got, err, tt.want)
+		}
+	}
+}
+
+// alias.sh updates the lines it wrote before the rename, and only those. The rc
+// file is a symlink here, as in many dotfiles setups, and must stay one.
+func TestAliasUpdate(t *testing.T) {
+	const (
+		oldCdn = "alias cdn='claude-dashboard new'\n"
+		oldCxn = "alias cxn='claude-dashboard new --cli codex'\n"
+		newCdn = "alias cdn='agent9s new'\n"
+		newCxn = "alias cxn='agent9s new --cli codex'\n"
+		newA9  = "alias a9='agent9s'\n"
+		oldA9  = "alias a9='claude-dashboard'\n"
+		a9p    = "alias a9p='agent9s pair'\n" // must not pass for a9
+		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\nalias a9='ls'\n"
+	)
+	tests := []struct {
+		name, shell, rc, command, before, after string
+	}{
+		{"old lines", "zsh", ".zshrc", "agent9s", "a=1\n" + oldCdn + oldCxn + oldA9 + "b=2\n", "a=1\n" + newCdn + newCxn + newA9 + "b=2\n"},
+		{"only cdn", "zsh", ".zshrc", "agent9s", oldCdn + a9p, newCdn + a9p + "\n" + newCxn + "\n" + newA9},
+		{"agent9s not installed", "zsh", ".zshrc", "claude-dashboard", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + oldA9},
+		{"neither installed", "zsh", ".zshrc", "other", oldCdn + oldCxn, oldCdn + oldCxn + "\n" + newA9},
+		{"own aliases", "zsh", ".zshrc", "agent9s", custom, custom},
+		{"fish", "fish", ".config/fish/config.fish", "agent9s",
+			"alias cdn 'claude-dashboard new'\nalias cxn 'claude-dashboard new --cli codex'\n",
+			"alias cdn 'agent9s new'\nalias cxn 'agent9s new --cli codex'\n\nalias a9 'agent9s'\n"},
+	}
+	// README has people source it, in zsh as well as in bash, where their own
+	// aliases and options apply to it.
+	const sourced = "alias cat='cat -n'\nset -o noclobber\nsource ../../alias.sh\necho alive"
+	runners := map[string][]string{
+		"bash":       {"bash", "../../alias.sh"},
+		"zsh source": {requireTool(t, "zsh"), "-f", "-c", sourced},
+		// From a file: bash 3.2 of macOS cannot source <(...), but this it can.
+		"bash source": {"bash", "-O", "expand_aliases", "-c", sourced},
+	}
+	for _, tt := range tests {
+		for how, args := range runners {
+			t.Run(tt.name+"/"+how, func(t *testing.T) {
+				home := t.TempDir()
+				bin := filepath.Join(home, "bin")
+				rc, target := filepath.Join(home, tt.rc), filepath.Join(home, "dotfiles-rc")
+				for _, dir := range []string{bin, filepath.Dir(rc)} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(bin, tt.command), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(tt.before), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, rc); err != nil {
+					t.Fatal(err)
+				}
+				// The second run must change nothing.
+				for run := 1; run <= 2; run++ {
+					cmd := exec.Command(args[0], args[1:]...)
+					// Not the PATH of the tests, which may have a real agent9s.
+					cmd.Env = []string{"HOME=" + home, "SHELL=/bin/" + tt.shell, "PATH=" + bin + ":/usr/bin:/bin"}
+					out, err := cmd.CombinedOutput()
+					if err != nil || strings.HasSuffix(how, "source") && !strings.Contains(string(out), "alive") {
+						t.Fatalf("run %d: %v\n%s", run, err, out)
+					}
+					if updates := run == 1 && strings.Contains(tt.before, "new'\n") && tt.command == "agent9s"; strings.Contains(string(out), "Updated") != updates {
+						t.Errorf("run %d: says updated: %v, want %v\n%s", run, !updates, updates, out)
+					}
+					got, err := os.ReadFile(target)
+					if err != nil || string(got) != tt.after {
+						t.Fatalf("run %d: got %q, %v; want %q", run, got, err, tt.after)
+					}
+				}
+				if info, err := os.Lstat(rc); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Errorf("the rc file is no longer a symlink: %v, %v", info, err)
+				}
+				if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("the mode of the rc file changed: %v, %v", info, err)
+				}
+			})
+		}
+	}
+}
+
+// When the rc file cannot be written back, alias.sh names a full copy of it and
+// stops there, without closing the shell it is sourced in.
+func TestAliasUpdateWriteFails(t *testing.T) {
+	home := t.TempDir()
+	rc := filepath.Join(home, ".zshrc")
+	before := "a=1\nalias cdn='claude-dashboard new'\nalias cxn='claude-dashboard new --cli codex'\n"
+	if err := os.WriteFile(rc, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent9s", "cat"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(requireTool(t, "zsh"), "-f", "-c", "source ../../alias.sh; echo alive")
+	cmd.Env = []string{"HOME=" + home, "SHELL=/bin/zsh", "PATH=" + home + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	_, rest, found := strings.Cut(string(out), "Its full content is in ")
+	path, rest, _ := strings.Cut(rest, "\n")
+	if err != nil || !found || rest != "alive\n" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	defer func() { _ = os.Remove(path) }()
+	want := strings.Replace(before, "cdn='claude-dashboard", "cdn='agent9s", 1)
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Errorf("copy: got %q, %v; want %q", got, err, want)
+	}
+	if got, err := os.ReadFile(rc); err != nil || len(got) != 0 {
+		t.Errorf("written to after the failure: %q, %v", got, err)
+	}
+}
+
+// Sourcing alias.sh must leave the shell of the user as it was: open when the rc
+// file is read-only, without set -e, and with an a9 of their own.
+func TestAliasSourced(t *testing.T) {
+	const own = "alias cdn='x'\nalias cxn='x'\n"
+	tests := []struct {
+		name, rc string
+		mode     os.FileMode
+		want     string
+	}{
+		{"read-only", own, 0o400, "Could not write"},
+		{"read-only, old line", "alias cdn='claude-dashboard new'\n", 0o400, "Could not write"},
+		{"own a9", own + "alias a9='my own'\n", 0o600, "a9='my own'"},
+		{"unalias is no alias", own + "unalias a9 2>/dev/null\n", 0o600, "Added a9"},
+	}
+	shells := map[string][]string{
+		"zsh":  {requireTool(t, "zsh"), "-f", "-c"},
+		"bash": {"bash", "-O", "expand_aliases", "-c"},
+	}
+	for _, tt := range tests {
+		for shell, args := range shells {
+			t.Run(tt.name+"/"+shell, func(t *testing.T) {
+				home := t.TempDir()
+				rc := filepath.Join(home, ".zshrc")
+				if err := os.WriteFile(rc, []byte(tt.rc), tt.mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "agent9s"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				line := `. "$HOME/.zshrc"; source ../../alias.sh; false; alias a9; echo alive`
+				cmd := exec.Command(args[0], append(args[1:], line)...)
+				cmd.Env = []string{"HOME=" + home, "SHELL=/bin/zsh", "PATH=" + home + ":/usr/bin:/bin"}
+				out, err := cmd.CombinedOutput()
+				if err != nil || !strings.HasSuffix(string(out), "alive\n") || !strings.Contains(string(out), tt.want) {
+					t.Errorf("%v\n%s\nwant %q and a shell that goes on", err, out, tt.want)
+				}
+				if got, err := os.ReadFile(rc); tt.mode == 0o400 && (err != nil || string(got) != tt.rc) {
+					t.Errorf("read-only file changed: %q, %v", got, err)
+				}
+			})
 		}
 	}
 }

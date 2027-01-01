@@ -84,9 +84,11 @@ To preview the changes without applying them, run `agent9s setup --dry-run`. To 
 Type just **`cdn`** instead of `agent9s new`:
 
 ```bash
-# One-line setup (adds cdn, and cxn for codex, to your shell rc file)
+# One-line setup (adds cdn, cxn for codex and a9 for the dashboard to your shell rc file)
 source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/alias.sh)
 ```
+
+Set up before the rename? Once `agent9s` is installed, run the same line again: it changes the `cdn` and `cxn` lines it wrote for `claude-dashboard` to `agent9s`, and leaves aliases of your own alone.
 
 ```bash
 # Before: agent9s new my-project --path ~/code/foo
@@ -99,6 +101,7 @@ cxn                                    # Same as cdn, but runs codex
 cxn k2                                 # codex session named k2
 cxn k2 --path ~/code/foo --model o3    # Name first, then other options
 cxn k2 -- "fix the bug"                # Name, then a prompt for codex
+a9                                     # The dashboard, same as agent9s
 ```
 
 ### 🔄 Upgrade
@@ -129,6 +132,7 @@ agent9s is `claude-dashboard` under a new name, since it manages Codex sessions 
 - **Your files stay where they are.** Settings and handoff records in `~/.claude-dashboard` are used there; nothing is moved or copied. Users without that directory get `~/.agent9s`. To move it yourself, close all dashboards and agents first, then rename the whole directory.
 - **Environment variables** work under both names: `AGENT9S_NO_SETUP` and `CLAUDE_DASHBOARD_NO_SETUP`, `AGENT9S_NO_STAR` and `CLAUDE_DASHBOARD_NO_STAR`.
 - **`agent9s setup`** replaces the old block in `~/.tmux.conf` and renames the old hooks in `~/.claude/settings.json`; it adds no second set. Lines that call a helper script are replaced too; other lines, and hooks that call the command in another way, such as with a path, are left alone. The old helper scripts stay in `~/.local/bin/`. Delete those that start with `claude-dashboard-` only when no other file calls them.
+- **The `cdn` and `cxn` aliases** keep calling `claude-dashboard` until you run the [alias setup](#-pro-tip-super-fast-session-creation) again.
 - **Running sessions** are not touched. Their names still start with `cd-`.
 
 The repository and the Homebrew formula still have the old name. Once the repository is renamed, the old status bar script no longer announces new versions: run `agent9s setup` before that.
@@ -527,7 +531,7 @@ agent9s/
 ├── demo/                   # VHS tapes and stand-ins for recording the demos
 ├── .github/                # CI, release, and the check for the compiler bug
 ├── install.sh              # Install script
-├── alias.sh                # Adds the cdn and cxn aliases
+├── alias.sh                # Adds the cdn, cxn and a9 aliases
 ├── Makefile                # Build, test and the compiler flag
 └── .goreleaser.yml         # Release automation
 ```

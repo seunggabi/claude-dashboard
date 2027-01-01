@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+# No "set -e" and no "exit": people source this, and either would act on their shell.
 
 ALIAS_FORMAT="alias %s='%s'"
 SHELL_NAME="$(basename "$SHELL")"
@@ -28,8 +28,9 @@ if [ ! -f "$RC_FILE" ]; then
   touch "$RC_FILE"
 fi
 
-# cdn starts claude, cxn starts codex. Each is checked on its own, so a rerun
-# adds cxn for someone who already has cdn.
+# cdn starts claude, cxn starts codex, a9 opens the dashboard. Each is checked on
+# its own, so a rerun adds a9 for someone who already has cdn. A line this script
+# wrote before the rename is updated to agent9s; an alias of your own is left alone.
 #
 #   cxn                      codex in the current directory
 #   cxn k2                   the same, in a session named k2
@@ -41,21 +42,49 @@ if ! command -v agent9s >/dev/null 2>&1 && command -v claude-dashboard >/dev/nul
   COMMAND=claude-dashboard
 fi
 
-for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex"; do
+WRITE_FAILED=
+for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"; do
   ALIAS_NAME="${ALIAS_DEF%%|*}"
   # shellcheck disable=SC2059
   ALIAS_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "${ALIAS_DEF#*|}")"
+  # shellcheck disable=SC2059
+  OLD_LINE="$(printf "$ALIAS_FORMAT" "$ALIAS_NAME" "claude-dashboard${ALIAS_DEF#*|"$COMMAND"}")"
 
-  if grep -qF "alias $ALIAS_NAME" "$RC_FILE" 2>/dev/null; then
+  # Without agent9s the old line is the one that works, so it stays.
+  if command -v agent9s >/dev/null 2>&1 && grep -qxF "$OLD_LINE" "$RC_FILE" 2>/dev/null; then
+    # Written back with cat, which keeps a symlinked rc file and its mode. When
+    # sourced, this runs with the aliases and options of the user's shell:
+    # "command" skips an alias such as cat='bat', and >| works under noclobber.
+    TMP_FILE="$(command mktemp)"
+    if ! OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C command awk \
+      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" >| "$TMP_FILE"; then
+      echo "Could not copy $RC_FILE, so it was not changed" >&2
+      WRITE_FAILED=1
+      break
+    fi
+    if command cat "$TMP_FILE" >| "$RC_FILE"; then
+      command rm -f "$TMP_FILE"
+      echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
+    else
+      echo "Could not write $RC_FILE. Its full content is in $TMP_FILE" >&2
+      WRITE_FAILED=1
+      break
+    fi
+  elif grep -qE "(^|[^[:alnum:]_])alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
+    continue
   else
-    echo "" >> "$RC_FILE"
-    echo "$ALIAS_LINE" >> "$RC_FILE"
+    printf '\n%s\n' "$ALIAS_LINE" >> "$RC_FILE" || {
+      echo "Could not write $RC_FILE" >&2
+      WRITE_FAILED=1
+      break
+    }
     echo "Added $ALIAS_NAME alias to $RC_FILE"
   fi
 
-  # Apply alias to current shell. The fish form is not valid here, and under
-  # set -e its failure would stop the loop before cxn is written.
+  # Apply alias to current shell. The fish form is not valid here.
   eval "$ALIAS_LINE" 2>/dev/null || true
 done
-echo "cdn (claude) and cxn (codex) are ready to use!"
+if [ -z "$WRITE_FAILED" ]; then
+  echo "cdn (claude), cxn (codex) and a9 (dashboard) are ready to use!"
+fi
