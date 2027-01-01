@@ -196,10 +196,15 @@ func TestTaskCellNamesDamageOfAFinishedTask(t *testing.T) {
 		"alone":             {damaged},
 		"behind a finished": {{Link: "a", Task: "2", State: handoff.StateRejected}, damaged},
 		"behind a link":     {{Link: "b"}, damaged},
+		"behind a gone one": {{Link: "b", Trouble: "gone"}, damaged},
 	} {
 		if got := (HandoffRow{Items: items}).task(AllTasks); got != "damaged" {
 			t.Errorf("%s: TASK is %q", name, got)
 		}
+	}
+	// Without damage the trouble of the link is still named.
+	if got := (HandoffRow{Items: []HandoffItem{{Link: "b", Trouble: "gone"}}}).task(AllTasks); got != "gone" {
+		t.Errorf("TASK is %q", got)
 	}
 	// Work that goes on still comes first.
 	items := []HandoffItem{{Link: "a", Task: "2", State: handoff.StateAccepted}, damaged}
