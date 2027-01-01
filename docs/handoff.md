@@ -140,7 +140,7 @@ one write. The ID of a link or task is the ID of the record that started it.
   `$TMUX`, and only for a process that runs below that pane: the shared background server
   of Codex runs the commands of every session with the pane of the first one. Any other
   process is refused, also one that was detached from the pane (`nohup ... &` and an ended
-  shell). Without `ps`, as in the sandbox of Codex on macOS, it is an error. Where `ps`
+  shell). Without `ps`, as in a macOS sandbox, it is an error. Where `ps`
   works but does not show the tmux server, as in a container, the parents cannot be read,
   and `$TMUX_PANE` alone counts. Outside tmux the caller is "external": it may read, and act only
   where a command allows the user to. A `$TMUX` from an earlier server, or a

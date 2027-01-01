@@ -67,7 +67,7 @@ func CurrentCaller(ctx context.Context, self int) (Caller, error) {
 	if err != nil {
 		return Caller{}, err
 	}
-	// Without ps, as in the sandbox of Codex on macOS, this fails as it always did: the
+	// Without ps, as in a macOS sandbox, this fails as it always did: the
 	// agents below cannot be told either.
 	table, err := monitor.ReadProcessTable(ctx)
 	if err != nil {
