@@ -104,7 +104,7 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	if alone(t) {
 		return
 	}
-	s, _ := newProject(t)
+	s, repo := newProject(t)
 	if text := plain(t, "next"); !strings.Contains(text, "Nothing here yet") {
 		t.Errorf("got %s", text)
 	}
@@ -145,6 +145,14 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	})
 	must[versionReply](t, "design", "approve", v)
 	find(v, "IN PROGRESS", "Codex sends it")
+	must[linkReply](t, "link", "pause", l.ID)
+	find(v, "YOUR TURN", "before a link delivers")
+	must[linkReply](t, "link", "resume", l.ID)
+	s.session("two", "claude", repo)
+	l2 := must[linkReply](t, "link", "create", "design", "two").Link
+	find(v, "YOUR TURN", "which session it is for")
+	must[linkReply](t, "link", "close", l2.ID)
+	s.tmux("kill-session", "-t", "=two")
 	var task string
 	s.as("design", func() { task = must[taskReply](t, "design", "send", v).Task.ID })
 	find(task, "IN PROGRESS", "Claude accepts it, waiting for")
@@ -161,6 +169,14 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	find(task, "IN PROGRESS", "Codex reviews the result")
 	s.as("design", func() { must[struct{}](t, "task", "approve", result) })
 	find(task, "LAST FINISHED", "commit them yourself")
+	must[linkReply](t, "link", "close", l.ID)
+	unsent := approved(t, other("unsent")).ID
+	if item := find(unsent, "YOUR TURN", "no sessions are linked"); item.Command != "agent9s pair" {
+		t.Errorf("got %+v", item)
+	}
+	l = must[linkReply](t, "link", "create", "design", "impl").Link
+	s.as("design", func() { task = must[taskReply](t, "design", "send", unsent).Task.ID })
+	must[taskReply](t, "task", "cancel", task)
 	if r := must[nextReply](t, "next"); len(r.Yours)+len(r.Working) != 0 {
 		t.Errorf("the design that is done still waits: %+v", r)
 	}

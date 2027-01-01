@@ -230,7 +230,7 @@ func runDesignShow(in invocation) (result, error) {
 			text: func(w io.Writer) {
 				writeDesigns(w, designs)
 				found := unapproved(st)
-				if len(found) > 0 && viewer(in, st) == handoff.RoleUser {
+				if _, role := viewer(in, st); len(found) > 0 && role == handoff.RoleUser {
 					fmt.Fprintln(w, "Read and approve one with: agent9s handoff design review")
 					return
 				}

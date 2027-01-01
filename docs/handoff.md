@@ -698,6 +698,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   ends with the command that follows. A command that only the other role can run is not
   shown to the user. It is made of fixed words and IDs, comes after a line with the
   version ID that ends the design, and is not in the JSON output.
+  A session that cannot act gets none. The designer is given the preview only over links that
+  deliver, with the ID of each when several are open, and otherwise the reason.
 - **Review:** `design review` lists the designs whose newest version is not approved, shows
   the whole text of one and asks. It needs a terminal and has no `--json`. Only a typed `y` or
   `yes` approves, and exactly the version that was shown: whether it is still the newest one
