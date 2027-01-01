@@ -4,7 +4,8 @@
 # The recording turns handoff on in a new repository below its temporary HOME. Only the
 # user may do that, so it works in a terminal or on GitHub, but not when an agent runs it.
 
-. demo/env.sh && demo_columns 100 && demo_tmux || return 1
+# 113 for the table of "inbox wait".
+. demo/env.sh && demo_columns 113 && demo_tmux || return 1
 
 mkdir "$HOME/app"
 printf '#!/bin/sh\n# Prints the state of the app.\necho "app: up"\n' > "$HOME/app/status"

@@ -12,9 +12,10 @@ Require tmux
 Set Shell bash
 Set FontSize 22
 Set LetterSpacing 0
-Set Width 1380
-Set Height 800
+Set Width 1565
+Set Height 830
 Set Padding 16
+Set Framerate 25
 Set TypingSpeed 45ms
 
 Hide
@@ -33,7 +34,7 @@ Type "y" Sleep 300ms Enter
 
 # Codex has written a design
 Wait+Screen@30s /Is it approved/
-Sleep 4s
+Sleep 3500ms
 Screenshot demo/shots/p2-codex.png
 Ctrl+B Sleep 200ms
 Type "d"
@@ -73,6 +74,7 @@ Type "d"
 Wait+Screen@10s /PARTNER/
 Sleep 2s
 Screenshot demo/shots/p7-list.png
+Down Sleep 400ms
 Type "d" Sleep 3500ms
 Screenshot demo/shots/p8-task.png
 

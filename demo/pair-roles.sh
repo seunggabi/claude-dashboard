@@ -10,9 +10,9 @@ ran() {
   printf '\n\033[1m• %s\033[0m\n' "$*"
   out="$("$@" 2>&1)" || code=$?
   lines="$(printf '%s\n' "$out" | wc -l)"
-  printf '%s\n' "$out" | head -n "$most" | sed 's/^/    /'
-  [ "$lines" -le "$most" ] || printf '    … %d more lines\n' $((lines - most))
-  [ "$code" = 0 ] || [ "$code" = 3 ] || printf '    exit code %d\n' "$code"
+  printf '%s\n' "$out" | head -n "$most" | sed 's/^/  /'
+  [ "$lines" -le "$most" ] || printf '  … %d more lines\n' $((lines - most))
+  [ "$code" = 0 ] || [ "$code" = 3 ] || printf '  exit code %d\n' "$code"
   return "$code"
 }
 

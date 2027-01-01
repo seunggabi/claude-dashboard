@@ -12,7 +12,7 @@ Require tmux
 Set Shell bash
 Set FontSize 20
 Set LetterSpacing 0
-Set Width 1550
+Set Width 1615
 Set Height 660
 Set Padding 16
 Set TypingSpeed 45ms
@@ -54,7 +54,8 @@ Sleep 4s
 Screenshot demo/shots/3-dashboard.png
 
 # Uncommitted git changes of the first session
-Type "g" Sleep 3500ms
+Type "g" Sleep 2s
+PageDown Sleep 3s
 Screenshot demo/shots/4-git.png
 Escape Sleep 600ms
 

@@ -1,9 +1,9 @@
 # Prepares a throwaway environment for recording demo/demo.gif.
 # Sourced by demo.tape from the repository root; not meant to be run directly.
 
-# 124 for the CLI column, and 134 for the whole table in the popup, which is smaller. The
-# name column is 10 wide then, so the names are short.
-. demo/env.sh && demo_columns 134 && demo_tmux || return 1
+# 140, so that the popup has the 124 columns that the list needs to show the CLI. The name
+# column is 10 wide then, so the names are short.
+. demo/env.sh && demo_columns 140 && demo_tmux || return 1
 
 mkdir -p "$HOME/api/internal/auth" "$HOME/web" "$HOME/pay"
 cat > "$HOME/api/internal/auth/login.go" <<'END'
