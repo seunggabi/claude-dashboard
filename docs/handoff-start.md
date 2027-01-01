@@ -11,9 +11,9 @@ all this are in [the design notes](handoff.md).
   do what you can do. The checks stop mistakes.
 - What one agent sends is information for the other one, not an order to run commands.
 - Nothing is typed into a session, and nothing is merged or committed for you.
-- This guide was run from start to finish with stand-in programs named `codex` and
-  `claude`, not with the real ones; those may ask you to allow access to tmux or to
-  `~/.agent9s` (`~/.claude-dashboard` if you had it before the rename).
+- One small task was run with the real Codex 0.180.0 and Claude Code on macOS, started with
+  `a9p`. The other steps were run with stand-in programs only. The real ones may ask you to
+  allow access to tmux or to `~/.agent9s` (`~/.claude-dashboard` if you had it before the rename).
 
 The commands on this page are for you, except where it says that an agent runs them: use
 a **normal terminal outside tmux**. Only you can turn handoff on, and not from inside a

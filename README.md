@@ -120,7 +120,7 @@ Good to know:
 - `a9h disable` turns it off and keeps the records.
 - The roles are guard rails against mistakes, not a security boundary.
 - Codex must not use its [shared background server](docs/status.md#codex-sessions). `a9p` and `a9x` see to that; a Codex you start yourself needs `codex --no-daemon`.
-- It has been tested with stand-in programs named `codex` and `claude`, **not yet with the real ones**.
+- One small task was run from design to review with the real Codex 0.180.0 and Claude Code, on macOS. The automated tests use stand-in programs.
 
 The dashboard shows who works on what, the design, the questions and the result:
 
