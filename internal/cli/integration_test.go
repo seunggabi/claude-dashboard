@@ -115,8 +115,21 @@ func TestAliasesInZsh(t *testing.T) {
 			app.NewOptions{Agent: "codex", Name: "k2", Path: "/tmp/x", Args: "--model o3"}},
 		{"a9x --name k2 -- 'fix the bug'", "new|--cli|codex|--name|k2|--|fix the bug",
 			app.NewOptions{Agent: "codex", Name: "k2", Rest: []string{"fix the bug"}}},
-		{"a9p -- 'add a flag'", "pair|--|add a flag", app.NewOptions{}},
-		{"a9h design show D1", "handoff|design|show|D1", app.NewOptions{}},
+		{"a9c my-project --path /tmp/x", "new|--cli|claude|my-project|--path|/tmp/x",
+			app.NewOptions{Agent: "claude", Name: "my-project", Path: "/tmp/x"}},
+		{"a9c -r", "new|--cli|claude|-r", app.NewOptions{Agent: "claude", Args: "-r"}},
+		{"a9c -c", "new|--cli|claude|-c", app.NewOptions{Agent: "claude", Args: "-c"}},
+		{"a9c my-project -r", "new|--cli|claude|my-project|-r", app.NewOptions{Agent: "claude", Name: "my-project", Args: "-r"}},
+		{"a9c --name impl", "new|--cli|claude|--name|impl", app.NewOptions{Agent: "claude", Name: "impl"}},
+		{"a9x --name design", "new|--cli|codex|--name|design", app.NewOptions{Agent: "codex", Name: "design"}},
+		{"a9x -- resume --last", "new|--cli|codex|--|resume|--last",
+			app.NewOptions{Agent: "codex", Rest: []string{"resume", "--last"}}},
+		{"a9p -- 'add a flag'", "pair|--|add a flag", app.NewOptions{Rest: []string{"add a flag"}}},
+		{"a9p --dry-run", "pair|--dry-run", app.NewOptions{DryRun: true}},
+		{"a9h enable", "handoff|enable", app.NewOptions{}},
+		{"a9h link create cd-design cd-impl", "handoff|link|create|cd-design|cd-impl", app.NewOptions{}},
+		{"a9h design approve D1", "handoff|design|approve|D1", app.NewOptions{}},
+		{"a9h --help", "handoff|--help", app.NewOptions{}},
 	}
 	for _, tt := range tests {
 		// eval: zsh expands aliases while it reads a line, so the line must be
@@ -131,8 +144,9 @@ func TestAliasesInZsh(t *testing.T) {
 		}
 		switch words[0] {
 		case "pair":
-			if task, _, err := parsePairArgs(words[1:]); err != nil || task != "add a flag" {
-				t.Errorf("%s: task %q, %v", tt.line, task, err)
+			task, dryRun, err := parsePairArgs(words[1:])
+			if err != nil || task != strings.Join(tt.want.Rest, " ") || dryRun != tt.want.DryRun {
+				t.Errorf("%s: task %q, dry run %v, %v", tt.line, task, dryRun, err)
 			}
 			continue
 		case "new":
