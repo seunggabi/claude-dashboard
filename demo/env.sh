@@ -62,6 +62,8 @@ demo_columns() {
 demo_tmux() {
   printf 'set -g %s\n' 'status-left-length 30' 'status-style bg=colour236,fg=colour252' > "$HOME/.tmux.conf"
   agent9s setup > /dev/null 2>&1
+  # It looks for a new version once an hour. Two at a time can show a wrong one.
+  "$HOME/.local/bin/agent9s-status-bar" > /dev/null 2>&1
 }
 
 # demo_repo DIR BRANCH: a repository with the files that are in DIR as its only commit.
