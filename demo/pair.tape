@@ -45,7 +45,7 @@ Type "clear" Enter Sleep 300ms
 # The user reads and approves it. Ctrl+Y types its ID, see demo/setup-pair.sh
 Type "a9h design show " Sleep 200ms Ctrl+Y Sleep 400ms Enter
 Wait+Screen@10s /Verification commands/
-Sleep 5s
+Sleep 4500ms
 Screenshot demo/shots/p3-design.png
 Type "a9h design approve " Sleep 200ms Ctrl+Y Sleep 400ms Enter
 Wait+Screen@10s /Approved: by the user/
@@ -61,11 +61,11 @@ Down Sleep 500ms
 Enter
 Wait+Screen@10s /Is it approved/
 Sleep 500ms
-Type "Yes, approved" Sleep 300ms Enter
+Type "Yes, and you may run its commands" Sleep 300ms Enter
 
 # Codex sends the design, Claude builds it, Codex reviews and approves the result
 Wait+Screen@60s /The result is approved/
-Sleep 3500ms
+Sleep 3s
 Screenshot demo/shots/p6-done.png
 
 # Both sessions, and the finished task

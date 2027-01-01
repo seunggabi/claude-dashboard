@@ -29,7 +29,7 @@ stuck() {
 }
 
 designer() {
-  local version record result task_done=
+  local version task record result task_done=
   linked
   ran 1 agent9s handoff guide designer || stuck
   # Without empty lines, so that "design show" fits on the screen.
@@ -56,11 +56,14 @@ END
 
   ran 1 agent9s handoff design preview "$version" || stuck
   ran 1 agent9s handoff design send "$version" || stuck
+  task="$(printf '%s\n' "$out" | sed -n 's/.* as task \([a-z0-9]*\)\.$/\1/p')"
   while [ -z "$task_done" ]; do
     ran 9 agent9s handoff inbox wait || { [ $? = 3 ] && continue; stuck; }
     for record in $(printf '%s\n' "$out" | awk '$4 ~ /^task\./ { print $1 "," $4 }'); do
       if [ "${record#*,}" = task.submit ]; then
         result="${record%,*}"
+        ran 2 agent9s handoff task reviews || stuck
+        ran 1 agent9s handoff task show "$task" || stuck
         ran 12 git diff -U0 || stuck
         ran 1 ./status --json || stuck
         ran 1 ./status || stuck
