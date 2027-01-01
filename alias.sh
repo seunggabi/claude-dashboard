@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+# No "set -e" and no "exit": people source this, and either would act on their shell.
 
 ALIAS_FORMAT="alias %s='%s'"
 SHELL_NAME="$(basename "$SHELL")"
@@ -56,27 +56,33 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"
     # sourced, this runs with the aliases and options of the user's shell:
     # "command" skips an alias such as cat='bat', and >| works under noclobber.
     TMP_FILE="$(command mktemp)"
-    OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C command awk \
-      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" >| "$TMP_FILE"
+    if ! OLD="$OLD_LINE" NEW="$ALIAS_LINE" LC_ALL=C command awk \
+      '$0 == ENVIRON["OLD"] { $0 = ENVIRON["NEW"] } { print }' "$RC_FILE" >| "$TMP_FILE"; then
+      echo "Could not copy $RC_FILE, so it was not changed" >&2
+      WRITE_FAILED=1
+      break
+    fi
     if command cat "$TMP_FILE" >| "$RC_FILE"; then
       command rm -f "$TMP_FILE"
       echo "Updated $ALIAS_NAME alias in $RC_FILE to agent9s"
     else
       echo "Could not write $RC_FILE. Its full content is in $TMP_FILE" >&2
-      # Not exit: when sourced, that would close the shell of the user.
       WRITE_FAILED=1
       break
     fi
-  elif grep -q "alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
+  elif grep -qE "(^|[^[:alnum:]_])alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
+    continue
   else
-    echo "" >> "$RC_FILE"
-    echo "$ALIAS_LINE" >> "$RC_FILE"
+    printf '\n%s\n' "$ALIAS_LINE" >> "$RC_FILE" || {
+      echo "Could not write $RC_FILE" >&2
+      WRITE_FAILED=1
+      break
+    }
     echo "Added $ALIAS_NAME alias to $RC_FILE"
   fi
 
-  # Apply alias to current shell. The fish form is not valid here, and under
-  # set -e its failure would stop the loop before cxn is written.
+  # Apply alias to current shell. The fish form is not valid here.
   eval "$ALIAS_LINE" 2>/dev/null || true
 done
 if [ -z "$WRITE_FAILED" ]; then
