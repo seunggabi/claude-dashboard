@@ -6,6 +6,7 @@
 agent9s                       # Launch TUI dashboard
 agent9s new [name]            # Create session (auto-name if omitted)
 agent9s pair [-- <task>]      # Open Codex and Claude for this directory, linked for a handoff
+agent9s pair --detach [-- <task>]   # The same, but stay in this terminal
 agent9s attach <session>      # Attach directly (skip TUI); full session name, e.g. cd-my-project
 agent9s status                # Waiting/active counts, used by the tmux status bar
 agent9s setup                 # Install helper scripts, configure tmux & Claude Code hooks (backs up both files)

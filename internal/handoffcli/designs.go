@@ -2,6 +2,7 @@ package handoffcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -218,7 +219,12 @@ func runDesignShow(in invocation) (result, error) {
 		}
 		return result{
 			data: map[string]any{"designs": designs},
-			text: func(w io.Writer) { writeDesigns(w, designs) },
+			text: func(w io.Writer) {
+				writeDesigns(w, designs)
+				for _, v := range unapproved(st) {
+					fmt.Fprintf(w, "Not approved yet, read version %d with: agent9s handoff design show %s\n", v.Version, v.ID)
+				}
+			},
 		}, nil
 	}
 	args, _, err := options(in.args)
@@ -235,7 +241,12 @@ func runDesignShow(in invocation) (result, error) {
 	}
 	return result{
 		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
-		text: func(w io.Writer) { writeVersionHead(w, v); writeBody(w, v) },
+		text: func(w io.Writer) {
+			writeVersionHead(w, v)
+			writeBody(w, v)
+			fmt.Fprintf(w, "\n--- %s: end of the design\n", v.ID)
+			writeDesignStep(w, in, st, v)
+		},
 	}, nil
 }
 
@@ -353,7 +364,71 @@ func runDesignApprove(in invocation) (result, error) {
 	}
 	return result{
 		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
-		text: func(w io.Writer) { writeVersionHead(w, v) },
+		text: func(w io.Writer) { writeVersionHead(w, v); writeDesignStep(w, in, st, v) },
+	}, nil
+}
+
+// runDesignWait waits until a version is approved. It approves and sends nothing.
+func runDesignWait(in invocation) (result, error) {
+	if err := noEmpty(in.args); err != nil {
+		return result{}, err
+	}
+	args, timeout, err := timeoutOption(in.args)
+	if err != nil {
+		return result{}, err
+	}
+	if args, _, err = options(args); err != nil {
+		return result{}, err
+	}
+	id, err := oneVersion(args, 1)
+	if err != nil {
+		return result{}, err
+	}
+	who, err := claimedActor(in.ctx)
+	if err != nil {
+		return result{}, err
+	}
+	if who.user {
+		return result{}, Refused("only a designer session can wait for an approval: the user approves")
+	}
+	self := who.caller.Instance
+	mine := func(l handoff.Link) bool { return self != "" && l.Designer.ID == self }
+	st, err := poll(in.ctx, in.store, timeout, func(st *handoff.State) (bool, error) {
+		if err := genuine(in.ctx, st, who.caller); err != nil {
+			return false, err
+		}
+		if !slices.ContainsFunc(st.Links(), func(l handoff.Link) bool { return !l.Closed && mine(l) }) {
+			if err := lostID(st, who.caller); err != nil {
+				return false, err
+			}
+			return false, Refused("session %s is not the designer of an open link: it could not send the design", who.caller.Name)
+		}
+		v, err := st.DesignVersion(id)
+		if err != nil || v.Approval != nil {
+			return err == nil, err
+		}
+		if d, err := st.MustBeNewest(id); errors.Is(err, handoff.ErrConflict) {
+			return false, fmt.Errorf("%w; the user can only approve that one: agent9s handoff design wait %s", err, d.Newest().ID)
+		} else if err != nil {
+			return false, err
+		}
+		return false, nil
+	}, func(st *handoff.State) string {
+		return "; design version " + id + " is not approved yet" + whyNone(st, mine)
+	})
+	if err != nil {
+		return result{}, err
+	}
+	v, err := st.DesignVersion(id)
+	if err != nil {
+		return result{}, err
+	}
+	return result{
+		data: map[string]any{"version": v, "condition_count": len(v.Conditions)},
+		text: func(w io.Writer) {
+			fmt.Fprintf(w, "Approved: %s\n", id)
+			writeDesignStep(w, in, st, v)
+		},
 	}, nil
 }
 

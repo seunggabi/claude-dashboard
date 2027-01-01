@@ -35,6 +35,8 @@ It shows what it will do and asks before it turns handoff on for this repository
 starts both sessions, links them and opens the one of Codex, which writes the design.
 Leave it with `Ctrl+B d`; it keeps running. Go on with [step 5](#5-read-and-approve-the-design).
 
+- `a9p --detach -- "..."` does the same but stays in your terminal, so that you can read and
+  approve the design there. If none appears, look into the Codex session.
 - Without `-- "..."` Codex asks you what to design. `--dry-run` only shows the plan.
 - The sessions have the names that `agent9s new` gives them. A new one gets its first
   instruction as its start prompt. One that runs already is used, and nothing is typed
@@ -96,14 +98,15 @@ Open the other session with `agent9s attach cd-impl` and write to Claude:
 
 ## 5. Read and approve the design
 
-Codex tells you the ID of the design. Read it, and approve exactly that version:
+Codex tells you the ID of the design, and `a9h design show` lists it. Read it, and approve
+exactly that version:
 
 ```sh
 a9h design show 6rcca7bmz55kpzsm
 a9h design approve 6rcca7bmz55kpzsm
 ```
 
-Tell Codex that it is approved. It sends the design:
+You need not go back to Codex. It waits for the approval and then sends the design:
 
 ```text
 Sent to cd-impl as task 4yhum2p2lm7niw6a.
@@ -115,6 +118,9 @@ The wait in the Claude session ends:
 Task 4yhum2p2lm7niw6a from cd-design is waiting. Read it with: agent9s handoff task show 4yhum2p2lm7niw6a
 ```
 
+If no task appears in `a9h task list`, Codex has stopped waiting: open its session and tell
+it that the design is approved.
+
 From here on the two agents follow their instructions.
 
 ## See where it stands
@@ -123,6 +129,8 @@ From here on the two agents follow their instructions.
 a9h task list
 a9h task history 4yhum2p2lm7niw6a
 ```
+
+The list says who does what next, and names the command that shows a task.
 
 To look at a result yourself, open the dashboard, press `d` on one of the two sessions and
 then `w`: the review view shows the files, the reported tests and what stands out. It only

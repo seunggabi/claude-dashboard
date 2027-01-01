@@ -60,16 +60,18 @@ func TestParsePairArgs(t *testing.T) {
 		args   []string
 		task   string
 		dryRun bool
+		detach bool
 		fails  string
 	}{
-		{nil, "", false, ""},
-		{[]string{"--dry-run"}, "", true, ""},
-		{[]string{"--dry-run", "--", "--dry-run", "x"}, "--dry-run x", true, ""},
-		{[]string{"add it"}, "", false, "after --"},
-		{[]string{"--nope", "--", "x"}, "", false, "--nope"},
+		{nil, "", false, false, ""},
+		{[]string{"--dry-run"}, "", true, false, ""},
+		{[]string{"--detach", "--", "--dry-run", "x"}, "--dry-run x", false, true, ""},
+		{[]string{"--dry-run", "--", "--detach", "x"}, "--detach x", true, false, ""},
+		{[]string{"add it"}, "", false, false, "after --"},
+		{[]string{"--nope", "--", "x"}, "", false, false, "--nope"},
 	} {
-		task, dryRun, err := parsePairArgs(tt.args)
-		if (err != nil) != (tt.fails != "") || err != nil && !strings.Contains(err.Error(), tt.fails) || task != tt.task || dryRun != tt.dryRun {
+		task, dryRun, detach, err := parsePairArgs(tt.args)
+		if (err != nil) != (tt.fails != "") || err != nil && !strings.Contains(err.Error(), tt.fails) || task != tt.task || dryRun != tt.dryRun || detach != tt.detach {
 			t.Errorf("%q: %q, %v, %v", tt.args, task, dryRun, err)
 		}
 	}
@@ -303,6 +305,14 @@ func TestPair_asksOnATerminal(t *testing.T) {
 	})
 	s.waitForAgents(askPrompt, waitPrompt)
 	s.wantLinks(1)
+
+	// With --detach the terminal stays where it is.
+	terminal("respawn-pane", "-k", "-c", s.work, strings.Replace(run, " pair;", " pair --detach;", 1)+"read end")
+	shows("Open Codex with: agent9s attach cd-app-codex")
+	shows("exit 0")
+	if out, _ := s.tmux("list-clients", "-F", "#{session_name}"); out != "" {
+		t.Errorf("--detach opened %q", out)
+	}
 
 	// A notice is not covered by the session, also when both sessions are new.
 	if _, err := s.tmux("kill-session", "-t", "=cd-app"); err != nil {

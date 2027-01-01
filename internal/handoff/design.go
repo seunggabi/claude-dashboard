@@ -242,8 +242,9 @@ func (s *State) ApprovedDesign(id string) (DesignVersion, error) {
 	return v, err
 }
 
-// mustBeNewest refuses to build on a version that has a newer one, usable or not.
-func (s *State) mustBeNewest(id string) (Design, error) {
+// MustBeNewest refuses to build on a version that has a newer one, usable or not. Only a
+// version that passes can still be approved.
+func (s *State) MustBeNewest(id string) (Design, error) {
 	d, err := s.Design(id)
 	if err != nil {
 		return d, err
@@ -265,7 +266,7 @@ func (s *State) mustBeNewest(id string) (Design, error) {
 // its sequence; any other file is no record. A damaged record before id does no harm, since the
 // newest version carries the numbers on.
 func (s *State) mayFollow(id string) (Design, error) {
-	d, err := s.mustBeNewest(id)
+	d, err := s.MustBeNewest(id)
 	if err != nil {
 		return d, err
 	}
@@ -453,7 +454,7 @@ func (s *Store) ApproveDesign(version string, by Party, told bool) (Approval, er
 		return Approval{}, err
 	}
 	if _, err := s.Append(Draft{Kind: KindApproval, From: by, ReplyTo: version, Data: raw}, func(st *State) error {
-		_, err := st.mustBeNewest(version)
+		_, err := st.MustBeNewest(version)
 		return err
 	}); err != nil {
 		return Approval{}, err

@@ -209,7 +209,7 @@ func checkArgs(args []string) (help bool, err error) {
 			}
 		case command == "new" || !strings.HasPrefix(a, "-"):
 		case i == 0 && (a == "--version" || a == "-v"):
-		case (command == "setup" || command == "pair") && a == "--dry-run":
+		case (command == "setup" || command == "pair") && a == "--dry-run" || command == "pair" && a == "--detach":
 		case unknown == "":
 			unknown = a
 		}
@@ -224,7 +224,7 @@ func checkArgs(args []string) (help bool, err error) {
 		return false, fmt.Errorf("mcp takes no argument %q", args[1])
 	}
 	if command == "pair" {
-		_, _, err := parsePairArgs(args[1:])
+		_, _, _, err := parsePairArgs(args[1:])
 		return false, err
 	}
 	if command == "setup" {
@@ -431,6 +431,7 @@ Usage:
                                               (--dry-run only shows what would change)
   agent9s new [NAME] [options]                Create a new session (name defaults to path, plus "-codex" for codex)
   agent9s pair [--dry-run] [-- TASK]          Open Codex and Claude for this directory, linked for a handoff
+                                              (--detach starts them and stays in the terminal)
   agent9s attach NAME                         Attach to a session directly (full session name, e.g. cd-my-project)
   agent9s status                              Print waiting/active counts for the tmux status bar
   agent9s hook STATE                          Record active/waiting/idle from a Claude Code hook

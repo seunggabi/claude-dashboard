@@ -144,7 +144,14 @@ func (f *flow) send() {
 	f.t.Helper()
 	var saved struct{ Version handoff.DesignVersion }
 	f.do(f.designer, &saved, flowDesign, "design", "save")
+	// Nobody tells the designer that the user has approved: its wait ends.
+	ready := make(chan reply, 1)
+	go func() { ready <- f.designer.handoff("", "design", "wait", saved.Version.ID, "--timeout", "5m") }()
 	f.do(f.user, nil, "", "design", "approve", saved.Version.ID)
+	next := "agent9s handoff design preview " + saved.Version.ID
+	if r := <-ready; r.Code != 0 || !strings.Contains(r.Stdout, next) {
+		f.t.Fatalf("the wait for the approval: %+v", r)
+	}
 	f.do(f.designer, nil, "", "design", "preview", saved.Version.ID)
 	waiting := f.wait()
 	f.do(f.designer, nil, "", "design", "send", saved.Version.ID)

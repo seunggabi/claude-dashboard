@@ -107,6 +107,7 @@ func TestHostileTextInEveryCommand(t *testing.T) {
 	do("", "", "design", "diff", v.ID, next.ID)
 	do("", "", "design", "preview", next.ID, "impl")
 	do("", "", "design", "approve", next.ID)
+	do("design", "", "design", "wait", next.ID, "--timeout", "0s")
 	do("design", "", "design", "send", next.ID, "impl")
 	st, err := projectStore(t).State()
 	if err != nil {

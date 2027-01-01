@@ -3,6 +3,7 @@ package handoffcli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"text/tabwriter"
 	"time"
 
@@ -70,7 +71,7 @@ func runTaskList(in invocation) (result, error) {
 				return
 			}
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "TASK\tSTATE\tDESIGNER\tIMPLEMENTER\tQUESTIONS\tNOT ACCEPTED FOR")
+			fmt.Fprintln(tw, "TASK\tSTATE\tDESIGNER\tIMPLEMENTER\tQUESTIONS\tNOT ACCEPTED FOR\tNEXT")
 			for _, t := range tasks {
 				state, waits := string(t.State), "-"
 				if state == "" {
@@ -82,12 +83,14 @@ func runTaskList(in invocation) (result, error) {
 				if t.WaitingSince != nil {
 					waits = max(0, now.Sub(*t.WaitingSince)).Truncate(time.Second).String()
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", t.ID, state, cell(t.Designer.Name), cell(t.Assignee.Name), len(t.Questions), waits)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", t.ID, state, cell(t.Designer.Name), cell(t.Assignee.Name), len(t.Questions), waits, t.step())
 			}
 			_ = tw.Flush()
 			if onlyLate {
 				fmt.Fprintln(w, "They were not sent again.")
 			}
+			first := max(0, slices.IndexFunc(tasks, openTask.needsUser))
+			fmt.Fprintf(w, "Look at one: %s\n", tasks[first].lookAt())
 		},
 	}, nil
 }

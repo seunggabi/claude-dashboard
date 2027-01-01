@@ -94,15 +94,15 @@ flowchart LR
 The yellow steps are yours:
 
 1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one. If one of the two sessions was running already, `a9p` prints an instruction: write it to that session yourself.
-2. **Approve.** Codex tells you the ID of its design. Leave it with `Ctrl+B d` and run, outside tmux again, with your ID in place of this example:
+2. **Approve.** Codex tells you the ID of its design. Leave it with `Ctrl+B d` (`a9p --detach` does not open it at all) and run, outside tmux again, with your ID in place of this example:
 
    ```bash
    a9h design show 6rcca7bmz55kpzsm
    a9h design approve 6rcca7bmz55kpzsm
    ```
 
-   Open Codex again (`enter` in `a9`) and tell it that the design is approved. It sends the task to Claude.
-3. **Commit.** `a9h task list` shows the open tasks with their IDs. Note the ID: a finished task is not in that list any more, but `task show` still finds it (again an example ID):
+   That is all: Codex waits for your approval and sends the task to Claude.
+3. **Commit.** `a9h task list` shows the open tasks with their IDs and who is next. Note the ID: a finished task is not in that list any more, but `task show` still finds it (again an example ID):
 
    ```bash
    a9h task list
