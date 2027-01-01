@@ -140,14 +140,20 @@ func (c *Client) PaneSession(ctx context.Context, paneID string) (ref SessionRef
 	if !paneIDRe.MatchString(paneID) {
 		return SessionRef{}, "", fmt.Errorf("%w: %q", ErrNoPane, paneID)
 	}
-	out, err := c.query(ctx, "list-panes", "-a", "-F", "#{pane_id}|#{session_id}|#{pane_pid}")
+	out, err := c.query(ctx, "list-panes", "-a", "-F", "#{pane_id}|#{session_id}|#{pane_pid}|#{pane_dead}")
 	if err != nil {
 		return SessionRef{}, "", err
 	}
 	owner := ""
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "|")
-		if len(f) == 3 && f[0] == paneID && (owner == "" || sessionNumber(f[1]) < sessionNumber(owner)) {
+		if len(f) < 4 || f[0] != paneID {
+			continue
+		}
+		if f[3] == "1" { // tmux 3.8b shows no pid for it, an older one may show one that is in use again
+			return SessionRef{}, "", fmt.Errorf("%w: what ran in %s has ended", ErrNoPane, paneID)
+		}
+		if owner == "" || sessionNumber(f[1]) < sessionNumber(owner) {
 			owner, pid = f[1], f[2]
 		}
 	}

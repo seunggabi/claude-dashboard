@@ -195,24 +195,16 @@ func WithoutDaemon(command, agent, claudeArgs string, rest ...string) string {
 	return withoutDaemon(command, codexHelp(), append(strings.Fields(claudeArgs), rest...))
 }
 
-var (
-	noDaemonOption = regexp.MustCompile(`(?m)^\s+--no-daemon\b`)
-	codexCommands  = regexp.MustCompile(`(?m)^Commands:\n((?: .*\n)+)`)
-	codexCommand   = regexp.MustCompile(`(?m)^  ([a-z][a-z-]*)|\[aliases: ([^\]]+)\]`)
-)
+var noDaemonOption = regexp.MustCompile(`(?m)^\s+--no-daemon\b`)
 
 func withoutDaemon(command, help string, words []string) string {
-	commands := codexCommands.FindStringSubmatch(help)
-	if commands == nil || !noDaemonOption.MatchString(help) {
+	if !noDaemonOption.MatchString(help) {
 		return command
 	}
-	// Each of them says where Codex runs, or may not take the option.
-	leave := []string{"--no-daemon", "--remote", "--cloud"}
-	for _, m := range codexCommand.FindAllStringSubmatch(commands[1], -1) {
-		leave = append(append(leave, m[1]), strings.Split(m[2], ", ")...)
-	}
 	for _, word := range words {
-		if name, _, _ := strings.Cut(word, "="); word != "" && slices.Contains(leave, name) {
+		// Codex 0.180.0 ends with an error when --no-daemon comes with one of the others.
+		switch name, _, _ := strings.Cut(word, "="); name {
+		case "--no-daemon", "--remote", "--cloud", "queue", "remote-control":
 			return command
 		}
 	}
