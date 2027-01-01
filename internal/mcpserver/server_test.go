@@ -29,7 +29,7 @@ type fake struct {
 const fakeTmux = `case "$*" in
 *list-sessions*)
 	n=$(($(cat "$D/lists" 2>/dev/null || echo 0) + 1)); echo $n >"$D/lists"
-	if [ -f "$D/list.$n" ]; then cat "$D/list.$n"; else cat "$D/list"; fi ;;
+	if [ -f "$D/list.$n" ]; then sed "s/|NOW|/|$(date +%s)|/" "$D/list.$n"; else cat "$D/list"; fi ;;
 *list-panes*) for n in 0 1 2 3; do echo "\$$n 1 100 zsh"; done ;;
 *capture-pane*) cat "$D/screen" ;;
 esac`
@@ -71,13 +71,18 @@ func (f *fake) program(name, script string) {
 type row struct {
 	name, state, path string
 	quiet             time.Duration // since the last output
+	now               bool          // instead of quiet: output as the list is read
 }
 
 func listing(rows ...row) string {
 	var names, rest strings.Builder
 	for i, r := range rows {
 		fmt.Fprintf(&names, "N|$%d|%s\n", i, r.name)
-		fmt.Fprintf(&rest, "S|$%d|1700000000:77|0|1|%d|%s|%s\n", i, time.Now().Add(-r.quiet).Unix(), r.state, r.path)
+		at := strconv.FormatInt(time.Now().Add(-r.quiet).Unix(), 10)
+		if r.now {
+			at = "NOW" // fakeTmux writes the time
+		}
+		fmt.Fprintf(&rest, "S|$%d|1700000000:77|0|1|%s|%s|%s\n", i, at, r.state, r.path)
 	}
 	return names.String() + rest.String()
 }
@@ -236,8 +241,7 @@ func TestFirstAnswer(t *testing.T) {
 		screen        string // "" is a pane that cannot be read
 		want          string
 	}{
-		// Written at the start: the output comes two seconds later, about when the second look is.
-		{"a short silence", quiet, []row{{name: "cd-api", quiet: -2 * time.Second, path: "/w/api"}}, "x", "cd-api=active"},
+		{"a short silence", quiet, []row{{name: "cd-api", now: true, path: "/w/api"}}, "x", "cd-api=active"},
 		{"silent only the second time", []row{{name: "cd-api", quiet: -time.Second, path: "/w/api"}, {name: "cd-b", quiet: 5 * time.Second}}, []row{{name: "cd-api", quiet: 3 * time.Second, path: "/w/api"}, {name: "cd-b", quiet: 5 * time.Second}}, "x", "cd-api=active cd-b=idle"},
 		{"really idle", quiet, quiet, "x", "cd-api=idle"},
 		{"no pane", quiet, quiet, "", "cd-api=unknown"},

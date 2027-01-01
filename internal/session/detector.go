@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"slices"
@@ -97,6 +98,8 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 		}
 		return raws, err
 	}
+	// left says that a session is missing because tmux was not asked about it.
+	var left error
 	raws, listErr := list()
 	if listErr == nil && len(raws) == 0 && len(last) > 0 {
 		// A busy tmux says the same as none. Ask again before all sessions are gone.
@@ -108,14 +111,20 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 		// When this call fails, each session is asked for below.
 		sessionPanes, _ := d.client.Panes(ctx, "")
 
+		// A call for one session that does not end: no more are made in this refresh,
+		// as each would take the same time.
+		var hung error
 		for _, raw := range raws {
 			// A call that fails says nothing about the session: it stays what it
 			// was. If it ended just now, the next list does not have it.
 			key := sessionKey(raw)
 			known := last[key]
 			panes, listed := sessionPanes[raw.ID]
-			if !listed {
-				one, _ := d.client.Panes(ctx, raw.ID)
+			if !listed && hung == nil {
+				one, err := d.client.Panes(ctx, raw.ID)
+				if errors.Is(err, tmux.ErrHangs) {
+					hung = err
+				}
 				panes, listed = one[raw.ID]
 			}
 			var panePIDs []string
@@ -142,6 +151,9 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 						claude = known.agent != ""
 					}
 					if !claude {
+						if _, ok := last[key]; !ok && !listed {
+							left = cmp.Or(left, hung)
+						}
 						continue
 					}
 				}
@@ -149,7 +161,10 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 					agent, guess = tmux.AgentNames[0], isNameMatch
 				}
 			}
-			status, err := d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState)
+			status, err := d.detectStatus(ctx, raw.ID, raw.Activity, raw.ClaudeState, hung)
+			if errors.Is(err, tmux.ErrHangs) {
+				hung = err
+			}
 			if err != nil && known.status != "" {
 				status = known.status // not idle: idle sessions can be killed all at once
 			}
@@ -204,7 +219,7 @@ func (d *Detector) detect(ctx context.Context) (_ []Session, answered bool, _ er
 	}
 
 	// Calls that were cut short above left something out.
-	if err := cmp.Or(ctx.Err(), listErr); err != nil {
+	if err := cmp.Or(ctx.Err(), listErr, left); err != nil {
 		return sessions, answered, err
 	}
 	if psErr != nil {
@@ -248,7 +263,7 @@ func terminalSessions(ctx context.Context, table monitor.ProcessTable, panePIDs 
 			cwd = getProcessCWD(ctx, p.PID)
 		}
 		if cwd != "" {
-			project = path.Base(cwd)
+			project = extractProject(cwd, cwd)
 		}
 
 		sessions = append(sessions, Session{
@@ -391,7 +406,8 @@ func panesAgent(panePIDs []string, table monitor.ProcessTable, children map[stri
 // state (see "agent9s hook"), that state wins. Otherwise it guesses
 // from the activity timestamp and pane content: recent output is active, a
 // visible question is waiting, anything else is idle. With an error it is not known.
-func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string) (Status, error) {
+// With hung the pane is not read, and that is the error.
+func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity time.Time, hookState string, hung error) (Status, error) {
 	if s, ok := statusFromHook(hookState, lastActivity); ok {
 		return s, nil
 	}
@@ -404,6 +420,9 @@ func (d *Detector) detectStatus(ctx context.Context, id string, lastActivity tim
 	}
 
 	// If no recent activity, check pane content to distinguish idle vs waiting
+	if hung != nil {
+		return StatusIdle, hung
+	}
 	content, err := d.client.CaptureTarget(ctx, id, 20)
 	if err != nil {
 		return StatusIdle, err
@@ -473,20 +492,17 @@ func buildProcChildren(table monitor.ProcessTable) map[string][]tmux.ProcEntry {
 	return tmux.BuildProcChildren(entries)
 }
 
-// extractProject derives project name from session name or path.
+// extractProject returns the name of the directory of the session, or, when that is
+// not known, the session name without its prefix. The home directory is "~": its
+// name is the account name.
 func extractProject(name, path string) string {
-	// If session has cd- prefix, use the rest as project name
-	if strings.HasPrefix(name, SessionPrefix) {
-		return strings.TrimPrefix(name, SessionPrefix)
+	trimmed := strings.TrimRight(path, "/")
+	if home, err := os.UserHomeDir(); err == nil && trimmed != "" && trimmed == strings.TrimRight(home, "/") {
+		return "~"
 	}
-
-	// Use last directory component of path
-	if path != "" {
-		parts := strings.Split(strings.TrimRight(path, "/"), "/")
-		if len(parts) > 0 {
-			return parts[len(parts)-1]
-		}
+	parts := strings.Split(trimmed, "/")
+	if dir := parts[len(parts)-1]; dir != "" {
+		return dir
 	}
-
-	return name
+	return strings.TrimPrefix(name, SessionPrefix)
 }

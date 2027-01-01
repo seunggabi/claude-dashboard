@@ -269,7 +269,7 @@ func TestProjectIsShownAsADirectory(t *testing.T) {
 	gitRun(t, dir, "clone", "-q", "--bare", repo, bare)
 	fromBare := filepath.Join(dir, "from-bare")
 	// Bare ones with the name that a checkout gives its git directory.
-	for _, name := range []string{"repos", "moved"} {
+	for _, name := range []string{"repos", "moved", "commented", "leftover"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -286,12 +286,30 @@ func TestProjectIsShownAsADirectory(t *testing.T) {
 	gitRun(t, moved, "config", "extensions.worktreeConfig", "true")
 	gitRun(t, moved, "worktree", "add", "-q", filepath.Join(dir, "from-moved"), "-b", "other")
 	gitRun(t, bare, "worktree", "add", "-q", fromBare, "-b", "other")
+	// A comment behind the value, and a config.worktree that git does not read since
+	// extensions.worktreeConfig is off. Git calls both bare.
+	commented, leftover := filepath.Join(dir, "commented", ".git"), filepath.Join(dir, "leftover", ".git")
+	gitRun(t, commented, "config", "--unset", "core.bare")
+	config, err := os.ReadFile(filepath.Join(commented, "config"))
+	if err == nil {
+		err = os.WriteFile(filepath.Join(commented, "config"), append(config, "[core]\n\tbare = true # kept\n"...), 0o600)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(leftover, "config.worktree"), []byte("[core]\n\tbare = false\n"), 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, commented, "worktree", "add", "-q", filepath.Join(dir, "from-commented"), "-b", "other")
+	gitRun(t, leftover, "worktree", "add", "-q", filepath.Join(dir, "from-leftover"), "-b", "other")
 	for _, tt := range []struct{ in, shown, stored string }{
 		{repo, repo, filepath.Join(repo, ".git")},
 		{worktree, repo, filepath.Join(repo, ".git")},
 		{fromBare, bare, bare},
 		{filepath.Join(dir, "from-dot"), dotBare, dotBare},
 		{filepath.Join(dir, "from-moved"), moved, moved},
+		{filepath.Join(dir, "from-commented"), commented, commented},
+		{filepath.Join(dir, "from-leftover"), leftover, leftover},
 		{dir, dir, dir},
 	} {
 		t.Chdir(tt.in)

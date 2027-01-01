@@ -4,6 +4,7 @@
 
 - **Session Dashboard** - All Claude and Codex sessions in one table with real-time status, CPU/memory, and uptime (refreshes every 2s by default).
 - **Session Detection** - Lists tmux sessions created by agent9s, any other tmux session with `claude` or `codex` in its process tree, and Claude or Codex processes running in plain terminal tabs.
+- **Project** - The PROJECT column is the name of the directory that the session started in, also when its name says something else; the home directory is `~`. Only when the directory is not known is it the session name.
 - **Git Branch** - The BRANCH column shows the branch checked out in each session's directory, so clones of the same repository are easy to tell apart. The filter matches it too.
 - **CLI Column** - Shows whether a session runs `claude` or `codex`. The filter matches it too. Hidden when the terminal is narrower than 124 columns.
 - **Session Colors** - Each session gets a color derived from its name, shown as a marker at the start of its row. When you attach from agent9s, the session name in the tmux status bar (`status-left`) uses the same color. The option is set on that session only.
@@ -36,7 +37,7 @@ Sessions run inside tmux: close your terminal and they keep running.
 | `esc`     | Go back / cancel                           |
 | `q`       | Quit                                       |
 
-With the [handoff](handoff-start.md) turned on for a project and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. The dashboard only reads: it answers, approves and starts nothing.
+With the [handoff](handoff-start.md) turned on for a project and two sessions linked, the list also shows the role, the partner, the state of the task and the number of unread messages of a session. These keys are added then; `?` lists the ones that work for the selected session. A task that is over is not named there, except `damaged` when one of its records is damaged. The dashboard only reads: it answers, approves and starts nothing.
 
 | Key       | View         | Action                                                                                 |
 |-----------|--------------|----------------------------------------------------------------------------------------|
