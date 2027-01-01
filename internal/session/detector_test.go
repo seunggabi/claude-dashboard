@@ -56,6 +56,16 @@ func TestExtractProject_rootPathFallsBackToName(t *testing.T) {
 	}
 }
 
+// The name of the home directory is the account name.
+func TestExtractProject_homeDirectoryIsTilde(t *testing.T) {
+	t.Setenv("HOME", "/home/someone")
+	for path, want := range map[string]string{"/home/someone": "~", "/home/someone/": "~", "/home/someone/api": "api", "": "x"} {
+		if got := extractProject("cd-x", path); got != want {
+			t.Errorf("extractProject(%q): expected %q, got %q", path, want, got)
+		}
+	}
+}
+
 func TestExtractProject_deepNestedPath(t *testing.T) {
 	result := extractProject("deep", "/a/b/c/d/e/project-name")
 	if result != "project-name" {
