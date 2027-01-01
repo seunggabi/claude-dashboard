@@ -23,6 +23,7 @@ func TestAFailedCallChangesNoSession(t *testing.T) {
 	}{
 		"the sessions":               {call: "tmux -u list-sessions", empty: true},
 		"the panes":                  {call: "tmux -u list-panes -a"},
+		"all calls for panes":        {call: "tmux -u list-panes"},
 		"the text of a free name":    {call: "tmux capture-pane -t $0"},
 		"the text of cd-a":           {call: "tmux capture-pane -t $2"},
 		"the processes":              {call: "ps ", err: ErrNoProcesses},
@@ -54,6 +55,10 @@ esac
 *list-sessions*) printf 'N|$0|work\nN|$1|named\nN|$2|cd-a\nN|$3|shell\n'
 	for n in 0 1 2 3; do printf 'S|$%s|1700000000|0|1|1700000000||/\n' $n; done ;;
 *'list-panes -a'*) printf '$0 1 100 codex\n$1 1 300 my-claude\n$2 1 400 codex\n$3 1 500 zsh\n' ;;
+*'list-panes -s -t $0'*) echo '$0 1 100 codex' ;;
+*'list-panes -s -t $1'*) echo '$1 1 300 my-claude' ;;
+*'list-panes -s -t $2'*) echo '$2 1 400 codex' ;;
+*'list-panes -s -t $3'*) echo '$3 1 500 zsh' ;;
 *capture-pane*) echo 'Go on?' ;;
 esac
 `,
