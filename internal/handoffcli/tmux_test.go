@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // fakeAgent is an executable that waits, or runs the command it is given as an

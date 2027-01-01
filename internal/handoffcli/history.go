@@ -6,7 +6,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // historyEvent is one line of a history. Reason says what is wrong with a damaged

@@ -2,7 +2,7 @@
 // bars and MCP registrations made before the rename call it.
 package main
 
-import "github.com/seunggabi/claude-dashboard/internal/cli"
+import "github.com/seunggabi/agent9s/internal/cli"
 
 var version = "dev"
 

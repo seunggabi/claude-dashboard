@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/app"
-	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/app"
+	"github.com/seunggabi/agent9s/internal/handoffcli"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // startTimeout is how long an agent may take to show up in its new session.

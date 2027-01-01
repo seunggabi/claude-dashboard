@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/seunggabi/claude-dashboard/.github/mergelocals/wrong"
+	"github.com/seunggabi/agent9s/.github/mergelocals/wrong"
 )
 
 func main() {

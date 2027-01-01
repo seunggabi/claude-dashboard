@@ -30,7 +30,7 @@
 ### Homebrew
 
 ```bash
-brew install seunggabi/tap/claude-dashboard
+brew install seunggabi/tap/agent9s
 ```
 
 ### Install script
@@ -50,7 +50,7 @@ When the install finishes in a terminal, the script offers once to star this rep
 ### Go
 
 ```bash
-go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/{agent9s,claude-dashboard}@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/agent9s/cmd/{agent9s,claude-dashboard}@latest
 ```
 
 The second command is the old name, for hooks and key bindings that call it. The flag avoids a [bug of the Go compiler](https://github.com/golang/go/issues/84367); the releases are built with it too.
@@ -109,13 +109,13 @@ a9                                     # The dashboard, same as agent9s
 ```bash
 # Homebrew
 brew update
-brew upgrade claude-dashboard   # the formula still has the old name
+brew upgrade seunggabi/tap/agent9s   # the full name also moves an installed claude-dashboard over
 
 # Install script
 curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/install.sh | bash
 
 # Go
-go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/{agent9s,claude-dashboard}@latest
+go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/agent9s/cmd/{agent9s,claude-dashboard}@latest
 ```
 
 After upgrading, run setup again to apply new tmux configuration:
@@ -135,7 +135,7 @@ agent9s is `claude-dashboard` under a new name, since it manages Codex sessions 
 - **The `cdn` and `cxn` aliases** keep calling `claude-dashboard` until you run the [alias setup](#-pro-tip-super-fast-session-creation) again.
 - **Running sessions** are not touched. Their names still start with `cd-`.
 
-The repository is `seunggabi/agent9s` now; GitHub redirects the old address. The status bar script of v0.27.1 and older does not follow that and no longer announces new versions: after an upgrade, run `agent9s setup` once. The Homebrew formula and the Go module still have the old name.
+The repository is `seunggabi/agent9s` now; GitHub redirects the old address. The status bar script of v0.27.1 and older does not follow that and no longer announces new versions: after an upgrade, run `agent9s setup` once. The Homebrew formula is `agent9s` now. Run `brew upgrade seunggabi/tap/agent9s` once, with the full name: a plain `brew upgrade` can skip it without a message, since Homebrew trusts a formula of a tap by its name. With Go, install from the new path; the old one works up to v0.28.0.
 
 ## Why agent9s
 

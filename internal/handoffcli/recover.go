@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // presence says whether a session is there.

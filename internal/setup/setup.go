@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/brand"
+	"github.com/seunggabi/agent9s/internal/brand"
 )
 
 //go:embed scripts/tmux-mouse-toggle.sh

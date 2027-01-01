@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 // detailOrder names the fields of a session, the ones to keep on a low screen

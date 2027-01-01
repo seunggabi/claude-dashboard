@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
+	"github.com/seunggabi/agent9s/internal/handoffcli"
 )
 
 // oneLine makes a text from outside safe for one line of the screen: nothing in

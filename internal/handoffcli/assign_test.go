@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 func TestReassignRefusesTheOldImplementer(t *testing.T) {

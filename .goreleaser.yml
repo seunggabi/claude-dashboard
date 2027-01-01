@@ -65,7 +65,9 @@ changelog:
       - "^ci:"
 
 brews:
-  - repository:
+  # The tap moves claude-dashboard to it with formula_renames.json.
+  - name: agent9s
+    repository:
       owner: seunggabi
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"

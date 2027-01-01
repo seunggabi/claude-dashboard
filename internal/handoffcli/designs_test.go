@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 const designText = "# 제목\n## Goal\n한글 \x1b[31m\n## Out of scope\nNone\n## Files to change\n- `a.go`\n## Done conditions\n- A\n- B\n## Verification commands\ngo test\n"

@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/config"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
-	"github.com/seunggabi/claude-dashboard/internal/ui"
+	"github.com/seunggabi/agent9s/internal/config"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/ui"
 )
 
 // NotifyCommand is the command that shows a desktop notification, nil on a system

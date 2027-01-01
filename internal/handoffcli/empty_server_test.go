@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // A server that runs without a session answers: the sessions that were on it ended.

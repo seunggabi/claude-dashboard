@@ -10,8 +10,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/seunggabi/claude-dashboard/internal/config"
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/config"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // withColors makes styles part of the output that a test compares.

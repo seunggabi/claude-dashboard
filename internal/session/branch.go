@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/seunggabi/claude-dashboard/internal/gitfilter"
+	"github.com/seunggabi/agent9s/internal/gitfilter"
 )
 
 // gitBranch returns the branch checked out in the repository that contains

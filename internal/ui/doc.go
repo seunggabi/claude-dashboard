@@ -9,9 +9,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
-	"github.com/seunggabi/claude-dashboard/internal/handoffcli"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoffcli"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 // Doc is a long text to scroll through.

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // This file is the environment for tests of whole handoff procedures:

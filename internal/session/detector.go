@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/monitor"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/monitor"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // cwdCacheEntry holds a cached CWD result with expiry.

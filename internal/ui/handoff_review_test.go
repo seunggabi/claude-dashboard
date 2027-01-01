@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 func TestFileNameShowsTheExactBytes(t *testing.T) {

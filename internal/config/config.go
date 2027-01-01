@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/brand"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/brand"
+	"github.com/seunggabi/agent9s/internal/tmux"
 	"gopkg.in/yaml.v3"
 )
 

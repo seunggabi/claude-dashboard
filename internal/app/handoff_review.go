@@ -12,7 +12,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/seunggabi/claude-dashboard/internal/ui"
+	"github.com/seunggabi/agent9s/internal/ui"
 )
 
 // reviewLimit is how long a look at the checkout may take.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // Each call of a refresh fails, once or for the whole refresh. No session that is

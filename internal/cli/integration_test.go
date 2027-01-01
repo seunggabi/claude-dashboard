@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seunggabi/claude-dashboard/internal/app"
-	"github.com/seunggabi/claude-dashboard/internal/session"
+	"github.com/seunggabi/agent9s/internal/app"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // The test binary also plays the programs the integration tests run, under

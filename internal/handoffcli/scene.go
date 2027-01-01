@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
-	"github.com/seunggabi/claude-dashboard/internal/session"
-	"github.com/seunggabi/claude-dashboard/internal/tmux"
+	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/session"
+	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
 // scene is what tmux looks like now, gathered before the store takes its lock.

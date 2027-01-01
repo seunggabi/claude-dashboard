@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seunggabi/claude-dashboard/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
 // A call of tmux that hangs until its limit is no answer either, whichever call of a

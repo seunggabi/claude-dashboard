@@ -3,7 +3,7 @@ package ui
 import (
 	"strings"
 
-	"github.com/seunggabi/claude-dashboard/internal/styles"
+	"github.com/seunggabi/agent9s/internal/styles"
 )
 
 // HelpTitle is what stays above the text of the help.
