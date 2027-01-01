@@ -19,11 +19,16 @@ The commands on this page are for you, except where it says that an agent runs t
 a **normal terminal outside tmux**. Only you can turn handoff on, and not from inside a
 session. The IDs are examples; use those that your commands print.
 
+The commands use the [aliases](install.md#aliases): `a9p` is `agent9s pair`, `a9c` and `a9x`
+are `agent9s new --cli claude` and `agent9s new --cli codex`, and `a9h enable` stands for
+`agent9s handoff enable`, and so on. What an agent gets to read has the full names, and so
+have the commands for a stuck task, as the program prints them.
+
 ## Start with one command
 
 ```sh
 cd ~/app
-agent9s pair -- "Add a --json option to status"
+a9p -- "Add a --json option to status"
 ```
 
 It shows what it will do and asks before it turns handoff on for this repository. Then it
@@ -31,9 +36,10 @@ starts both sessions, links them and opens the one of Codex, which writes the de
 Leave it with `Ctrl+B d`; it keeps running. Go on with [step 5](#5-read-and-approve-the-design).
 
 - Without `-- "..."` Codex asks you what to design. `--dry-run` only shows the plan.
-- The sessions have the names that `agent9s new` gives them. One that runs already is
-  used, and nothing is typed into it: `pair` prints the instruction for you to copy.
-- When a session does not start, `pair` says what is running. Run it again after you
+- The sessions have the names that `agent9s new` gives them. A new one gets its first
+  instruction as its start prompt. One that runs already is used, and nothing is typed
+  into it: `a9p` prints the instruction for you to copy.
+- When a session does not start, `a9p` says what is running. Run it again after you
   solved that.
 
 Steps 1 to 4 do the same by hand, with names of your choice. In the rest of this page the
@@ -43,14 +49,14 @@ sessions are called `cd-design` and `cd-impl`, as there.
 
 ```sh
 cd ~/app
-agent9s new --cli codex --name design
+a9x --name design
 ```
 
 The session opens. Leave it with `Ctrl+B d`; it keeps running. The very first start asks
 whether to set up tmux; handoff does not need that, so `n` is fine. Then:
 
 ```sh
-agent9s new --cli claude --name impl
+a9c --name impl
 ```
 
 Leave it with `Ctrl+B d` too.
@@ -58,9 +64,9 @@ Leave it with `Ctrl+B d` too.
 ## 2. Turn handoff on and link the sessions
 
 ```sh
-agent9s handoff enable
-agent9s handoff sessions
-agent9s handoff link create cd-design cd-impl
+a9h enable
+a9h sessions
+a9h link create cd-design cd-impl
 ```
 
 The names have `cd-` in front. The designer comes first.
@@ -93,8 +99,8 @@ Open the other session with `agent9s attach cd-impl` and write to Claude:
 Codex tells you the ID of the design. Read it, and approve exactly that version:
 
 ```sh
-agent9s handoff design show 6rcca7bmz55kpzsm
-agent9s handoff design approve 6rcca7bmz55kpzsm
+a9h design show 6rcca7bmz55kpzsm
+a9h design approve 6rcca7bmz55kpzsm
 ```
 
 Tell Codex that it is approved. It sends the design:
@@ -114,8 +120,8 @@ From here on the two agents follow their instructions.
 ## See where it stands
 
 ```sh
-agent9s handoff task list
-agent9s handoff task history 4yhum2p2lm7niw6a
+a9h task list
+a9h task history 4yhum2p2lm7niw6a
 ```
 
 To look at a result yourself, open the dashboard, press `d` on one of the two sessions and
@@ -205,9 +211,9 @@ What is left of the work is not known: the implementer did not report it.
 ## Turn it off
 
 ```sh
-agent9s handoff link status
-agent9s handoff link close bzq74gi3bs6rkk6z
-agent9s handoff disable
+a9h link status
+a9h link close bzq74gi3bs6rkk6z
+a9h disable
 ```
 
 `disable` alone is enough: after it, only `handoff sessions`, `whoami` and `enable` still
