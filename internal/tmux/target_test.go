@@ -347,14 +347,21 @@ func TestPanesOfAllSessions(t *testing.T) {
 	run := newServer(t)
 	c := testClient(t)
 	ctx := context.Background()
-	run("new-session", "-d", "-s", "two", "sleep 600")
-	run("split-window", "-d", "-t", "=two:", "sleep 601")
-	run("new-window", "-t", "=two:", "sleep 602") // the active one, listed last
-	run("split-window", "-t", "=two:", "sleep 603")
+	run("new-session", "-d", "-s", "two", "exec sleep 600")
+	run("split-window", "-d", "-t", "=two:", "exec sleep 601")
+	run("new-window", "-t", "=two:", "exec sleep 602") // the active one, listed last
+	run("split-window", "-t", "=two:", "exec sleep 603")
 	run("new-session", "-d", "-s", "grouped", "-t", "=two")
 	run("select-window", "-t", "=grouped:0")
-	run("new-session", "-d", "-s", "a b|c", "sleep 604")
+	run("new-session", "-d", "-s", "a b|c", "exec sleep 604")
 
+	// A new pane runs tmux and a shell for a moment.
+	for range 100 {
+		if strings.Count(run("list-panes", "-a", "-F", "#{pane_current_command}"), "sleep") == 9 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	all, err := c.Panes(ctx)
 	if err != nil || len(all) != 3 {
 		t.Fatalf("panes = %v, %v", all, err)
