@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,7 +49,7 @@ func (s *testServer) launch(session string, b *background) {
 	s.t.Helper()
 	var err error
 	s.as(session, func() {
-		b.cmd.Env = append(os.Environ(), runEnv+"=1")
+		b.cmd.Env = append(os.Environ(), runEnv+"="+strconv.Itoa(ownPID()))
 		err = b.cmd.Start()
 	})
 	if err != nil {

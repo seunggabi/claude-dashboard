@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/seunggabi/agent9s/internal/conversation"
 	"github.com/seunggabi/agent9s/internal/monitor"
@@ -168,6 +171,46 @@ func Prepare(projectDir, agent, claudeArgs string, rest ...string) (dir, command
 	return projectDir, command, nil
 }
 
+// codexHelp is what "codex --help" prints, "" when it does not answer. It is asked once,
+// so that the command that is shown is the one that runs.
+var codexHelp = sync.OnceValue(func() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "codex", "--help")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+})
+
+// WithoutDaemon returns the command that Prepare made from the other arguments, for a new
+// session. Codex gets --no-daemon when it has that option: its shared background server
+// runs the commands of every session with the $TMUX_PANE of the first one, see CurrentCaller.
+func WithoutDaemon(command, agent, claudeArgs string, rest ...string) string {
+	if agent != "codex" {
+		return command
+	}
+	return withoutDaemon(command, codexHelp(), append(strings.Fields(claudeArgs), rest...))
+}
+
+var noDaemonOption = regexp.MustCompile(`(?m)^\s+--no-daemon\b`)
+
+func withoutDaemon(command, help string, words []string) string {
+	if !noDaemonOption.MatchString(help) {
+		return command
+	}
+	for _, word := range words {
+		// Codex 0.180.0 ends with an error when --no-daemon comes with one of the others.
+		switch name, _, _ := strings.Cut(word, "="); name {
+		case "--no-daemon", "--remote", "--cloud", "queue", "remote-control":
+			return command
+		}
+	}
+	return "codex --no-daemon" + strings.TrimPrefix(command, "codex")
+}
+
 // Create creates a new session running agent ("" is the default agent) with
 // optional arguments for it, see Prepare.
 func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArgs string, rest ...string) error {
@@ -181,7 +224,7 @@ func (m *Manager) Create(ctx context.Context, name, projectDir, agent, claudeArg
 		return fmt.Errorf("%w: %s", ErrSessionExists, sessionName)
 	}
 
-	err = m.client.NewSession(ctx, sessionName, dir, command)
+	err = m.client.NewSession(ctx, sessionName, dir, WithoutDaemon(command, agent, claudeArgs, rest...))
 	if err != nil {
 		return fmt.Errorf("failed to create session %s: %w", sessionName, err)
 	}

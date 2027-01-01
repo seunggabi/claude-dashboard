@@ -13,8 +13,12 @@ import (
 	"github.com/seunggabi/agent9s/internal/tmux"
 )
 
-// startedBy is replaced in tests, which may themselves be run by an agent.
-var startedBy = session.StartedBy
+// Both are replaced in tests, which may themselves be run by an agent, and run in no pane
+// of their tmux server.
+var (
+	startedBy = session.StartedBy
+	ownPID    = os.Getpid
+)
 
 // actor is who asks for a change: the user, or a session.
 type actor struct {
@@ -150,9 +154,11 @@ func rememberCaller(ctx context.Context) context.Context {
 }
 
 func currentCaller(ctx context.Context) (session.Caller, error) {
-	caller, err := session.CurrentCaller(ctx)
+	caller, err := session.CurrentCaller(ctx, ownPID())
 	if errors.Is(err, tmux.ErrNoPane) {
 		err = NotFound("%v", err)
+	} else if errors.Is(err, session.ErrOtherPane) {
+		err = Refused("%v", err)
 	}
 	if found, ok := ctx.Value(callerKey{}).(*callerLookup); ok {
 		*found = callerLookup{true, caller, err}

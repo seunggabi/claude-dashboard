@@ -95,7 +95,7 @@ flowchart LR
 
 The yellow steps are yours:
 
-1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one. If one of the two sessions was running already, `a9p` prints an instruction: write it to that session yourself.
+1. **Start.** `a9p` shows its plan and asks once before it turns the handoff on for this repository. Then Codex opens. Without a task, Codex asks you for one. If one of the two sessions was running already, `a9p` prints an instruction: write it to that session yourself. In a directory that is new to them, both programs first ask whether you trust it: answer in each session.
 2. **Approve.** When the design is there, leave Codex with `Ctrl+B d` (`a9p --detach` does not open it at all) and run, outside tmux again:
 
    ```bash
@@ -119,7 +119,8 @@ Good to know:
 - If something fails, run `a9p` again: it goes on with what is there. `a9p --dry-run` only shows the plan.
 - `a9h disable` turns it off and keeps the records.
 - The roles are guard rails against mistakes, not a security boundary.
-- It has been tested with stand-in programs named `codex` and `claude`, **not yet with the real ones**.
+- Codex must not use its [shared background server](docs/status.md#codex-sessions). `a9p` and `a9x` see to that; a Codex you start yourself needs `codex --no-daemon`.
+- One small task was run from design to review with the real Codex 0.180.0 and Claude Code, on macOS. The automated tests use stand-in programs.
 
 The dashboard shows who works on what, the design, the questions and the result:
 

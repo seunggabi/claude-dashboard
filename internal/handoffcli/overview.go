@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/seunggabi/agent9s/internal/handoff"
+	"github.com/seunggabi/agent9s/internal/session"
 )
 
 // recent is how many finished tasks "next" shows.
@@ -39,6 +40,7 @@ func runNext(in invocation) (result, error) {
 	}
 	yours, working, finished := []nextItem{}, []nextItem{}, []nextItem{}
 
+	first := []string{} // the sessions that a first design is expected from
 	open, delivering := 0, 0
 	for _, l := range st.Links() {
 		if l.Closed {
@@ -48,6 +50,11 @@ func runNext(in invocation) (result, error) {
 		why := cmp.Or(now.blocked(l, l.Designer), now.blocked(l, l.Implementer))
 		if why == "" {
 			delivering++
+			for _, p := range []handoff.Party{l.Designer, l.Implementer} {
+				if name := now.name(p); len(st.Designs()) == 0 && !slices.Contains(first, name) {
+					first = append(first, name)
+				}
+			}
 			continue
 		}
 		item := nextItem{Kind: "link", ID: l.ID, State: string(l.State(now.server)), Step: "delivers nothing: " + why}
@@ -146,6 +153,12 @@ func runNext(in invocation) (result, error) {
 			fmt.Fprintf(w, "Project: %s\n", cell(in.store.ShownPath()))
 			if len(yours)+len(working)+len(finished) == 0 {
 				fmt.Fprintln(w, "\nNothing here yet. Codex writes the first design.")
+			}
+			if len(first) > 0 {
+				fmt.Fprintln(w, "A session may wait for an answer from you first, such as \"Trust this folder?\". Look into each:")
+				for _, name := range first {
+					fmt.Fprintf(w, "  agent9s attach %s\n", session.ShellQuote(cell(name)))
+				}
 			}
 			writeItems(w, "YOUR TURN", yours)
 			writeItems(w, "IN PROGRESS", working)

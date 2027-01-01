@@ -134,34 +134,41 @@ func (c *Client) Groups(ctx context.Context) (map[string]string, error) {
 }
 
 // PaneSession returns the session that owns a pane ("%12"). A pane shared by
-// grouped sessions or a linked window belongs to the oldest of them.
-func (c *Client) PaneSession(ctx context.Context, paneID string) (SessionRef, error) {
+// grouped sessions or a linked window belongs to the oldest of them. pid is that of
+// the first process of the pane.
+func (c *Client) PaneSession(ctx context.Context, paneID string) (ref SessionRef, pid string, err error) {
 	if !paneIDRe.MatchString(paneID) {
-		return SessionRef{}, fmt.Errorf("%w: %q", ErrNoPane, paneID)
+		return SessionRef{}, "", fmt.Errorf("%w: %q", ErrNoPane, paneID)
 	}
-	out, err := c.query(ctx, "list-panes", "-a", "-F", "#{pane_id}|#{session_id}")
+	out, err := c.query(ctx, "list-panes", "-a", "-F", "#{pane_id}|#{session_id}|#{pane_pid}|#{pane_dead}")
 	if err != nil {
-		return SessionRef{}, err
+		return SessionRef{}, "", err
 	}
 	owner := ""
 	for _, line := range strings.Split(out, "\n") {
-		pane, id, ok := strings.Cut(line, "|")
-		if ok && pane == paneID && (owner == "" || sessionNumber(id) < sessionNumber(owner)) {
-			owner = id
+		f := strings.Split(line, "|")
+		if len(f) < 4 || f[0] != paneID {
+			continue
+		}
+		if f[3] == "1" { // tmux 3.8b shows no pid for it, an older one may show one that is in use again
+			return SessionRef{}, "", fmt.Errorf("%w: what ran in %s has ended", ErrNoPane, paneID)
+		}
+		if owner == "" || sessionNumber(f[1]) < sessionNumber(owner) {
+			owner, pid = f[1], f[2]
 		}
 	}
 	if owner != "" {
 		refs, err := c.AnsweredSessions(ctx)
 		if err != nil {
-			return SessionRef{}, err
+			return SessionRef{}, "", err
 		}
 		for _, ref := range refs {
 			if ref.ID == owner {
-				return ref, nil
+				return ref, pid, nil
 			}
 		}
 	}
-	return SessionRef{}, fmt.Errorf("%w: %s", ErrNoPane, paneID)
+	return SessionRef{}, "", fmt.Errorf("%w: %s", ErrNoPane, paneID)
 }
 
 // ServerPID returns the pid of the running server. It fails with ErrNoServer when none
