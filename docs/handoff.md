@@ -697,6 +697,8 @@ setup and before stdin is drained, because designs may arrive on stdin.
   ends with the command that follows. A command that only the other role can run is not
   shown to the user. It is made of fixed words and IDs, comes after a line with the
   version ID that ends the design, and is not in the JSON output.
+  A session that cannot act gets none. The designer is given the preview only over links that
+  deliver, with the ID of each when several are open, and otherwise the reason.
 - **Tasks:**
 
   | Command | User | Implementer | Others |

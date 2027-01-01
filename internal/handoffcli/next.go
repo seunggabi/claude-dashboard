@@ -4,26 +4,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
-// viewer returns the role of who reads an output, or "". It only picks the next step
-// that is shown, so an unknown reader is no error.
-func viewer(in invocation, st *handoff.State) handoff.Role {
-	who, err := claimedActor(in.ctx)
+// viewer returns who reads an output and the role, or "" for one that could not act. It
+// only picks the next step that is shown, so that is no error.
+func viewer(in invocation, st *handoff.State) (who actor, role handoff.Role) {
+	who, err := currentActor(in.ctx)
 	if err != nil {
-		return ""
+		return who, ""
 	}
 	if who.user {
-		return handoff.RoleUser
+		return who, handoff.RoleUser
 	}
 	for _, l := range st.Links() {
 		if self, _, ok := l.Sides(who.caller.Instance); ok && !l.Closed && self.Role == handoff.RoleDesigner {
-			return self.Role
+			return who, self.Role
 		}
 	}
-	return ""
+	return who, ""
 }
 
 // unapproved returns the designs whose newest version can be approved.
@@ -39,7 +40,7 @@ func unapproved(st *handoff.State) (out []handoff.DesignVersion) {
 
 // writeDesignStep names the command that follows for a version, if the reader has one.
 func writeDesignStep(w io.Writer, in invocation, st *handoff.State, v handoff.DesignVersion) {
-	role := viewer(in, st)
+	who, role := viewer(in, st)
 	step := func(text, command, id string) {
 		fmt.Fprintf(w, "%s:\n  agent9s handoff %s\n", text, command+id)
 	}
@@ -65,7 +66,39 @@ func writeDesignStep(w io.Writer, in invocation, st *handoff.State, v handoff.De
 	case handoff.RoleUser:
 		step("Codex sends it when it waits for the approval. If no task appears here, tell Codex that it is approved", "task list", "")
 	case handoff.RoleDesigner:
-		step("Next", "design preview ", v.ID)
+		writeSendStep(w, in, st, who, v.ID)
+	}
+}
+
+// writeSendStep names the preview over each link that delivers now. With several open
+// links the command has to name one, and which one is meant is for the user to say.
+func writeSendStep(w io.Writer, in invocation, st *handoff.State, who actor, id string) {
+	now, err := look(in.ctx)
+	if err != nil {
+		fmt.Fprintf(w, "It cannot be sent now: %s\n", cell(asError(err).Message))
+		return
+	}
+	self := who.caller.Instance
+	if _, err := pickLink(st.Links(), now, self, handoff.RoleDesigner, ""); err == nil {
+		fmt.Fprintf(w, "Next:\n  agent9s handoff design preview %s\n", id)
+		return
+	}
+	var ready, held []string
+	for _, l := range st.Links() {
+		if l.Closed || l.Designer.ID != self {
+			continue
+		}
+		if _, err := pickLink(st.Links(), now, self, handoff.RoleDesigner, l.ID); err != nil {
+			held = append(held, err.Error())
+		} else {
+			ready = append(ready, fmt.Sprintf("  agent9s handoff design preview %s %s\n", id, l.ID))
+		}
+	}
+	for _, why := range held {
+		fmt.Fprintf(w, "Tell the user: %s\n", cell(why))
+	}
+	if len(ready) > 0 {
+		fmt.Fprintf(w, "There are several open links. Ask the user which one is meant, then:\n%s", strings.Join(ready, ""))
 	}
 }
 

@@ -66,8 +66,8 @@ func TestNextSteps(t *testing.T) {
 	if alone(t) {
 		return
 	}
-	s, _ := newProject(t)
-	must[linkReply](t, "link", "create", "design", "impl")
+	s, repo := newProject(t)
+	l := must[linkReply](t, "link", "create", "design", "impl").Link
 	// next runs a command and the one that it names last, which has to be want.
 	next := func(session, want string, args ...string) {
 		t.Helper()
@@ -100,6 +100,41 @@ func TestNextSteps(t *testing.T) {
 	next("", "task list", "design", "approve", v)
 	next("design", "design preview "+v, "design", "show", v)
 	next("design", "design preview "+v, "design", "wait", v)
+
+	// A session with the ID of another one is refused everywhere, so it gets no step.
+	s.session("fake", "codex", repo)
+	s.tmux("set-option", "-t", "=fake:", "@cd_instance", l.Designer.Instance)
+	s.as("fake", func() {
+		refuse(t, 4, "instance ID of another session", "design", "wait", v)
+		if text := plain(t, "design", "show", v); strings.Contains(text, "agent9s handoff") {
+			t.Errorf("a session that cannot act got a next step:\n%s", text)
+		}
+	})
+	s.tmux("kill-session", "-t", "=fake")
+
+	// Only what the links allow is named.
+	must[linkReply](t, "link", "pause", l.ID)
+	s.as("design", func() {
+		if text := plain(t, "design", "show", v); strings.Contains(text, "agent9s handoff") || !strings.Contains(text, "paused by the user") {
+			t.Errorf("over a paused link:\n%s", text)
+		}
+	})
+	s.session("two", "claude", repo)
+	l2 := must[linkReply](t, "link", "create", "design", "two").Link
+	next("design", "design preview "+v+" "+l2.ID, "design", "show", v) // the other link is paused
+	must[linkReply](t, "link", "resume", l.ID)
+	s.as("design", func() {
+		text := plain(t, "design", "show", v)
+		for _, link := range []string{l.ID, l2.ID} {
+			if command := "design preview " + v + " " + link; !strings.Contains(text, command) {
+				t.Errorf("lacks %q:\n%s", command, text)
+			} else {
+				plain(t, strings.Fields(command)...)
+			}
+		}
+	})
+	must[linkReply](t, "link", "close", l2.ID)
+	next("design", "design preview "+v, "design", "show", v)
 
 	var first string
 	s.as("design", func() { first = must[taskReply](t, "design", "send", v).Task.ID })
