@@ -106,5 +106,11 @@ END
       -e 's/^- c2:$/- c2: `.\/status`/' > "$form"
     ran 12 agent9s handoff task submit "$task" < "$form" || stuck
     ran 2 agent9s handoff task wait "$task" || stuck
+    # As step 6 of the guide says: only the approval of this task, and only after reading it.
+    ran 1 agent9s handoff inbox list || stuck
+    for record in $(printf '%s\n' "$out" | awk -v task="$task" '$4 == "task.approve" && $NF == task { print $1 }'); do
+      ran 1 agent9s handoff inbox show "$record" || stuck
+      ran 1 agent9s handoff inbox ack "$record" || stuck
+    done
   done
 }
