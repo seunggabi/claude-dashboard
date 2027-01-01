@@ -10,22 +10,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/seunggabi/agent9s/internal/handoff"
 )
 
-// IsTerminal reports whether f is a terminal a person could be typing at.
-// /dev/null is a character device too, but a script run with </dev/null has
-// nobody to ask, so it does not count.
-func IsTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
-		return false
-	}
-	return true
-}
+// IsTerminal reports whether f is a terminal a person could be typing at. Another
+// character device, such as /dev/null or /dev/zero, has nobody to ask and shows nothing.
+func IsTerminal(f *os.File) bool { return term.IsTerminal(f.Fd()) }
 
 // onTerminal is replaced in tests, which have none.
 var onTerminal = hasTerminal
@@ -105,7 +96,7 @@ func runDesignReview(in invocation) (result, error) {
 	if answer != "y" && answer != "yes" {
 		return nothing, nil
 	}
-	if _, err := in.store.ApproveDesign(v.ID, handoff.Party{Role: handoff.RoleUser}, false); errors.Is(err, handoff.ErrConflict) {
+	if _, err := in.store.ApproveShown(v); errors.Is(err, handoff.ErrConflict) {
 		return result{}, fmt.Errorf("%w; nothing was approved, review again: agent9s handoff design review", err)
 	} else if err != nil {
 		return result{}, err

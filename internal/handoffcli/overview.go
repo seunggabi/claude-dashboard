@@ -80,7 +80,7 @@ func runNext(in invocation) (result, error) {
 		if id, err := st.TaskVersion(t.ID); err == nil {
 			versions[id] = true
 		}
-		if t.State.Final() {
+		if t.State.Final() && !t.Damaged {
 			over = append(over, t)
 			continue
 		}
@@ -89,10 +89,13 @@ func runNext(in invocation) (result, error) {
 		if o.WaitingSince != nil {
 			item.Step += ", waiting for " + max(0, time.Since(*o.WaitingSince)).Truncate(time.Second).String()
 		}
+		if t.State.Final() {
+			item.Step = "a record is damaged: see what is missing before you use the changes"
+		}
 		needed := o.needsUser()
 		for _, p := range []handoff.Party{t.Designer, t.Assignee} {
-			// Nobody has to be there for a result that is only reviewed.
-			if p.ID == t.Assignee.ID && t.State == handoff.StateSubmitted || now.presence(st, p) != sessionEnded {
+			// Nobody has to be there for a task that is over, nor Claude for a review.
+			if t.State.Final() || p.ID == t.Assignee.ID && t.State == handoff.StateSubmitted || now.presence(st, p) != sessionEnded {
 				continue
 			}
 			needed, item.Step = true, "session "+now.name(p)+" has ended"

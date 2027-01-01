@@ -2,6 +2,8 @@ package handoffcli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -90,6 +92,38 @@ func TestDesignReview(t *testing.T) {
 		t.Error("a version was approved that the user has not seen")
 	}
 
+	// The same version, with another text or another file than the one that was shown.
+	if err := os.WriteFile("note.md", []byte("harmless"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := mustSave(t, designText, "--attach", "note.md").ID
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".agent9s", "handoff", "*", "log", "*-"+changed+"-*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%v, %v", files, err)
+	}
+	stored, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"한글", "harmless"} {
+		review(6, "2\ny\n", func() {
+			edited := bytes.ReplaceAll(stored, []byte(word), []byte("EDITED"))
+			if bytes.Equal(edited, stored) {
+				t.Fatalf("%q is not in the record", word)
+			}
+			if err := os.WriteFile(files[0], edited, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, word, "not what was shown", "nothing was approved")
+		if isApproved(changed) {
+			t.Errorf("%q was changed after it was shown, and approved", word)
+		}
+		if err := os.WriteFile(files[0], stored, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review(0, "2\ny\n", nil, "Approved: "+changed)
+
 	second := mustSave(t, other("second")).ID
 	for _, none := range []string{"q\ny\n", "\ny\n", "3\ny\n", "0\ny\n"} {
 		review(0, none, nil, "[1-2, q]", "Nothing was approved.")
@@ -169,6 +203,7 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	find(task, "IN PROGRESS", "Codex reviews the result")
 	s.as("design", func() { must[struct{}](t, "task", "approve", result) })
 	find(task, "LAST FINISHED", "commit them yourself")
+	done := task
 	must[linkReply](t, "link", "close", l.ID)
 	unsent := approved(t, other("unsent")).ID
 	if item := find(unsent, "YOUR TURN", "no sessions are linked"); item.Command != "agent9s pair" {
@@ -198,4 +233,14 @@ func TestNextTellsTheStatesApart(t *testing.T) {
 	s.tmux("kill-session", "-t", "=impl")
 	find(going, "YOUR TURN", "session impl has ended")
 	find(l.ID, "YOUR TURN", "session impl has ended")
+
+	st, err := projectStore(t).State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := st.Task(done)
+	damage(t, finished.Events[2].ID) // between the start and the end, which can be read
+	if item := find(done, "YOUR TURN", "damaged"); item.State != "done" || !strings.Contains(item.Command, "task history") || strings.Contains(item.Step, "commit") {
+		t.Errorf("got %+v", item)
+	}
 }

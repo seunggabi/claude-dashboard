@@ -1,22 +1,24 @@
 package cli
 
 import (
-	"github.com/seunggabi/agent9s/internal/handoffcli"
 	"os"
 	"testing"
+
+	"github.com/seunggabi/agent9s/internal/handoffcli"
 )
 
-// A script run with </dev/null has nobody to answer a prompt, even though
-// /dev/null is a character device. Treating it as a terminal made the first-run
-// offer "decline" itself permanently.
-func TestIsTerminalRejectsDevNull(t *testing.T) {
-	f, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if handoffcli.IsTerminal(f) {
-		t.Fatal("/dev/null must not count as a terminal")
+// Nobody answers a prompt there, even though these are character devices. Treating
+// /dev/null as a terminal made the first-run offer "decline" itself permanently.
+func TestIsTerminalRejectsOtherDevices(t *testing.T) {
+	for _, path := range []string{os.DevNull, "/dev/zero"} {
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if handoffcli.IsTerminal(f) {
+			t.Errorf("%s must not count as a terminal", path)
+		}
 	}
 }
 
