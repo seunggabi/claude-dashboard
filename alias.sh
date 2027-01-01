@@ -74,7 +74,7 @@ for ALIAS_DEF in "cdn|$COMMAND new" "cxn|$COMMAND new --cli codex" "a9|$COMMAND"
       WRITE_FAILED=1
       break
     fi
-  elif grep -qE "(^|[^[:alnum:]_])alias ${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
+  elif grep -qE "(^|[^[:alnum:]_])alias[[:blank:]]+${ALIAS_NAME}[= ]" "$RC_FILE" 2>/dev/null; then
     echo "$ALIAS_NAME alias already exists in $RC_FILE"
     grep -qxF "$ALIAS_LINE" "$RC_FILE" && READY="$READY $ALIAS_NAME"
     continue

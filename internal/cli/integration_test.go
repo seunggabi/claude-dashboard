@@ -178,7 +178,7 @@ func TestAliasUpdate(t *testing.T) {
 		newA9h = "alias a9h='agent9s handoff'\n"
 		other  = "alias a9z='ls'\n" // must not pass for a9
 		custom = "alias cdn='claude-dashboard new --model opus'\nalias cxn='claude-dashboard new --cli codex' # mine\n" +
-			"alias a9='ls'\nalias a9c='ls'\nalias a9x='ls'\nalias a9p='ls'\nalias a9h='ls'\n"
+			"alias a9='ls'\nalias a9c='ls'\nalias  a9x='ls'\nalias\ta9p='ls'\nalias a9h='ls'\n"
 		fishA9s = "\nalias a9 'agent9s'\n\nalias a9c 'agent9s new --cli claude'\n\nalias a9x 'agent9s new --cli codex'\n" +
 			"\nalias a9p 'agent9s pair'\n\nalias a9h 'agent9s handoff'\n"
 		all = " a9 a9c a9x a9p a9h"
