@@ -3,10 +3,10 @@
 **k9s for coding agents: one terminal dashboard for your Claude Code and Codex CLI sessions in tmux. See what each one does, attach, create and kill. An optional handoff lets Codex design and review while Claude does the work.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
-[![GitHub Stars](https://img.shields.io/github/stars/seunggabi/claude-dashboard?style=social)](https://github.com/seunggabi/claude-dashboard/stargazers)
-[![CI](https://github.com/seunggabi/claude-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/seunggabi/claude-dashboard/actions/workflows/ci.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/seunggabi/agent9s?style=social)](https://github.com/seunggabi/agent9s/stargazers)
+[![CI](https://github.com/seunggabi/agent9s/actions/workflows/ci.yml/badge.svg)](https://github.com/seunggabi/agent9s/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)](https://go.dev)
-[![Latest Release](https://img.shields.io/github/v/release/seunggabi/claude-dashboard?color=blue)](https://github.com/seunggabi/claude-dashboard/releases)
+[![Latest Release](https://img.shields.io/github/v/release/seunggabi/agent9s?color=blue)](https://github.com/seunggabi/agent9s/releases)
 [![tmux](https://img.shields.io/badge/tmux-required-1BB91F)](https://github.com/tmux/tmux)
 
 ---
@@ -36,13 +36,13 @@ brew install seunggabi/tap/claude-dashboard
 ### Install script
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/install.sh | bash
 ```
 
 This installs the binary to `~/.local/bin`. To install it under a different name:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash -s -- --name <your-binary-name>
+curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/install.sh | bash -s -- --name <your-binary-name>
 ```
 
 When the install finishes in a terminal, the script offers once to star this repo on GitHub with your `gh` login (`[y/N]`, default no). **Nothing is starred unless you answer `y`.** If you have already starred it, you are not asked; if `gh` is missing or not signed in, you only see the link. It is offered a single time, so re-running the installer to upgrade never asks again. To turn it off, set `AGENT9S_NO_STAR=1` (for example `curl -fsSL ... | AGENT9S_NO_STAR=1 bash`). It is asked only when both input and output are a terminal (so never in CI, in scripts or with output redirected to a file) and never as root or when the `CI` environment variable is set. If you do not answer within 30 seconds, it counts as no.
@@ -58,8 +58,8 @@ The second command is the old name, for hooks and key bindings that call it. The
 ### From source
 
 ```bash
-git clone https://github.com/seunggabi/claude-dashboard.git
-cd claude-dashboard
+git clone https://github.com/seunggabi/agent9s.git
+cd agent9s
 make install
 ```
 
@@ -85,7 +85,7 @@ Type just **`cdn`** instead of `agent9s new`:
 
 ```bash
 # One-line setup (adds cdn, cxn for codex and a9 for the dashboard to your shell rc file)
-source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/alias.sh)
+source <(curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/alias.sh)
 ```
 
 Set up before the rename? Once `agent9s` is installed, run the same line again: it changes the `cdn` and `cxn` lines it wrote for `claude-dashboard` to `agent9s`, and leaves aliases of your own alone.
@@ -112,7 +112,7 @@ brew update
 brew upgrade claude-dashboard   # the formula still has the old name
 
 # Install script
-curl -fsSL https://raw.githubusercontent.com/seunggabi/claude-dashboard/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/seunggabi/agent9s/main/install.sh | bash
 
 # Go
 go install -gcflags=all=-d=mergelocals=0 github.com/seunggabi/claude-dashboard/cmd/{agent9s,claude-dashboard}@latest
@@ -135,7 +135,7 @@ agent9s is `claude-dashboard` under a new name, since it manages Codex sessions 
 - **The `cdn` and `cxn` aliases** keep calling `claude-dashboard` until you run the [alias setup](#-pro-tip-super-fast-session-creation) again.
 - **Running sessions** are not touched. Their names still start with `cd-`.
 
-The repository and the Homebrew formula still have the old name. Once the repository is renamed, the old status bar script no longer announces new versions: run `agent9s setup` before that.
+The repository is `seunggabi/agent9s` now; GitHub redirects the old address. The status bar script of v0.27.1 and older does not follow that and no longer announces new versions: after an upgrade, run `agent9s setup` once. The Homebrew formula and the Go module still have the old name.
 
 ## Why agent9s
 
@@ -550,7 +550,7 @@ Contributions are welcome! Please open an issue or submit a pull request.
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=seunggabi/claude-dashboard&type=Date)](https://star-history.com/#seunggabi/claude-dashboard&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=seunggabi/agent9s&type=Date)](https://star-history.com/#seunggabi/agent9s&Date)
 
 ## License
 

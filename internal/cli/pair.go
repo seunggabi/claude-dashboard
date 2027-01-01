@@ -224,7 +224,7 @@ type pairLink struct {
 	} `json:"open_tasks"`
 }
 
-const stuckURL = "https://github.com/seunggabi/claude-dashboard/blob/main/docs/handoff-start.md#when-a-task-is-stuck"
+const stuckURL = "https://github.com/seunggabi/agent9s/blob/main/docs/handoff-start.md#when-a-task-is-stuck"
 
 // linkPair links the two sessions, unless they are, and tells what older links and tasks
 // still need. After a restart of tmux the newest link of the sessions with these names is

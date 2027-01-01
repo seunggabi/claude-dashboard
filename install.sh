@@ -10,7 +10,7 @@ NC='\033[0m' # No Color
 
 # Configuration
 # GitHub redirects this address after the repository is renamed: curl needs -L.
-REPO="seunggabi/claude-dashboard"
+REPO="seunggabi/agent9s"
 DEFAULT_BINARY_NAME="agent9s"
 # The name up to v0.27.1. Hooks, key bindings and status bars that exist call it.
 OLD_BINARY_NAME="claude-dashboard"
@@ -397,7 +397,7 @@ main() {
         print_info "Using version from environment: $VERSION"
     fi
 
-    # Build download URL. The archives keep the old name until the repository is renamed.
+    # Build download URL. The archives keep the old name, which older copies of this script ask for.
     local archive_name="claude-dashboard_${VERSION}_${PLATFORM}_${ARCHITECTURE}.tar.gz"
     local download_url="https://github.com/$REPO/releases/download/v${VERSION}/${archive_name}"
 

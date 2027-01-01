@@ -1,7 +1,7 @@
 version: 2
 
-# The archives and the formula keep the old name until the repository and the formula are
-# renamed (#237). Without this line the name would follow the repository.
+# The archives keep the old name: the install.sh of older versions asks for it (#237).
+# Without this line the name would follow the repository.
 project_name: claude-dashboard
 
 before:
@@ -70,7 +70,7 @@ brews:
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
-    homepage: "https://github.com/seunggabi/claude-dashboard"
+    homepage: "https://github.com/seunggabi/agent9s"
     description: "k9s-style TUI for managing Claude Code and Codex sessions"
     license: "MIT"
     # Go 1.27 needs macOS 13. At the top level depends_on would refuse Linux too.
