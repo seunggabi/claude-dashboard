@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -62,6 +64,26 @@ func TestExtractProject_homeDirectoryIsTilde(t *testing.T) {
 	for path, want := range map[string]string{"/home/someone": "~", "/home/someone/": "~", "/home/someone/api": "api", "": "x"} {
 		if got := extractProject("cd-x", path); got != want {
 			t.Errorf("extractProject(%q): expected %q, got %q", path, want, got)
+		}
+	}
+}
+
+// HOME may be a symbolic link while tmux reports the resolved directory.
+func TestExtractProject_homeBehindASymlinkIsTilde(t *testing.T) {
+	for range 2 { // another HOME gives another answer
+		real, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "home")
+		if err := os.Symlink(real, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", link)
+		for _, path := range []string{link, real, real + "/"} {
+			if got := extractProject("cd-x", path); got != "~" {
+				t.Errorf("extractProject(%q) = %q", path, got)
+			}
 		}
 	}
 }
