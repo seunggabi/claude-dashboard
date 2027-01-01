@@ -11,7 +11,7 @@ mkdir -p "$HOME/.cache/claude-dashboard"
 
 # Replace a cache file, never empty it: another run may be reading it.
 save() {
-    echo "$1" > "$2.$$" && mv "$2.$$" "$2"
+    echo "$1" > "$2.$$" && mv "$2.$$" "$2" || rm -f "$2.$$"
 }
 
 # Check for updates every hour

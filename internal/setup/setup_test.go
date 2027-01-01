@@ -299,8 +299,8 @@ func TestCheckSetupKnowsTheOldScripts(t *testing.T) {
 }
 
 // statusBar runs the installed script with a cache in home. curl and agent9s are stubs;
-// version is what "agent9s --version" prints.
-func statusBar(t *testing.T, home, version string) string {
+// version is what "agent9s --version" prints, and the commands in broken fail.
+func statusBar(t *testing.T, home, version string, broken ...string) string {
 	t.Helper()
 	bin := t.TempDir()
 	for name, body := range map[string]string{
@@ -309,6 +309,11 @@ func statusBar(t *testing.T, home, version string) string {
 		"script":  string(statusBarScript),
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range broken {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/usr/bin/env bash\nexit 1\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -399,6 +404,31 @@ func TestUpdateVersionCacheReplacesTheFile(t *testing.T) {
 	}
 	if got := read(t, file); got != "v1.5.0" {
 		t.Errorf("the cache has %q", got)
+	}
+}
+
+// A write that fails leaves no temporary file behind.
+func TestUpdateVersionCacheRemovesTheTemporaryFile(t *testing.T) {
+	home := withHome(t)
+	dir := filepath.Join(home, ".cache", "claude-dashboard")
+	// A directory in place of the file makes the rename fail.
+	if err := os.MkdirAll(filepath.Join(dir, "current-version", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateVersionCache("1.5.0"); err == nil {
+		t.Fatal("no error")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "current-version.*")); len(left) > 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+func TestStatusBarRemovesTheTemporaryFiles(t *testing.T) {
+	home := t.TempDir()
+	writeCache(t, home, "current-version", "v1.0.0")
+	statusBar(t, home, "agent9s 1.5.0", "mv")
+	if left, _ := filepath.Glob(filepath.Join(home, ".cache", "claude-dashboard", "*.*")); len(left) > 0 {
+		t.Errorf("left %v", left)
 	}
 }
 

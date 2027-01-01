@@ -222,6 +222,7 @@ func UpdateVersionCache(version string) error {
 		err = os.Rename(tmp, currentVersionFile)
 	}
 	if err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("failed to write current version cache: %w", err)
 	}
 

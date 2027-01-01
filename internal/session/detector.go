@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -492,12 +493,30 @@ func buildProcChildren(table monitor.ProcessTable) map[string][]tmux.ProcEntry {
 	return tmux.BuildProcChildren(entries)
 }
 
+// resolvedHomes keeps what each HOME resolves to, so that a refresh does not ask
+// the file system for every session.
+var resolvedHomes sync.Map
+
+// resolveHome returns home without symbolic links, or home if that fails.
+func resolveHome(home string) string {
+	if real, ok := resolvedHomes.Load(home); ok {
+		return real.(string)
+	}
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		real = home
+	}
+	resolvedHomes.Store(home, real)
+	return real
+}
+
 // extractProject returns the name of the directory of the session, or, when that is
 // not known, the session name without its prefix. The home directory is "~": its
 // name is the account name.
 func extractProject(name, path string) string {
 	trimmed := strings.TrimRight(path, "/")
-	if home, err := os.UserHomeDir(); err == nil && trimmed != "" && trimmed == strings.TrimRight(home, "/") {
+	if home, err := os.UserHomeDir(); err == nil && trimmed != "" &&
+		(trimmed == strings.TrimRight(home, "/") || trimmed == strings.TrimRight(resolveHome(home), "/")) {
 		return "~"
 	}
 	parts := strings.Split(trimmed, "/")
